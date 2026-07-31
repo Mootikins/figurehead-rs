@@ -378,7 +378,7 @@ fn colorize_by_labels(output: &str, label_colors: &HashMap<String, Color>) -> St
     // Sort labels by length (longest first) to avoid partial match issues
     // e.g., "Start" should be matched before "Star"
     let mut labels: Vec<_> = label_colors.iter().collect();
-    labels.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    labels.sort_by_key(|(label, _)| std::cmp::Reverse(label.len()));
 
     let mut result = output.to_string();
 

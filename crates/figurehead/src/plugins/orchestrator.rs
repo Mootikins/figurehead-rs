@@ -7,7 +7,7 @@ use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, info, span, trace, warn, Level};
 
-use crate::core::{Database, Detector, Parser, RenderConfig, Renderer};
+use crate::core::{Database, Detector, DiagramPipeline, Parser, RenderConfig, Renderer};
 use crate::plugins::class::ClassDatabase;
 use crate::plugins::flowchart::FlowchartDatabase;
 use crate::plugins::gitgraph::GitGraphDatabase;
@@ -32,6 +32,8 @@ pub struct Orchestrator {
     class_renderer: Option<crate::plugins::class::ClassRenderer>,
     state_parser: Option<crate::plugins::state::StateParser>,
     state_renderer: Option<crate::plugins::state::StateRenderer>,
+    pipelines: Vec<Box<dyn DiagramPipeline>>,
+    render_config: RenderConfig,
 }
 
 impl Orchestrator {
@@ -50,6 +52,8 @@ impl Orchestrator {
             class_renderer: None,
             state_parser: None,
             state_renderer: None,
+            pipelines: Vec::new(),
+            render_config: RenderConfig::default(),
         }
     }
 
@@ -78,6 +82,8 @@ impl Orchestrator {
             class_renderer: None,
             state_parser: None,
             state_renderer: None,
+            pipelines: Vec::new(),
+            render_config: config,
         }
     }
 
@@ -106,7 +112,17 @@ impl Orchestrator {
             class_renderer: Some(crate::plugins::class::ClassRenderer::new()),
             state_parser: Some(crate::plugins::state::StateParser::new()),
             state_renderer: Some(crate::plugins::state::StateRenderer::new()),
+            pipelines: crate::plugins::default_pipelines(),
+            render_config: config,
         }
+    }
+
+    /// Register a self-contained diagram pipeline
+    ///
+    /// Pipelines participate in detection alongside registered detectors and
+    /// are dispatched by name from [`Orchestrator::process`].
+    pub fn register_pipeline(&mut self, pipeline: Box<dyn DiagramPipeline>) {
+        self.pipelines.push(pipeline);
     }
 
     /// Register a detector plugin
@@ -150,11 +166,20 @@ impl Orchestrator {
 
         trace!("Starting diagram type detection");
 
-        // Find detector with highest confidence
+        // Find detector or pipeline with highest confidence
         let mut best_match: Option<(&str, f64)> = None;
 
-        for (name, detector) in &self.detectors {
-            let confidence = detector.confidence(input);
+        let candidates = self
+            .detectors
+            .iter()
+            .map(|(name, detector)| (name.as_str(), detector.confidence(input)))
+            .chain(
+                self.pipelines
+                    .iter()
+                    .map(|pipeline| (pipeline.name(), pipeline.confidence(input))),
+            );
+
+        for (name, confidence) in candidates {
             trace!(detector = name, confidence, "Checking detector");
 
             if confidence > 0.5 {
@@ -200,6 +225,13 @@ impl Orchestrator {
             "class" => self.process_class(input),
             "state" => self.process_state(input),
             _ => {
+                if let Some(pipeline) = self
+                    .pipelines
+                    .iter()
+                    .find(|p| p.name() == diagram_type.as_str())
+                {
+                    return pipeline.process(input, &self.render_config);
+                }
                 warn!(diagram_type, "Unsupported diagram type");
                 Err(anyhow::anyhow!(
                     "Unsupported diagram type: {}",
@@ -679,6 +711,39 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("Parse error") || err.contains("no valid statements"));
+    }
+
+    struct DummyPipeline;
+
+    impl crate::core::DiagramPipeline for DummyPipeline {
+        fn name(&self) -> &'static str {
+            "dummy"
+        }
+
+        fn confidence(&self, input: &str) -> f64 {
+            if input.trim_start().starts_with("dummy") {
+                1.0
+            } else {
+                0.0
+            }
+        }
+
+        fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
+            Ok("dummy output".to_string())
+        }
+    }
+
+    #[test]
+    fn test_registered_pipeline_detected_and_processed() {
+        let mut orchestrator = Orchestrator::with_all_plugins();
+        orchestrator.register_default_detectors();
+        orchestrator.register_pipeline(Box::new(DummyPipeline));
+
+        let detected = orchestrator.detect_diagram_type("dummy\n  a b c").unwrap();
+        assert_eq!(detected, "dummy");
+
+        let output = orchestrator.process("dummy\n  a b c").unwrap();
+        assert_eq!(output, "dummy output");
     }
 
     #[test]

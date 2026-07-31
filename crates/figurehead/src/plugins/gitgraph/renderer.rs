@@ -35,7 +35,7 @@ impl GitGraphRenderer {
 
         // Draw label below commit
         let label_x = x.saturating_sub(label.len() / 2);
-        canvas.draw_text(label_x.max(0), commit.y + commit.height + 1, label);
+        canvas.draw_text(label_x, commit.y + commit.height + 1, label);
     }
 
     fn draw_edge(&self, canvas: &mut AsciiCanvas, waypoints: &[(usize, usize)]) {
