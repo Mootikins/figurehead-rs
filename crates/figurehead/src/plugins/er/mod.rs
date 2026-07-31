@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `erDiagram` diagram type
 pub struct ErPipeline;
 
-const KEYWORDS: &[&str] = &["erDiagram", ];
+const KEYWORDS: &[&str] = &["erDiagram"];
 
 impl DiagramPipeline for ErPipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for ErPipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "er diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("er diagrams are not implemented yet"))
     }
 }
