@@ -1,14 +1,49 @@
 //! State diagram database implementation
 //!
-//! Stores states and transitions for state diagrams using core types.
+//! Stores states, transitions, hierarchy (composite states), notes, and
+//! style/class information for state diagrams using core types.
 
-use crate::core::{Database, EdgeData, NodeData, NodeShape};
+use crate::core::{Database, EdgeData, NodeData, NodeShape, StyleDefinition};
 use anyhow::Result;
+use std::collections::HashMap;
 
 /// Internal ID for start terminal
 pub const START_TERMINAL: &str = "[*]_start";
 /// Internal ID for end terminal
 pub const END_TERMINAL: &str = "[*]_end";
+
+/// The kind of a state (mermaid pseudo-state modifiers and composites)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StateKind {
+    /// Regular state box
+    #[default]
+    Normal,
+    /// `<<choice>>` pseudo-state (rendered as a diamond)
+    Choice,
+    /// `<<fork>>` pseudo-state (rendered as a bar)
+    Fork,
+    /// `<<join>>` pseudo-state (rendered as a bar)
+    Join,
+    /// Composite state with nested children
+    Composite,
+}
+
+/// Position of a note relative to its target state
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotePosition {
+    LeftOf,
+    RightOf,
+    Floating,
+}
+
+/// A note attached to a state (or floating)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateNote {
+    /// Target state id (None for floating notes)
+    pub target: Option<String>,
+    pub position: NotePosition,
+    pub text: String,
+}
 
 /// State diagram database using core NodeData and EdgeData
 #[derive(Debug, Default)]
@@ -17,6 +52,22 @@ pub struct StateDatabase {
     transitions: Vec<EdgeData>,
     has_start: bool,
     has_end: bool,
+    /// Pseudo-state / composite kinds keyed by state id
+    kinds: HashMap<String, StateKind>,
+    /// Nested databases for composite states, keyed by state id
+    composites: HashMap<String, StateDatabase>,
+    /// classDef name -> parsed style
+    class_defs: HashMap<String, StyleDefinition>,
+    /// state id -> applied class names
+    state_classes: HashMap<String, Vec<String>>,
+    /// Inline `style` statement styles keyed by state id
+    inline_styles: HashMap<String, StyleDefinition>,
+    /// Notes (block, inline, floating)
+    notes: Vec<StateNote>,
+    /// Declared layout direction (TB/TD/BT/LR/RL); parsed, layout support pending
+    direction: Option<String>,
+    /// Diagram title (from YAML frontmatter)
+    title: Option<String>,
 }
 
 impl StateDatabase {
@@ -44,6 +95,148 @@ impl StateDatabase {
             self.states.push(NodeData::with_shape(id, id, shape));
         }
         Ok(())
+    }
+
+    /// Ensure a state exists by id (public helper for standalone declarations)
+    pub fn ensure_state(&mut self, id: &str) -> Result<()> {
+        self.ensure_state_internal(id)
+    }
+
+    /// Set (or create with) a description/label for a state
+    pub fn set_state_label(&mut self, id: &str, label: &str) -> Result<()> {
+        if let Some(state) = self.states.iter_mut().find(|s| s.id == id) {
+            state.label = label.to_string();
+        } else {
+            self.states
+                .push(NodeData::with_shape(id, label, NodeShape::Rectangle));
+        }
+        Ok(())
+    }
+
+    /// Set the kind of a state (choice/fork/join/composite), creating it if needed
+    pub fn set_kind(&mut self, id: &str, kind: StateKind) -> Result<()> {
+        self.ensure_state_internal(id)?;
+        if kind == StateKind::Choice {
+            if let Some(state) = self.states.iter_mut().find(|s| s.id == id) {
+                state.shape = NodeShape::Diamond;
+            }
+        }
+        self.kinds.insert(id.to_string(), kind);
+        Ok(())
+    }
+
+    /// Get the kind of a state
+    pub fn kind_of(&self, id: &str) -> StateKind {
+        self.kinds.get(id).copied().unwrap_or_default()
+    }
+
+    /// Get or create the nested database for a composite state
+    pub fn composite_mut(&mut self, id: &str) -> Result<&mut StateDatabase> {
+        self.set_kind(id, StateKind::Composite)?;
+        Ok(self.composites.entry(id.to_string()).or_default())
+    }
+
+    /// Nested composite databases
+    pub fn composites(&self) -> &HashMap<String, StateDatabase> {
+        &self.composites
+    }
+
+    /// Get the nested database for a composite state
+    pub fn composite(&self, id: &str) -> Option<&StateDatabase> {
+        self.composites.get(id)
+    }
+
+    /// Define a named class (classDef)
+    pub fn add_class_def(&mut self, name: &str, style: StyleDefinition) {
+        self.class_defs
+            .entry(name.to_string())
+            .or_default()
+            .merge(&style);
+    }
+
+    /// Apply a named class to a state
+    pub fn apply_class(&mut self, state_id: &str, class_name: &str) -> Result<()> {
+        self.ensure_state_internal(state_id)?;
+        let classes = self.state_classes.entry(state_id.to_string()).or_default();
+        if !classes.iter().any(|c| c == class_name) {
+            classes.push(class_name.to_string());
+        }
+        Ok(())
+    }
+
+    /// Apply an inline style (from a `style` statement) to a state
+    pub fn apply_inline_style(&mut self, state_id: &str, style: StyleDefinition) -> Result<()> {
+        self.ensure_state_internal(state_id)?;
+        self.inline_styles
+            .entry(state_id.to_string())
+            .or_default()
+            .merge(&style);
+        Ok(())
+    }
+
+    /// All classDef definitions
+    pub fn class_defs(&self) -> &HashMap<String, StyleDefinition> {
+        &self.class_defs
+    }
+
+    /// Class names applied to a state
+    pub fn classes_of(&self, state_id: &str) -> &[String] {
+        self.state_classes
+            .get(state_id)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Resolved style for a state: classDef styles merged in application
+    /// order, then inline styles on top
+    pub fn resolved_style(&self, state_id: &str) -> Option<StyleDefinition> {
+        let mut style = StyleDefinition::default();
+        if let Some(default_style) = self.class_defs.get("default") {
+            style.merge(default_style);
+        }
+        for class in self.classes_of(state_id) {
+            if let Some(class_style) = self.class_defs.get(class) {
+                style.merge(class_style);
+            }
+        }
+        if let Some(inline) = self.inline_styles.get(state_id) {
+            style.merge(inline);
+        }
+        if style.is_empty() {
+            None
+        } else {
+            Some(style)
+        }
+    }
+
+    /// Add a note
+    pub fn add_note(&mut self, note: StateNote) {
+        self.notes.push(note);
+    }
+
+    /// All notes
+    pub fn notes(&self) -> &[StateNote] {
+        &self.notes
+    }
+
+    /// Set the declared layout direction
+    pub fn set_direction(&mut self, direction: &str) {
+        self.direction = Some(direction.to_string());
+    }
+
+    /// Declared layout direction, if any
+    pub fn direction(&self) -> Option<&str> {
+        self.direction.as_deref()
+    }
+
+    /// Set the diagram title
+    pub fn set_title(&mut self, title: &str) {
+        self.title = Some(title.to_string());
+    }
+
+    /// Diagram title, if any
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
     }
 
     /// Add a transition, handling [*] as start or end terminal
@@ -118,6 +311,14 @@ impl StateDatabase {
     pub fn clear_all(&mut self) {
         self.states.clear();
         self.transitions.clear();
+        self.kinds.clear();
+        self.composites.clear();
+        self.class_defs.clear();
+        self.state_classes.clear();
+        self.inline_styles.clear();
+        self.notes.clear();
+        self.direction = None;
+        self.title = None;
     }
 }
 
@@ -237,5 +438,66 @@ mod tests {
 
         let transition = &db.transitions()[0];
         assert_eq!(transition.label, Some("start".to_string()));
+    }
+
+    #[test]
+    fn test_set_state_label_updates_existing() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+        db.set_state_label("A", "State A").unwrap();
+        assert_eq!(db.get_node("A").unwrap().label, "State A");
+        assert_eq!(db.state_count(), 2);
+    }
+
+    #[test]
+    fn test_set_state_label_creates_state() {
+        let mut db = StateDatabase::new();
+        db.set_state_label("s2", "This is a state description")
+            .unwrap();
+        assert_eq!(
+            db.get_node("s2").unwrap().label,
+            "This is a state description"
+        );
+    }
+
+    #[test]
+    fn test_set_kind_choice_uses_diamond_shape() {
+        let mut db = StateDatabase::new();
+        db.set_kind("if_state", StateKind::Choice).unwrap();
+        assert_eq!(db.kind_of("if_state"), StateKind::Choice);
+        assert_eq!(db.get_node("if_state").unwrap().shape, NodeShape::Diamond);
+    }
+
+    #[test]
+    fn test_composite_scoped_terminals() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("[*]", "First")).unwrap();
+        {
+            let child = db.composite_mut("First").unwrap();
+            child
+                .add_transition(EdgeData::new("[*]", "second"))
+                .unwrap();
+            child
+                .add_transition(EdgeData::new("second", "[*]"))
+                .unwrap();
+        }
+        // Parent has its own start terminal, child has separate scoped ones
+        assert!(db.has_start_terminal());
+        assert!(!db.has_end_terminal());
+        let child = db.composite("First").unwrap();
+        assert!(child.has_start_terminal());
+        assert!(child.has_end_terminal());
+        assert_eq!(db.kind_of("First"), StateKind::Composite);
+    }
+
+    #[test]
+    fn test_resolved_style_from_class_def() {
+        let mut db = StateDatabase::new();
+        db.add_class_def("bad", StyleDefinition::parse("fill:#f00,color:white"));
+        db.apply_class("Crash", "bad").unwrap();
+        let style = db.resolved_style("Crash").unwrap();
+        assert!(style.fill.is_some());
+        assert!(style.text_color.is_some());
+        assert!(db.resolved_style("Other").is_none());
     }
 }

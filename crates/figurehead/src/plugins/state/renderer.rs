@@ -1,12 +1,15 @@
 //! State diagram ASCII renderer
 //!
-//! Renders state diagrams as ASCII art.
+//! Renders state diagrams as ASCII art, including composite (nested) state
+//! boxes, choice diamonds, fork/join bars, self-loops, and back-edges
+//! (cycles).
 
-use super::database::{StateDatabase, START_TERMINAL};
+use super::database::{StateDatabase, StateKind, START_TERMINAL};
 use super::layout::{PositionedTransition, StateLayoutAlgorithm, StateLayoutResult};
-use crate::core::{AsciiCanvas, CharacterSet, NodeShape, Renderer};
+use crate::core::{AsciiCanvas, CharacterSet, Database, NodeShape, Renderer};
 use anyhow::Result;
 use std::collections::HashMap;
+use tracing::{debug, span, trace, Level};
 
 /// Box drawing characters
 struct BoxChars {
@@ -16,6 +19,8 @@ struct BoxChars {
     bottom_right: char,
     horizontal: char,
     vertical: char,
+    tee_left: char,
+    tee_right: char,
 }
 
 impl BoxChars {
@@ -27,6 +32,8 @@ impl BoxChars {
             bottom_right: '┘',
             horizontal: '─',
             vertical: '│',
+            tee_left: '├',
+            tee_right: '┤',
         }
     }
 
@@ -38,9 +45,14 @@ impl BoxChars {
             bottom_right: '+',
             horizontal: '-',
             vertical: '|',
+            tee_left: '+',
+            tee_right: '+',
         }
     }
 }
+
+/// State rectangle: (x, y, width, height)
+type Rect = (usize, usize, usize, usize);
 
 /// State diagram renderer
 pub struct StateRenderer {
@@ -94,15 +106,32 @@ impl StateRenderer {
         }
     }
 
-    /// Draw a state box
-    fn draw_state_box(
+    /// Draw a choice pseudo-state (diamond glyph)
+    fn draw_choice(&self, canvas: &mut AsciiCanvas, x: usize, y: usize, width: usize) {
+        let center_x = x + width / 2;
+        if self.is_unicode() {
+            canvas.draw_text_centered(center_x, y + 1, "◇");
+        } else {
+            canvas.draw_text_centered(center_x, y + 1, "<>");
+        }
+    }
+
+    /// Draw a fork/join pseudo-state (thick horizontal bar)
+    fn draw_bar(&self, canvas: &mut AsciiCanvas, x: usize, y: usize, width: usize) {
+        let bar_char = if self.is_unicode() { '═' } else { '=' };
+        for i in 0..width {
+            canvas.set_char(x + i, y + 1, bar_char);
+        }
+    }
+
+    /// Draw the border of a box
+    fn draw_box_border(
         &self,
         canvas: &mut AsciiCanvas,
         x: usize,
         y: usize,
         width: usize,
         height: usize,
-        label: &str,
     ) {
         let chars = self.box_chars();
 
@@ -125,6 +154,19 @@ impl StateRenderer {
             canvas.set_char(x + i, y + height - 1, chars.horizontal);
         }
         canvas.set_char(x + width - 1, y + height - 1, chars.bottom_right);
+    }
+
+    /// Draw a state box
+    fn draw_state_box(
+        &self,
+        canvas: &mut AsciiCanvas,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        label: &str,
+    ) {
+        self.draw_box_border(canvas, x, y, width, height);
 
         // Center label
         let center_x = x + width / 2;
@@ -132,7 +174,49 @@ impl StateRenderer {
         canvas.draw_text_centered(center_x, center_y, label);
     }
 
-    /// Draw a single edge between two points with optional label
+    /// Draw a composite state: enclosing box with a title bar and the
+    /// pre-rendered child sub-diagram inside
+    fn draw_composite(
+        &self,
+        canvas: &mut AsciiCanvas,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        title: &str,
+        body: &[String],
+    ) {
+        let chars = self.box_chars();
+        self.draw_box_border(canvas, x, y, width, height);
+
+        // Title row
+        canvas.draw_text_centered(x + width / 2, y + 1, title);
+
+        if body.is_empty() {
+            return;
+        }
+
+        // Separator row below the title
+        canvas.set_char(x, y + 2, chars.tee_left);
+        for i in 1..width - 1 {
+            canvas.set_char(x + i, y + 2, chars.horizontal);
+        }
+        canvas.set_char(x + width - 1, y + 2, chars.tee_right);
+
+        // Blit the child sub-diagram centered inside the box
+        let body_width = body.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        let inner_width = width.saturating_sub(2);
+        let x_offset = x + 1 + inner_width.saturating_sub(body_width) / 2;
+        for (row, line) in body.iter().enumerate() {
+            for (col, c) in line.chars().enumerate() {
+                if c != ' ' {
+                    canvas.set_char(x_offset + col, y + 3 + row, c);
+                }
+            }
+        }
+    }
+
+    /// Draw a single downward edge between two points with optional label
     fn draw_single_edge(
         &self,
         canvas: &mut AsciiCanvas,
@@ -222,6 +306,213 @@ impl StateRenderer {
                 }
             }
         }
+    }
+
+    /// Draw a self-loop (A --> A) as a small loop on the right side of the box
+    fn draw_self_loop(&self, canvas: &mut AsciiCanvas, rect: Rect, label: Option<&str>) {
+        let (x, y, w, h) = rect;
+        let cy = y + h / 2;
+        let top = cy.saturating_sub(1);
+        let right = x + w;
+
+        let h_line = if self.is_unicode() { '─' } else { '-' };
+        let arrow_left = if self.is_unicode() { '◄' } else { '<' };
+        let (top_corner, bottom_corner) = if self.is_unicode() {
+            ('┐', '┘')
+        } else {
+            ('+', '+')
+        };
+
+        // Out of the box on the upper row, back into it on the center row
+        canvas.set_char(right, top, h_line);
+        canvas.set_char(right + 1, top, h_line);
+        canvas.set_char(right + 2, top, top_corner);
+        canvas.set_char(right, cy, arrow_left);
+        canvas.set_char(right + 1, cy, h_line);
+        canvas.set_char(right + 2, cy, bottom_corner);
+
+        if let Some(lbl) = label {
+            if !lbl.is_empty() {
+                canvas.draw_text(right + 4, cy, lbl);
+            }
+        }
+    }
+
+    /// Draw a back-edge (upward or same-rank transition) routed through a
+    /// vertical channel on the right side of the diagram
+    fn draw_back_edge(
+        &self,
+        canvas: &mut AsciiCanvas,
+        from_rect: Rect,
+        to_rect: Rect,
+        channel_x: usize,
+        label: Option<&str>,
+        obstacles: &[Rect],
+    ) {
+        let (fx, fy, fw, fh) = from_rect;
+        let (tx, ty, tw, th) = to_rect;
+        let sy = fy + fh / 2;
+        let ty_c = ty + th / 2;
+
+        let h_line = if self.is_unicode() { '─' } else { '-' };
+        let v_line = if self.is_unicode() { '│' } else { '|' };
+        let arrow_left = if self.is_unicode() { '◄' } else { '<' };
+        let arrow_right = if self.is_unicode() { '►' } else { '>' };
+
+        if sy == ty_c {
+            // Same row: draw a direct horizontal arrow between the boxes
+            if tx > fx + fw {
+                // Target to the right of source
+                for x in (fx + fw)..tx.saturating_sub(1) {
+                    canvas.set_char(x, sy, h_line);
+                }
+                canvas.set_char(tx.saturating_sub(1), sy, arrow_right);
+            } else if fx > tx + tw {
+                // Target to the left of source
+                canvas.set_char(tx + tw, sy, arrow_left);
+                for x in (tx + tw + 1)..fx {
+                    canvas.set_char(x, sy, h_line);
+                }
+            }
+            if let Some(lbl) = label {
+                if !lbl.is_empty() {
+                    let mid = (fx + fw + tx) / 2;
+                    canvas.draw_text(
+                        mid.saturating_sub(lbl.chars().count() / 2),
+                        sy.saturating_sub(1),
+                        lbl,
+                    );
+                }
+            }
+            return;
+        }
+
+        // Exit the source on the right and run through the channel column.
+        // If another state box blocks the horizontal run, detour through the
+        // spacing row below the source instead.
+        let arrow_down = if self.is_unicode() { '▼' } else { 'v' };
+        let (up_corner, down_corner, up_left_corner, down_left_corner) = if self.is_unicode() {
+            ('┘', '┐', '└', '┌')
+        } else {
+            ('+', '+', '+', '+')
+        };
+
+        let src_row = if Self::span_blocked(obstacles, sy, fx + fw, channel_x, &[from_rect])
+            || canvas.get_char(fx + fw, sy) != ' '
+        {
+            fy + fh
+        } else {
+            sy
+        };
+        if src_row == sy {
+            for x in (fx + fw)..channel_x {
+                canvas.set_char(x, sy, h_line);
+            }
+        } else {
+            // Exit from just below the bottom-right of the source box
+            let drop_x = fx + fw.saturating_sub(2);
+            canvas.set_char(drop_x, src_row, up_left_corner);
+            for x in (drop_x + 1)..channel_x {
+                canvas.set_char(x, src_row, h_line);
+            }
+        }
+
+        // Enter the target from the right; if blocked, come in over the top
+        let dst_right_blocked = Self::span_blocked(obstacles, ty_c, tx + tw, channel_x, &[to_rect])
+            || canvas.get_char(tx + tw, ty_c) != ' ';
+        let dst_row = if dst_right_blocked {
+            ty.saturating_sub(2)
+        } else {
+            ty_c
+        };
+        if dst_right_blocked {
+            let entry_x = tx + tw.saturating_sub(2);
+            canvas.set_char(entry_x, ty.saturating_sub(1), arrow_down);
+            canvas.set_char(entry_x, dst_row, down_left_corner);
+            for x in (entry_x + 1)..channel_x {
+                canvas.set_char(x, dst_row, h_line);
+            }
+        } else {
+            let entry_x = tx + tw;
+            canvas.set_char(entry_x, ty_c, arrow_left);
+            for x in (entry_x + 1)..channel_x {
+                canvas.set_char(x, ty_c, h_line);
+            }
+        }
+
+        // Vertical run in the channel column
+        let (src_corner, dst_corner) = if dst_row < src_row {
+            (up_corner, down_corner)
+        } else {
+            (down_corner, up_corner)
+        };
+        canvas.set_char(channel_x, src_row, src_corner);
+        let (y_min, y_max) = if dst_row < src_row {
+            (dst_row, src_row)
+        } else {
+            (src_row, dst_row)
+        };
+        for y in (y_min + 1)..y_max {
+            canvas.set_char(channel_x, y, v_line);
+        }
+        canvas.set_char(channel_x, dst_row, dst_corner);
+
+        if let Some(lbl) = label {
+            if !lbl.is_empty() {
+                canvas.draw_text(channel_x + 2, (src_row + dst_row) / 2, lbl);
+            }
+        }
+    }
+
+    /// True if any obstacle rect (other than the excluded ones) intersects
+    /// the horizontal span `x_start..x_end` at `row`
+    fn span_blocked(
+        obstacles: &[Rect],
+        row: usize,
+        x_start: usize,
+        x_end: usize,
+        exclude: &[Rect],
+    ) -> bool {
+        obstacles.iter().any(|rect| {
+            let (x, y, w, h) = *rect;
+            if exclude.contains(rect) {
+                return false;
+            }
+            row >= y && row < y + h && x < x_end && x + w > x_start
+        })
+    }
+
+    /// True if any obstacle rect intersects the vertical span `y_start..y_end`
+    /// at `col`
+    fn col_blocked(obstacles: &[Rect], col: usize, y_start: usize, y_end: usize) -> bool {
+        obstacles.iter().any(|rect| {
+            let (x, y, w, h) = *rect;
+            col >= x && col < x + w && y < y_end && y + h > y_start
+        })
+    }
+
+    /// True when the direct (straight or orthogonal) route drawn by
+    /// draw_single_edge would cut through a state box
+    fn direct_route_blocked(trans: &PositionedTransition, obstacles: &[Rect]) -> bool {
+        let from_x = trans.from_x;
+        let from_y = trans.from_y;
+        let to_x = trans.to_x;
+        let to_y = trans.to_y.saturating_sub(1); // arrow row above target
+        if from_y >= to_y {
+            return false;
+        }
+        if from_x == to_x {
+            return Self::col_blocked(obstacles, from_x, from_y, to_y);
+        }
+        let mid_y = from_y + (to_y - from_y) / 2;
+        let (x_min, x_max) = if to_x > from_x {
+            (from_x, to_x)
+        } else {
+            (to_x, from_x)
+        };
+        Self::col_blocked(obstacles, from_x, from_y, mid_y)
+            || Self::span_blocked(obstacles, mid_y, x_min, x_max + 1, &[])
+            || Self::col_blocked(obstacles, to_x, mid_y + 1, to_y)
     }
 
     /// Draw split edges (one source to multiple targets)
@@ -385,51 +676,106 @@ impl StateRenderer {
     }
 
     /// Render the layout result
-    fn render_layout(&self, layout: &StateLayoutResult) -> String {
+    fn render_layout(
+        &self,
+        layout: &StateLayoutResult,
+        db: &StateDatabase,
+        composite_bodies: &HashMap<String, Vec<String>>,
+    ) -> String {
         if layout.states.is_empty() {
             return String::new();
         }
 
-        // Calculate canvas size with extra space for arrows
+        // Rectangle lookup for edge routing
+        let mut rects: HashMap<&str, Rect> = HashMap::new();
+        let mut all_rects: Vec<Rect> = Vec::new();
+        for state in &layout.states {
+            let rect = (state.x, state.y, state.width, state.height);
+            rects.insert(&state.id, rect);
+            all_rects.push(rect);
+        }
+
+        // Classify transitions: self-loops, direct downward edges, and side
+        // edges (back-edges/cycles plus any downward edge whose direct route
+        // would cut through another state box)
+        let mut self_loops: Vec<&PositionedTransition> = Vec::new();
+        let mut downward: Vec<&PositionedTransition> = Vec::new();
+        let mut side_edges: Vec<&PositionedTransition> = Vec::new();
+        for trans in &layout.transitions {
+            if trans.from_id == trans.to_id {
+                self_loops.push(trans);
+            } else if trans.to_y > trans.from_y && !Self::direct_route_blocked(trans, &all_rects) {
+                downward.push(trans);
+            } else {
+                side_edges.push(trans);
+            }
+        }
+
+        // Calculate canvas size with extra space for arrows, labels, and
+        // right-side edge channels
+        let channel_base = layout.width + 3;
         let extra_height = layout.transitions.len() * 2;
-        let width = layout.width + 20; // Extra space for labels
+        let width = channel_base + side_edges.len() * 3 + 24;
         let height = layout.height + extra_height + 2;
 
         let mut canvas = AsciiCanvas::new(width, height);
 
         // Draw states
         for state in &layout.states {
-            match state.shape {
-                NodeShape::Terminal => {
-                    // Use ID to determine if start or end terminal
-                    let is_start = state.id == START_TERMINAL;
-                    self.draw_terminal(&mut canvas, state.x, state.y, state.width, is_start);
+            match db.kind_of(&state.id) {
+                StateKind::Choice => {
+                    self.draw_choice(&mut canvas, state.x, state.y, state.width);
                 }
-                _ => {
-                    self.draw_state_box(
+                StateKind::Fork | StateKind::Join => {
+                    self.draw_bar(&mut canvas, state.x, state.y, state.width);
+                }
+                StateKind::Composite => {
+                    let body = composite_bodies
+                        .get(&state.id)
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]);
+                    self.draw_composite(
                         &mut canvas,
                         state.x,
                         state.y,
                         state.width,
                         state.height,
                         &state.label,
+                        body,
                     );
                 }
+                StateKind::Normal => match state.shape {
+                    NodeShape::Terminal => {
+                        // Use ID to determine if start or end terminal
+                        let is_start = state.id == START_TERMINAL;
+                        self.draw_terminal(&mut canvas, state.x, state.y, state.width, is_start);
+                    }
+                    _ => {
+                        self.draw_state_box(
+                            &mut canvas,
+                            state.x,
+                            state.y,
+                            state.width,
+                            state.height,
+                            &state.label,
+                        );
+                    }
+                },
             }
         }
 
-        // Group transitions by source for split detection
+        // Group downward transitions by source for split detection
         let mut by_source: HashMap<String, Vec<&PositionedTransition>> = HashMap::new();
-        for trans in &layout.transitions {
+        for trans in &downward {
             by_source
                 .entry(trans.from_id.clone())
                 .or_default()
                 .push(trans);
         }
 
-        // Group transitions by target for merge detection
+        // Group downward transitions by target for merge detection
         let mut by_target: HashMap<String, Vec<&PositionedTransition>> = HashMap::new();
-        for trans in &layout.transitions {
+        for trans in &downward {
             by_target
                 .entry(trans.to_id.clone())
                 .or_default()
@@ -479,8 +825,8 @@ impl StateRenderer {
             }
         }
 
-        // Draw remaining single edges
-        for trans in &layout.transitions {
+        // Draw remaining single downward edges
+        for trans in &downward {
             if !drawn.contains(&(trans.from_id.as_str(), trans.to_id.as_str())) {
                 self.draw_single_edge(
                     &mut canvas,
@@ -493,15 +839,94 @@ impl StateRenderer {
             }
         }
 
+        // Draw self-loops
+        for trans in &self_loops {
+            if let Some(&rect) = rects.get(trans.from_id.as_str()) {
+                self.draw_self_loop(&mut canvas, rect, trans.label.as_deref());
+            }
+        }
+
+        // Draw side edges (cycles and blocked routes) through right-side channels
+        for (i, trans) in side_edges.iter().enumerate() {
+            if let (Some(&from_rect), Some(&to_rect)) = (
+                rects.get(trans.from_id.as_str()),
+                rects.get(trans.to_id.as_str()),
+            ) {
+                let channel_x = channel_base + i * 3;
+                self.draw_back_edge(
+                    &mut canvas,
+                    from_rect,
+                    to_rect,
+                    channel_x,
+                    trans.label.as_deref(),
+                    &all_rects,
+                );
+            }
+        }
+
         canvas.to_string()
+    }
+
+    /// Render a database (recursively rendering composite state bodies) to a
+    /// tight canvas string
+    fn render_db(&self, database: &StateDatabase) -> Result<String> {
+        let layout_algo = StateLayoutAlgorithm::new();
+
+        // Recursively render composite bodies first so their size can drive
+        // the parent layout
+        let mut composite_bodies: HashMap<String, Vec<String>> = HashMap::new();
+        let mut size_overrides: HashMap<String, (usize, usize)> = HashMap::new();
+        for (id, child) in database.composites() {
+            let rendered = self.render_db(child)?;
+            let body: Vec<String> = if rendered.is_empty() {
+                vec![]
+            } else {
+                rendered.lines().map(String::from).collect()
+            };
+            let body_width = body.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            let body_height = body.len();
+            let title_width = database
+                .get_node(id)
+                .map(|n| n.label.chars().count())
+                .unwrap_or_else(|| id.chars().count());
+            let width = (body_width.max(title_width) + 4).max(8);
+            let height = if body.is_empty() { 3 } else { body_height + 4 };
+            trace!(
+                composite = %id,
+                width,
+                height,
+                "Computed composite state size"
+            );
+            size_overrides.insert(id.clone(), (width, height));
+            composite_bodies.insert(id.clone(), body);
+        }
+
+        let layout = layout_algo.layout_with_sizes(database, &size_overrides)?;
+        Ok(self.render_layout(&layout, database, &composite_bodies))
     }
 
     /// Render the database to ASCII
     pub fn render(&self, database: &StateDatabase) -> Result<String> {
-        let layout_algo = StateLayoutAlgorithm::new();
-        let layout = layout_algo.layout(database)?;
+        let render_span = span!(
+            Level::INFO,
+            "render_state_diagram",
+            state_count = database.state_count()
+        );
+        let _enter = render_span.enter();
 
-        Ok(self.render_layout(&layout))
+        let body = self.render_db(database)?;
+        debug!(output_len = body.len(), "State diagram rendered");
+
+        // Render frontmatter title (if any) as a centered heading
+        match database.title() {
+            Some(title) if !body.is_empty() => {
+                let body_width = body.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+                let pad = body_width.saturating_sub(title.chars().count()) / 2;
+                Ok(format!("{}{}\n\n{}", " ".repeat(pad), title, body))
+            }
+            Some(title) => Ok(title.to_string()),
+            None => Ok(body),
+        }
     }
 }
 
@@ -534,7 +959,7 @@ impl Renderer<StateDatabase> for StateRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{EdgeData, NodeData};
+    use crate::core::{EdgeData, EdgeType, NodeData};
 
     #[test]
     fn test_render_empty() {
@@ -605,5 +1030,101 @@ mod tests {
             "First line should have leading spaces or be empty, got: '{}'",
             first_line
         );
+    }
+
+    #[test]
+    fn test_render_back_edge_drawn() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("Still", "Moving")).unwrap();
+        db.add_transition(EdgeData::new("Moving", "Still")).unwrap();
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+
+        // The upward Moving --> Still edge must be visible: an arrow
+        // pointing back into a box on its right side
+        assert!(
+            output.contains('◄'),
+            "Back edge arrow missing from output:\n{}",
+            output
+        );
+    }
+
+    #[test]
+    fn test_render_self_loop_drawn() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::with_label("A", "A", EdgeType::Arrow, "retry"))
+            .unwrap();
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+
+        assert!(output.contains('◄'), "Self loop missing:\n{}", output);
+        assert!(output.contains("retry"), "Self loop label missing");
+    }
+
+    #[test]
+    fn test_render_choice_as_diamond_glyph() {
+        let mut db = StateDatabase::new();
+        db.set_kind("if_state", StateKind::Choice).unwrap();
+        db.add_transition(EdgeData::new("IsPositive", "if_state"))
+            .unwrap();
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains('◇'), "Choice diamond missing:\n{}", output);
+        // The pseudo-state must not render its id as a label
+        assert!(!output.contains("if_state"));
+    }
+
+    #[test]
+    fn test_render_fork_as_bar() {
+        let mut db = StateDatabase::new();
+        db.set_kind("fork_state", StateKind::Fork).unwrap();
+        db.add_transition(EdgeData::new("[*]", "fork_state"))
+            .unwrap();
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains("═══"), "Fork bar missing:\n{}", output);
+        assert!(!output.contains("fork_state"));
+    }
+
+    #[test]
+    fn test_render_composite_contains_children() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("[*]", "First")).unwrap();
+        {
+            let child = db.composite_mut("First").unwrap();
+            child
+                .add_transition(EdgeData::new("[*]", "second"))
+                .unwrap();
+            child
+                .add_transition(EdgeData::new("second", "[*]"))
+                .unwrap();
+        }
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+
+        assert!(output.contains("First"), "Composite title missing");
+        assert!(output.contains("second"), "Nested state missing");
+        // Composite must contain a nested start terminal AND the parent one
+        assert!(
+            output.matches('●').count() >= 2,
+            "Scoped terminals:\n{}",
+            output
+        );
+    }
+
+    #[test]
+    fn test_render_title_heading() {
+        let mut db = StateDatabase::new();
+        db.set_title("Simple sample");
+        db.add_transition(EdgeData::new("[*]", "Still")).unwrap();
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.lines().next().unwrap().contains("Simple sample"));
     }
 }

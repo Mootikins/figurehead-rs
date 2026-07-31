@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `info` diagram type
 pub struct InfoPipeline;
 
-const KEYWORDS: &[&str] = &["info", ];
+const KEYWORDS: &[&str] = &["info"];
 
 impl DiagramPipeline for InfoPipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for InfoPipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "info diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("info diagrams are not implemented yet"))
     }
 }

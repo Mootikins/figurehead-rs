@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `mindmap` diagram type
 pub struct MindmapPipeline;
 
-const KEYWORDS: &[&str] = &["mindmap", ];
+const KEYWORDS: &[&str] = &["mindmap"];
 
 impl DiagramPipeline for MindmapPipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for MindmapPipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "mindmap diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("mindmap diagrams are not implemented yet"))
     }
 }

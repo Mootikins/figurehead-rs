@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `kanban` diagram type
 pub struct KanbanPipeline;
 
-const KEYWORDS: &[&str] = &["kanban", ];
+const KEYWORDS: &[&str] = &["kanban"];
 
 impl DiagramPipeline for KanbanPipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for KanbanPipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "kanban diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("kanban diagrams are not implemented yet"))
     }
 }
