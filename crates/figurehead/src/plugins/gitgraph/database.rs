@@ -7,11 +7,50 @@ use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 use tracing::debug;
 
+/// Visual/semantic type of a commit, mirroring mermaid's commitType
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CommitType {
+    #[default]
+    Normal,
+    Reverse,
+    Highlight,
+    Merge,
+    CherryPick,
+}
+
+impl CommitType {
+    /// Parse from the uppercase string form used in syntax metadata
+    pub fn from_metadata(value: &str) -> Self {
+        match value {
+            "REVERSE" => CommitType::Reverse,
+            "HIGHLIGHT" => CommitType::Highlight,
+            "MERGE" => CommitType::Merge,
+            "CHERRY_PICK" => CommitType::CherryPick,
+            _ => CommitType::Normal,
+        }
+    }
+}
+
+/// Per-commit metadata beyond the core NodeData
+#[derive(Debug, Clone, Default)]
+pub struct CommitMeta {
+    pub commit_type: CommitType,
+    pub tags: Vec<String>,
+    pub message: Option<String>,
+    pub branch: Option<String>,
+}
+
 /// Git graph database
+#[derive(Debug)]
 pub struct GitGraphDatabase {
     nodes: HashMap<String, NodeData>,
     edges: Vec<EdgeData>,
     direction: Direction,
+    /// Commit ids in the order they were added (statement order = time order)
+    insertion_order: Vec<String>,
+    commit_meta: HashMap<String, CommitMeta>,
+    title: Option<String>,
+    show_commit_label: bool,
 }
 
 impl GitGraphDatabase {
@@ -19,16 +58,19 @@ impl GitGraphDatabase {
         Self {
             nodes: HashMap::new(),
             edges: Vec::new(),
-            direction: Direction::TopDown, // Default to top-down, but can be changed
+            // Mermaid's default gitGraph orientation is LR
+            direction: Direction::LeftRight,
+            insertion_order: Vec::new(),
+            commit_meta: HashMap::new(),
+            title: None,
+            show_commit_label: true,
         }
     }
 
     pub fn with_direction(direction: Direction) -> Self {
-        Self {
-            nodes: HashMap::new(),
-            edges: Vec::new(),
-            direction,
-        }
+        let mut db = Self::new();
+        db.direction = direction;
+        db
     }
 
     pub fn add_commit(
@@ -44,6 +86,7 @@ impl GitGraphDatabase {
         }
 
         let node = NodeData::with_shape(&id, &label, NodeShape::Circle);
+        self.insertion_order.push(id.clone());
         self.nodes.insert(id.clone(), node);
         debug!(commit_id = %id, "Added commit to database");
         Ok(())
@@ -69,6 +112,53 @@ impl GitGraphDatabase {
         self.edges.push(edge);
         Ok(())
     }
+
+    /// Attach commit metadata (type, tags, message, branch) to a commit
+    pub fn set_commit_meta(&mut self, id: impl Into<String>, meta: CommitMeta) {
+        self.commit_meta.insert(id.into(), meta);
+    }
+
+    /// Metadata for a commit, if any was recorded
+    pub fn commit_meta(&self, id: &str) -> Option<&CommitMeta> {
+        self.commit_meta.get(id)
+    }
+
+    /// Diagram title from frontmatter, if any
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    pub fn set_title(&mut self, title: Option<String>) {
+        self.title = title;
+    }
+
+    /// Whether commit id labels should be rendered (mermaid showCommitLabel)
+    pub fn show_commit_label(&self) -> bool {
+        self.show_commit_label
+    }
+
+    pub fn set_show_commit_label(&mut self, show: bool) {
+        self.show_commit_label = show;
+    }
+
+    /// The full text drawn beside a commit: its label (unless suppressed by
+    /// showCommitLabel) followed by any tags as `[tag]`
+    pub fn display_label(&self, id: &str) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.show_commit_label {
+            if let Some(node) = self.nodes.get(id) {
+                if !node.label.is_empty() {
+                    parts.push(node.label.clone());
+                }
+            }
+        }
+        if let Some(meta) = self.commit_meta.get(id) {
+            for tag in meta.tags.iter().filter(|t| !t.is_empty()) {
+                parts.push(format!("[{}]", tag));
+            }
+        }
+        parts.join(" ")
+    }
 }
 
 impl Default for GitGraphDatabase {
@@ -83,6 +173,9 @@ impl Database for GitGraphDatabase {
 
     fn add_node(&mut self, node: NodeData) -> Result<()> {
         let id = node.id.clone();
+        if !self.nodes.contains_key(&id) {
+            self.insertion_order.push(id.clone());
+        }
         self.nodes.insert(id, node);
         Ok(())
     }
@@ -123,6 +216,10 @@ impl Database for GitGraphDatabase {
     fn clear(&mut self) {
         self.nodes.clear();
         self.edges.clear();
+        self.insertion_order.clear();
+        self.commit_meta.clear();
+        self.title = None;
+        self.show_commit_label = true;
     }
 }
 
@@ -181,13 +278,23 @@ impl GitGraphDatabase {
         self.edges.iter().filter(|e| e.from == id).count()
     }
 
+    /// Index of a commit in statement order (used for deterministic layout)
+    fn insertion_index(&self, id: &str) -> usize {
+        self.insertion_order
+            .iter()
+            .position(|n| n == id)
+            .unwrap_or(usize::MAX)
+    }
+
+    /// Topological sort in chronological order (oldest first).
+    ///
+    /// Ties are broken by statement order, so commits appear in the order the
+    /// diagram declared them (mermaid's temporal placement), not
+    /// alphabetically by id.
     pub fn topological_sort(&self) -> Vec<&str> {
-        // For git graphs, we want commits in chronological order (oldest first)
-        // This is a simple topological sort using Kahn's algorithm
         let mut in_degree: HashMap<&str, usize> = HashMap::new();
         let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
 
-        // Initialize in-degrees and adjacency list
         for node_id in self.nodes.keys() {
             in_degree.insert(node_id.as_str(), 0);
             adjacency.insert(node_id.as_str(), Vec::new());
@@ -201,42 +308,39 @@ impl GitGraphDatabase {
                 .push(edge.to.as_str());
         }
 
-        // Find all nodes with in-degree 0 (sorted for deterministic output)
+        // Ready queue ordered by insertion (statement) order
         let mut queue: Vec<&str> = in_degree
             .iter()
             .filter(|(_, &degree)| degree == 0)
             .map(|(&id, _)| id)
             .collect();
-        queue.sort(); // Ensure deterministic order
+        queue.sort_by_key(|id| std::cmp::Reverse(self.insertion_index(id)));
 
         let mut result = Vec::new();
 
-        // Process nodes (use pop to maintain sorted order - process last alphabetically first)
         while let Some(node_id) = queue.pop() {
             result.push(node_id);
 
-            // Reduce in-degree of neighbors
             if let Some(neighbors) = adjacency.get(node_id) {
                 for &neighbor in neighbors {
                     let degree = in_degree.get_mut(neighbor).unwrap();
                     *degree -= 1;
                     if *degree == 0 {
-                        // Insert in sorted position for deterministic order
-                        let pos = queue.binary_search(&neighbor).unwrap_or_else(|p| p);
-                        queue.insert(pos, neighbor);
+                        queue.push(neighbor);
+                        queue.sort_by_key(|id| std::cmp::Reverse(self.insertion_index(id)));
                     }
                 }
             }
         }
 
-        // Add any remaining nodes (cycles) in sorted order for determinism
+        // Add any remaining nodes (cycles) in insertion order for determinism
         let mut remaining: Vec<&str> = self
             .nodes
             .keys()
             .map(|s| s.as_str())
             .filter(|id| !result.contains(id))
             .collect();
-        remaining.sort();
+        remaining.sort_by_key(|id| self.insertion_index(id));
         result.extend(remaining);
 
         result
@@ -262,5 +366,41 @@ mod tests {
         db.add_commit("c2", None::<String>).unwrap();
         db.add_parent_edge("c2", "c1").unwrap();
         assert_eq!(db.edge_count(), 1);
+    }
+
+    #[test]
+    fn test_default_direction_is_lr() {
+        // Mermaid's default gitGraph orientation is LR
+        assert_eq!(GitGraphDatabase::new().direction(), Direction::LeftRight);
+    }
+
+    #[test]
+    fn test_topological_sort_uses_insertion_order() {
+        let mut db = GitGraphDatabase::new();
+        // Deliberately non-alphabetical insertion order
+        db.add_commit("zeta", None::<String>).unwrap();
+        db.add_commit("alpha", None::<String>).unwrap();
+        db.add_commit("mid", None::<String>).unwrap();
+        db.add_parent_edge("zeta", "alpha").unwrap();
+        db.add_parent_edge("alpha", "mid").unwrap();
+
+        assert_eq!(db.topological_sort(), vec!["zeta", "alpha", "mid"]);
+    }
+
+    #[test]
+    fn test_display_label_with_tags() {
+        let mut db = GitGraphDatabase::new();
+        db.add_commit("c1", None::<String>).unwrap();
+        db.set_commit_meta(
+            "c1",
+            CommitMeta {
+                tags: vec!["v1.0".into(), "rc1".into()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(db.display_label("c1"), "c1 [v1.0] [rc1]");
+
+        db.set_show_commit_label(false);
+        assert_eq!(db.display_label("c1"), "[v1.0] [rc1]");
     }
 }

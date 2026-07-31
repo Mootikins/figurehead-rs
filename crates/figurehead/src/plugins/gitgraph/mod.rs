@@ -8,15 +8,19 @@
 //! - Branches: `*--*--*` with branch labels
 //! - Merges: `*--*--*` showing merge commits
 
+mod config;
 mod database;
 mod detector;
+mod errors;
 mod layout;
 mod parser;
 mod renderer;
 mod syntax_parser;
 
-pub use database::GitGraphDatabase;
+pub use config::GitGraphConfig;
+pub use database::{CommitMeta, CommitType, GitGraphDatabase};
 pub use detector::GitGraphDetector;
+pub use errors::GitGraphError;
 pub use layout::{GitGraphLayoutAlgorithm, GitGraphLayoutResult};
 pub use parser::GitGraphParser;
 pub use renderer::GitGraphRenderer;
