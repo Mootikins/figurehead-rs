@@ -224,9 +224,7 @@ impl MindmapRenderer {
 
         let chars = self.shape_chars(node.shape);
         let mut rows = Vec::with_capacity(node.label.len() + 2);
-        let bar: String = std::iter::repeat(chars.horizontal)
-            .take(width + 2)
-            .collect();
+        let bar: String = std::iter::repeat_n(chars.horizontal, width + 2).collect();
         rows.push(format!("{}{}{}", chars.top_left, bar, chars.top_right));
         for line in &node.label {
             let pad = width - UnicodeWidthStr::width(line.as_str());

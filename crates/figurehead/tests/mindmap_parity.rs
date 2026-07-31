@@ -312,10 +312,7 @@ fn tolerates_trailing_whitespace_lines() {
 fn ascii_mode_emits_only_ascii_structure() {
     let input = "mindmap\n  root((The Root))\n    A[Sq]\n    B(Rnd)\n    C{{Hex}}\n    D)Cloud(\n    E))Bang((\n    Plain\n";
     let out = render_ascii(input);
-    assert!(
-        out.chars().all(|c| c.is_ascii()),
-        "non-ascii chars in ascii mode:\n{out}"
-    );
+    assert!(out.is_ascii(), "non-ascii chars in ascii mode:\n{out}");
     for label in ["The Root", "Sq", "Rnd", "Hex", "Cloud", "Bang", "Plain"] {
         assert!(out.contains(label), "missing {label:?} in:\n{out}");
     }
