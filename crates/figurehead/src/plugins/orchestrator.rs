@@ -7,7 +7,9 @@ use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, info, span, trace, warn, Level};
 
-use crate::core::{Database, Detector, DiagramPipeline, Parser, RenderConfig, Renderer};
+use crate::core::{
+    prepend_title, preprocess, Database, Detector, DiagramPipeline, Parser, RenderConfig, Renderer,
+};
 use crate::plugins::class::ClassDatabase;
 use crate::plugins::flowchart::FlowchartDatabase;
 use crate::plugins::gitgraph::GitGraphDatabase;
@@ -159,8 +161,16 @@ impl Orchestrator {
 
     /// Detect diagram type from input text
     ///
+    /// The input is preprocessed first (frontmatter, `%%{...}%%` directives,
+    /// and `%%` comments stripped) so detectors see clean diagram text.
     /// Finds the detector with highest confidence score.
     pub fn detect_diagram_type(&self, input: &str) -> Result<String> {
+        let preprocessed = preprocess(input);
+        self.detect_diagram_type_preprocessed(&preprocessed.text)
+    }
+
+    /// Detect diagram type on already-preprocessed text
+    fn detect_diagram_type_preprocessed(&self, input: &str) -> Result<String> {
         let detect_span = span!(Level::INFO, "detect_diagram_type", input_len = input.len());
         let _enter = detect_span.enter();
 
@@ -202,43 +212,54 @@ impl Orchestrator {
         Err(anyhow::anyhow!("No suitable detector found for input"))
     }
 
-    /// Process input through the complete pipeline (for flowcharts only)
+    /// Process input through the complete pipeline
     ///
-    /// Runs detector → parser → renderer using registered plugins.
+    /// The input is preprocessed first (frontmatter, `%%{...}%%` directives,
+    /// and `%%` comments stripped), then runs detector → parser → renderer
+    /// using registered plugins. A frontmatter `title:` is rendered as a
+    /// centered line above the diagram output.
     pub fn process(&self, input: &str) -> Result<String> {
         let process_span = span!(Level::INFO, "process_diagram", input_len = input.len());
         let _enter = process_span.enter();
 
         info!("Starting diagram processing pipeline");
 
-        // Step 1: Detect diagram type (must be flowchart for now)
+        // Step 0: Preprocess (frontmatter / directives / comments / line endings)
+        let preprocessed = preprocess(input);
+        let clean = preprocessed.text.as_str();
+
+        // Step 1: Detect diagram type
         let detect_span = span!(Level::DEBUG, "pipeline_detect");
         let _detect_enter = detect_span.enter();
-        let diagram_type = self.detect_diagram_type(input)?;
+        let diagram_type = self.detect_diagram_type_preprocessed(clean)?;
         debug!(diagram_type, "Diagram type detected");
         drop(_detect_enter);
 
-        match diagram_type.as_str() {
-            "flowchart" => self.process_flowchart(input),
-            "gitgraph" => self.process_gitgraph(input),
-            "sequence" => self.process_sequence(input),
-            "class" => self.process_class(input),
-            "state" => self.process_state(input),
+        let output = match diagram_type.as_str() {
+            "flowchart" => self.process_flowchart(clean),
+            "gitgraph" => self.process_gitgraph(clean),
+            "sequence" => self.process_sequence(clean),
+            "class" => self.process_class(clean),
+            "state" => self.process_state(clean),
             _ => {
                 if let Some(pipeline) = self
                     .pipelines
                     .iter()
                     .find(|p| p.name() == diagram_type.as_str())
                 {
-                    return pipeline.process(input, &self.render_config);
+                    pipeline.process(clean, &self.render_config)
+                } else {
+                    warn!(diagram_type, "Unsupported diagram type");
+                    Err(anyhow::anyhow!(
+                        "Unsupported diagram type: {}",
+                        diagram_type
+                    ))
                 }
-                warn!(diagram_type, "Unsupported diagram type");
-                Err(anyhow::anyhow!(
-                    "Unsupported diagram type: {}",
-                    diagram_type
-                ))
             }
-        }
+        }?;
+
+        // Step 3: Render frontmatter title (if any) above the diagram
+        Ok(prepend_title(&output, preprocessed.title.as_deref()))
     }
 
     /// Process flowchart input directly (skip detection)
