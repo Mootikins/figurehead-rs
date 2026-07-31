@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `packet` diagram type
 pub struct PacketPipeline;
 
-const KEYWORDS: &[&str] = &["packet", "packet-beta", ];
+const KEYWORDS: &[&str] = &["packet", "packet-beta"];
 
 impl DiagramPipeline for PacketPipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for PacketPipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "packet diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("packet diagrams are not implemented yet"))
     }
 }

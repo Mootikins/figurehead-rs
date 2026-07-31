@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `timeline` diagram type
 pub struct TimelinePipeline;
 
-const KEYWORDS: &[&str] = &["timeline", ];
+const KEYWORDS: &[&str] = &["timeline"];
 
 impl DiagramPipeline for TimelinePipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for TimelinePipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "timeline diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("timeline diagrams are not implemented yet"))
     }
 }
