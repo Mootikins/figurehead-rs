@@ -1,0 +1,7 @@
+            ┌── Origins ─┬── Long history
+╔═════════╗ │            └── Popularisation
+║ mindmap ╠─┤
+╚═════════╝ │             ┌── On effectiveness
+            └── Research ─┤
+                          └── Tools ─┬── Pen and paper
+                                     └── Mermaid

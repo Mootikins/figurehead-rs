@@ -1,0 +1,11 @@
+                  System Context diagram for Internet Banking System
+                          Uses
+┌─────────────────────────┐    ┌──────────────────────────┐    ┌─────────────────────┐
+│ Banking Customer A      │    │ Internet Banking         │    │ E-mail System       │
+│ <<person>>              │───▶│ System                   │    │ <<external system>> │
+│                         │    │ <<system>>               │───▶│                     │
+│ A customer of the bank. │    │                          │    │ The internal e-mail │
+└─────────────────────────┘    │ Allows customers to view │    │ system.             │
+                               │ information about their  │    └─────────────────────┘
+                               │ bank accounts.           │ Sends e-mails [SMTP]
+                               └──────────────────────────┘

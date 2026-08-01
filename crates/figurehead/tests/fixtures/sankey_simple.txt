@@ -1,0 +1,14 @@
+Agricultural 'waste' ══124.729═══▶ Bio-conversion
+
+Bio-conversion       ══280.322═══▶ Solid
+Bio-conversion       ──81.144────▶ Gas
+Bio-conversion       ──26.862────▶ Losses
+Bio-conversion       ╌╌0.597╌╌╌╌╌▶ Liquid
+
+Node totals
+  Agricultural 'waste'  in       -  out 124.729
+  Bio-conversion        in 124.729  out 388.925
+  Liquid                in   0.597  out       -
+  Losses                in  26.862  out       -
+  Solid                 in 280.322  out       -
+  Gas                   in  81.144  out       -

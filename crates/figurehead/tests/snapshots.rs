@@ -399,6 +399,377 @@ fn test_class_all_relationships() {
     );
 }
 
+// =============================================================================
+// State Diagram Snapshots
+// =============================================================================
+
+#[test]
+fn test_state_simple() {
+    assert_fixture(
+        "state_simple",
+        r#"stateDiagram-v2
+    [*] --> Still
+    Still --> [*]
+    Still --> Moving
+    Moving --> Still
+    Moving --> Crash
+    Crash --> [*]"#,
+    );
+}
+
+#[test]
+fn test_state_composite() {
+    assert_fixture(
+        "state_composite",
+        r#"stateDiagram-v2
+    [*] --> First
+    state First {
+        [*] --> Second
+        Second --> Third
+    }
+    First --> [*]"#,
+    );
+}
+
+// =============================================================================
+// ER Diagram Snapshots
+// =============================================================================
+
+#[test]
+fn test_er_simple() {
+    assert_fixture(
+        "er_simple",
+        r#"erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ LINE-ITEM : contains
+    CUSTOMER }|..|{ DELIVERY-ADDRESS : uses"#,
+    );
+}
+
+#[test]
+fn test_er_with_attributes() {
+    assert_fixture(
+        "er_with_attributes",
+        r#"erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    CUSTOMER {
+        string name
+        string custNumber PK
+    }
+    ORDER {
+        int orderNumber PK
+        string deliveryAddress
+    }"#,
+    );
+}
+
+// =============================================================================
+// Pie Chart Snapshots
+// =============================================================================
+
+#[test]
+fn test_pie_simple() {
+    assert_fixture(
+        "pie_simple",
+        r#"pie title Pets adopted by volunteers
+    "Dogs" : 386
+    "Cats" : 85
+    "Rats" : 15"#,
+    );
+}
+
+// =============================================================================
+// Gantt Chart Snapshots
+// =============================================================================
+
+#[test]
+fn test_gantt_simple() {
+    assert_fixture(
+        "gantt_simple",
+        r#"gantt
+    title A Gantt Diagram
+    dateFormat YYYY-MM-DD
+    section Section
+        A task          : a1, 2014-01-01, 30d
+        Another task    : after a1, 20d
+    section Another
+        Task in Another : 2014-01-12, 12d
+        another task    : 24d"#,
+    );
+}
+
+// =============================================================================
+// User Journey Snapshots
+// =============================================================================
+
+#[test]
+fn test_journey_simple() {
+    assert_fixture(
+        "journey_simple",
+        r#"journey
+    title My working day
+    section Go to work
+      Make tea: 5: Me
+      Go upstairs: 3: Me
+      Do work: 1: Me, Cat
+    section Go home
+      Go downstairs: 5: Me
+      Sit down: 5: Me"#,
+    );
+}
+
+// =============================================================================
+// Timeline Snapshots
+// =============================================================================
+
+#[test]
+fn test_timeline_simple() {
+    assert_fixture(
+        "timeline_simple",
+        r#"timeline
+    title History of Social Media Platform
+    2002 : LinkedIn
+    2004 : Facebook
+         : Google
+    2005 : YouTube
+    2006 : Twitter"#,
+    );
+}
+
+// =============================================================================
+// Kanban Snapshots
+// =============================================================================
+
+#[test]
+fn test_kanban_simple() {
+    assert_fixture(
+        "kanban_simple",
+        r#"kanban
+  Todo
+    [Create Documentation]
+    docs[Create Blog about the new diagram]
+  [In progress]
+    id6[Create renderer so that it works in all cases]
+  id9[Ready for deploy]
+    id8[Design grammar]"#,
+    );
+}
+
+// =============================================================================
+// Mindmap Snapshots
+// =============================================================================
+
+#[test]
+fn test_mindmap_simple() {
+    assert_fixture(
+        "mindmap_simple",
+        r#"mindmap
+  root((mindmap))
+    Origins
+      Long history
+      Popularisation
+    Research
+      On effectiveness
+      Tools
+        Pen and paper
+        Mermaid"#,
+    );
+}
+
+// =============================================================================
+// Quadrant Chart Snapshots
+// =============================================================================
+
+#[test]
+fn test_quadrant_simple() {
+    assert_fixture(
+        "quadrant_simple",
+        r#"quadrantChart
+    title Reach and engagement of campaigns
+    x-axis Low Reach --> High Reach
+    y-axis Low Engagement --> High Engagement
+    quadrant-1 We should expand
+    quadrant-2 Need to promote
+    quadrant-3 Re-evaluate
+    quadrant-4 May be improved
+    Campaign A: [0.3, 0.6]
+    Campaign B: [0.45, 0.23]
+    Campaign C: [0.57, 0.69]"#,
+    );
+}
+
+// =============================================================================
+// XY Chart Snapshots
+// =============================================================================
+
+#[test]
+fn test_xychart_simple() {
+    assert_fixture(
+        "xychart_simple",
+        r#"xychart-beta
+    title "Sales Revenue"
+    x-axis [jan, feb, mar, apr, may]
+    y-axis "Revenue (in $)" 4000 --> 11000
+    bar [5000, 6000, 7500, 8200, 9500]
+    line [5000, 6000, 7500, 8200, 9500]"#,
+    );
+}
+
+// =============================================================================
+// Packet Diagram Snapshots
+// =============================================================================
+
+#[test]
+fn test_packet_simple() {
+    assert_fixture(
+        "packet_simple",
+        r#"packet-beta
+0-15: "Source Port"
+16-31: "Destination Port"
+32-63: "Sequence Number"
+64-95: "Acknowledgment Number""#,
+    );
+}
+
+// =============================================================================
+// Requirement Diagram Snapshots
+// =============================================================================
+
+#[test]
+fn test_requirement_simple() {
+    assert_fixture(
+        "requirement_simple",
+        r#"requirementDiagram
+    requirement test_req {
+        id: 1
+        text: the test text.
+        risk: high
+        verifymethod: test
+    }
+    element test_entity {
+        type: simulation
+    }
+    test_entity - satisfies -> test_req"#,
+    );
+}
+
+// =============================================================================
+// Info Snapshots
+// =============================================================================
+
+#[test]
+fn test_info_simple() {
+    assert_fixture("info_simple", "info");
+}
+
+// =============================================================================
+// Block Diagram Snapshots
+// =============================================================================
+
+#[test]
+fn test_block_simple() {
+    assert_fixture(
+        "block_simple",
+        r#"block-beta
+columns 3
+  a["Block A"] b["Block B"] c["Block C"]
+  d["Wide Block"]:3"#,
+    );
+}
+
+// =============================================================================
+// Architecture Diagram Snapshots
+// =============================================================================
+
+#[test]
+fn test_architecture_simple() {
+    assert_fixture(
+        "architecture_simple",
+        r#"architecture-beta
+    group api(cloud)[API]
+
+    service db(database)[Database] in api
+    service disk1(disk)[Storage] in api
+    service server(server)[Server] in api
+
+    db:L -- R:server
+    disk1:T -- B:db"#,
+    );
+}
+
+// =============================================================================
+// Treemap Snapshots
+// =============================================================================
+
+#[test]
+fn test_treemap_simple() {
+    assert_fixture(
+        "treemap_simple",
+        r#"treemap-beta
+"Category A"
+    "Item A1": 10
+    "Item A2": 20
+"Category B"
+    "Item B1": 15
+    "Item B2": 25"#,
+    );
+}
+
+// =============================================================================
+// Sankey Diagram Snapshots
+// =============================================================================
+
+#[test]
+fn test_sankey_simple() {
+    assert_fixture(
+        "sankey_simple",
+        r#"sankey-beta
+Agricultural 'waste',Bio-conversion,124.729
+Bio-conversion,Liquid,0.597
+Bio-conversion,Losses,26.862
+Bio-conversion,Solid,280.322
+Bio-conversion,Gas,81.144"#,
+    );
+}
+
+// =============================================================================
+// Radar Chart Snapshots
+// =============================================================================
+
+#[test]
+fn test_radar_simple() {
+    assert_fixture(
+        "radar_simple",
+        r#"radar-beta
+  title Grades
+  axis m["Math"], s["Science"], e["English"]
+  axis h["History"], g["Geography"], a["Art"]
+  curve alice["Alice"]{85, 90, 80, 70, 75, 90}
+  curve bob["Bob"]{70, 75, 85, 80, 90, 85}
+
+  max 100
+  min 0"#,
+    );
+}
+
+// =============================================================================
+// C4 Diagram Snapshots
+// =============================================================================
+
+#[test]
+fn test_c4_context_simple() {
+    assert_fixture(
+        "c4_context_simple",
+        r#"C4Context
+    title System Context diagram for Internet Banking System
+    Person(customerA, "Banking Customer A", "A customer of the bank.")
+    System(SystemAA, "Internet Banking System", "Allows customers to view information about their bank accounts.")
+    System_Ext(SystemE, "E-mail System", "The internal e-mail system.")
+    Rel(customerA, SystemAA, "Uses")
+    Rel(SystemAA, SystemE, "Sends e-mails", "SMTP")"#,
+    );
+}
+
 #[test]
 fn test_class_full_featured() {
     assert_fixture(
