@@ -62,6 +62,10 @@ pub struct StateDatabase {
     state_classes: HashMap<String, Vec<String>>,
     /// Inline `style` statement styles keyed by state id
     inline_styles: HashMap<String, StyleDefinition>,
+    /// Concurrent regions (from `--` dividers inside a composite state).
+    /// When non-empty, this database's content lives in the regions rather
+    /// than in its own state/transition lists.
+    regions: Vec<StateDatabase>,
     /// Notes (block, inline, floating)
     notes: Vec<StateNote>,
     /// Declared layout direction (TB/TD/BT/LR/RL); parsed, layout support pending
@@ -161,6 +165,14 @@ impl StateDatabase {
         if !classes.iter().any(|c| c == class_name) {
             classes.push(class_name.to_string());
         }
+        // Mirror onto the NodeData so downstream consumers (e.g. the CLI
+        // colorizer) see classes the same way the flowchart plugin exposes
+        // them
+        if let Some(node) = self.states.iter_mut().find(|s| s.id == state_id) {
+            if !node.classes.iter().any(|c| c == class_name) {
+                node.classes.push(class_name.to_string());
+            }
+        }
         Ok(())
     }
 
@@ -171,12 +183,26 @@ impl StateDatabase {
             .entry(state_id.to_string())
             .or_default()
             .merge(&style);
+        // Mirror onto the NodeData (flowchart-style exposure)
+        if let Some(node) = self.states.iter_mut().find(|s| s.id == state_id) {
+            node.inline_style
+                .get_or_insert_with(StyleDefinition::default)
+                .merge(&style);
+        }
         Ok(())
     }
 
     /// All classDef definitions
     pub fn class_defs(&self) -> &HashMap<String, StyleDefinition> {
         &self.class_defs
+    }
+
+    /// Iterate classDef definitions as (name, style) pairs.
+    ///
+    /// Mirrors `FlowchartDatabase::class_definitions` so style consumers
+    /// (e.g. the CLI colorizer) can treat both databases uniformly.
+    pub fn class_definitions(&self) -> impl Iterator<Item = (&str, &StyleDefinition)> {
+        self.class_defs.iter().map(|(k, v)| (k.as_str(), v))
     }
 
     /// Class names applied to a state
@@ -207,6 +233,30 @@ impl StateDatabase {
         } else {
             Some(style)
         }
+    }
+
+    /// Append a new concurrent region and return it
+    pub fn add_region(&mut self) -> &mut StateDatabase {
+        self.regions.push(StateDatabase::new());
+        self.regions.last_mut().expect("region just pushed")
+    }
+
+    /// Concurrent regions (empty for non-concurrent databases)
+    pub fn regions(&self) -> &[StateDatabase] {
+        &self.regions
+    }
+
+    /// True when this database is split into concurrent regions
+    pub fn has_regions(&self) -> bool {
+        !self.regions.is_empty()
+    }
+
+    /// Find a state in this database or (recursively) its concurrent regions
+    pub fn find_state(&self, id: &str) -> Option<&NodeData> {
+        self.states
+            .iter()
+            .find(|s| s.id == id)
+            .or_else(|| self.regions.iter().find_map(|r| r.find_state(id)))
     }
 
     /// Add a note
@@ -316,6 +366,7 @@ impl StateDatabase {
         self.class_defs.clear();
         self.state_classes.clear();
         self.inline_styles.clear();
+        self.regions.clear();
         self.notes.clear();
         self.direction = None;
         self.title = None;
@@ -335,7 +386,7 @@ impl Database for StateDatabase {
     }
 
     fn get_node(&self, id: &str) -> Option<&Self::Node> {
-        self.states.iter().find(|s| s.id == id)
+        self.find_state(id)
     }
 
     fn nodes(&self) -> impl Iterator<Item = &Self::Node> {
@@ -488,6 +539,38 @@ mod tests {
         assert!(child.has_start_terminal());
         assert!(child.has_end_terminal());
         assert_eq!(db.kind_of("First"), StateKind::Composite);
+    }
+
+    #[test]
+    fn test_classes_mirrored_onto_node_data() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("Still", "Moving")).unwrap();
+        db.apply_class("Moving", "movement").unwrap();
+        db.apply_class("Moving", "movement").unwrap(); // no duplicates
+        let node = db.get_node("Moving").unwrap();
+        assert_eq!(node.classes, vec!["movement".to_string()]);
+    }
+
+    #[test]
+    fn test_inline_style_mirrored_onto_node_data() {
+        let mut db = StateDatabase::new();
+        db.apply_inline_style("A", StyleDefinition::parse("fill:#f9f,stroke:#333"))
+            .unwrap();
+        let node = db.get_node("A").unwrap();
+        let style = node.inline_style.as_ref().expect("inline style on node");
+        assert!(style.fill.is_some());
+    }
+
+    #[test]
+    fn test_class_definitions_iterator() {
+        let mut db = StateDatabase::new();
+        db.add_class_def("bad", StyleDefinition::parse("fill:#f00"));
+        db.add_class_def("good", StyleDefinition::parse("fill:#0f0"));
+        let defs: Vec<(&str, &StyleDefinition)> = db.class_definitions().collect();
+        assert_eq!(defs.len(), 2);
+        assert!(defs
+            .iter()
+            .any(|(name, s)| *name == "bad" && s.fill.is_some()));
     }
 
     #[test]

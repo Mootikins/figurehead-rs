@@ -527,10 +527,10 @@ impl StateParser {
             }
             let lower = line.to_ascii_lowercase();
 
-            // Concurrency divider inside composites: not yet supported;
+            // Concurrency divider outside a composite state has no meaning;
             // consume without corrupting surrounding statements
             if line == "--" {
-                warn!("Concurrency divider '--' is not yet supported; sections are merged");
+                warn!("Concurrency divider '--' outside a composite state; ignored");
                 continue;
             }
 
@@ -566,7 +566,19 @@ impl StateParser {
                 let child = database.composite_mut(&id)?;
                 let body = &lines[start..end];
                 trace!(state_id = %id, body_lines = body.len(), "Parsing composite state body");
-                applied += self.parse_lines(body, child)?;
+
+                // Split the body into concurrent regions at top-level `--`
+                // dividers
+                let segments = Self::split_concurrent_regions(body);
+                if segments.len() > 1 {
+                    debug!(state_id = %id, regions = segments.len(), "Concurrent regions");
+                    for segment in segments {
+                        let region = child.add_region();
+                        applied += self.parse_lines(segment, region)?;
+                    }
+                } else {
+                    applied += self.parse_lines(body, child)?;
+                }
                 applied += 1;
                 continue;
             }
@@ -639,6 +651,28 @@ impl StateParser {
             }
         }
         Ok(applied)
+    }
+
+    /// Split a composite state body into concurrent regions at top-level
+    /// `--` divider lines (dividers nested inside inner composites belong to
+    /// those composites)
+    fn split_concurrent_regions<'a>(body: &'a [&'a str]) -> Vec<&'a [&'a str]> {
+        let mut segments: Vec<&[&str]> = Vec::new();
+        let mut depth = 0usize;
+        let mut start = 0usize;
+        for (i, raw) in body.iter().enumerate() {
+            let line = strip_trailing_comment(raw.trim());
+            if line.ends_with('{') {
+                depth += 1;
+            } else if line == "}" {
+                depth = depth.saturating_sub(1);
+            } else if line == "--" && depth == 0 {
+                segments.push(&body[start..i]);
+                start = i + 1;
+            }
+        }
+        segments.push(&body[start..]);
+        segments
     }
 
     /// Check if a line is a header line
@@ -996,6 +1030,59 @@ stateDiagram-v2
         let first = db.composite("First").unwrap();
         let second = first.composite("Second").unwrap();
         assert_eq!(second.transition_count(), 2);
+    }
+
+    #[test]
+    fn test_concurrency_divider_creates_regions() {
+        let parser = StateParser::new();
+        let mut db = StateDatabase::new();
+
+        let input = r#"stateDiagram-v2
+    [*] --> Active
+    state Active {
+        [*] --> NumLockOff
+        NumLockOff --> NumLockOn
+        --
+        [*] --> CapsLockOff
+        --
+        [*] --> ScrollLockOff
+    }
+"#;
+        parser.parse(input, &mut db).unwrap();
+        let child = db.composite("Active").unwrap();
+        assert!(child.has_regions());
+        assert_eq!(child.regions().len(), 3);
+        assert_eq!(child.regions()[0].transition_count(), 2);
+        assert_eq!(child.regions()[1].transition_count(), 1);
+        // Each region gets its own scoped start terminal
+        assert!(child.regions().iter().all(|r| r.has_start_terminal()));
+        // Aggregated lookup still finds states inside regions
+        assert!(child.get_node("NumLockOn").is_some());
+        assert!(child.get_node("CapsLockOff").is_some());
+        assert!(child.get_node("ScrollLockOff").is_some());
+    }
+
+    #[test]
+    fn test_divider_inside_nested_composite_stays_nested() {
+        let parser = StateParser::new();
+        let mut db = StateDatabase::new();
+
+        let input = r#"stateDiagram-v2
+    state Outer {
+        a --> b
+        state Inner {
+            c --> d
+            --
+            e --> f
+        }
+    }
+"#;
+        parser.parse(input, &mut db).unwrap();
+        let outer = db.composite("Outer").unwrap();
+        // The divider belongs to Inner, not Outer
+        assert!(!outer.has_regions());
+        let inner = outer.composite("Inner").unwrap();
+        assert_eq!(inner.regions().len(), 2);
     }
 
     #[test]

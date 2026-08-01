@@ -21,7 +21,7 @@ pub use database::{
     NotePosition, StateDatabase, StateKind, StateNote, END_TERMINAL, START_TERMINAL,
 };
 pub use detector::StateDetector;
-pub use layout::{StateLayoutAlgorithm, StateLayoutResult};
+pub use layout::{Orientation, StateLayoutAlgorithm, StateLayoutResult};
 pub use parser::StateParser;
 pub use renderer::StateRenderer;
 

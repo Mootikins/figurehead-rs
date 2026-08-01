@@ -4,12 +4,49 @@
 //! boxes, choice diamonds, fork/join bars, self-loops, and back-edges
 //! (cycles).
 
-use super::database::{StateDatabase, StateKind, START_TERMINAL};
-use super::layout::{PositionedTransition, StateLayoutAlgorithm, StateLayoutResult};
+use super::database::{NotePosition, StateDatabase, StateKind, START_TERMINAL};
+use super::layout::{Orientation, PositionedTransition, StateLayoutAlgorithm, StateLayoutResult};
 use crate::core::{AsciiCanvas, CharacterSet, Database, NodeShape, Renderer};
 use anyhow::Result;
 use std::collections::HashMap;
-use tracing::{debug, span, trace, Level};
+use tracing::{debug, span, trace, warn, Level};
+
+/// Maximum text width inside a note box before wrapping
+const NOTE_WRAP_WIDTH: usize = 28;
+
+/// A note box planned for drawing beside a state
+struct NotePlan {
+    lines: Vec<String>,
+    width: usize,
+    height: usize,
+    /// Target state id (None for floating notes)
+    target: Option<String>,
+    position: NotePosition,
+}
+
+/// Wrap text at word boundaries to at most `max` characters per line
+fn wrap_text(text: &str, max: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        if current.is_empty() {
+            current = word.to_string();
+        } else if current.chars().count() + 1 + word.chars().count() <= max {
+            current.push(' ');
+            current.push_str(word);
+        } else {
+            lines.push(std::mem::take(&mut current));
+            current = word.to_string();
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
 
 /// Box drawing characters
 struct BoxChars {
@@ -304,6 +341,453 @@ impl StateRenderer {
                     let label_start = label_x.saturating_sub(lbl.chars().count() / 2);
                     canvas.draw_text(label_start, mid_y.saturating_sub(1), lbl);
                 }
+            }
+        }
+    }
+
+    /// Draw a single upward edge (BT layouts): from just above the source box
+    /// up to `to_y` where the arrow head sits, pointing at the target bottom
+    fn draw_single_edge_up(
+        &self,
+        canvas: &mut AsciiCanvas,
+        from_x: usize,
+        from_y: usize,
+        to_x: usize,
+        to_y: usize,
+        label: Option<&str>,
+    ) {
+        if to_y >= from_y {
+            return;
+        }
+        let arrow_up = if self.is_unicode() { '▲' } else { '^' };
+        let v_line = if self.is_unicode() { '│' } else { '|' };
+        let h_line = if self.is_unicode() { '─' } else { '-' };
+
+        if from_x == to_x {
+            for y in (to_y + 1)..=from_y {
+                canvas.set_char(from_x, y, v_line);
+            }
+            canvas.set_char(from_x, to_y, arrow_up);
+            if let Some(lbl) = label {
+                if !lbl.is_empty() {
+                    canvas.draw_text(from_x + 2, to_y + (from_y - to_y) / 2, lbl);
+                }
+            }
+        } else {
+            let mid_y = to_y + (from_y - to_y) / 2;
+            for y in (mid_y + 1)..=from_y {
+                canvas.set_char(from_x, y, v_line);
+            }
+            // Corner where the line leaves the source column (from below,
+            // turning toward the target column)
+            let corner1 = if self.is_unicode() {
+                if to_x > from_x {
+                    '┌'
+                } else {
+                    '┐'
+                }
+            } else {
+                '+'
+            };
+            canvas.set_char(from_x, mid_y, corner1);
+            let (h_start, h_end) = if to_x > from_x {
+                (from_x + 1, to_x)
+            } else {
+                (to_x + 1, from_x)
+            };
+            for x in h_start..h_end {
+                canvas.set_char(x, mid_y, h_line);
+            }
+            // Corner where the line turns up into the target column
+            let corner2 = if self.is_unicode() {
+                if to_x > from_x {
+                    '┘'
+                } else {
+                    '└'
+                }
+            } else {
+                '+'
+            };
+            canvas.set_char(to_x, mid_y, corner2);
+            for y in (to_y + 1)..mid_y {
+                canvas.set_char(to_x, y, v_line);
+            }
+            canvas.set_char(to_x, to_y, arrow_up);
+            if let Some(lbl) = label {
+                if !lbl.is_empty() {
+                    let label_x = (from_x + to_x) / 2;
+                    canvas.draw_text(
+                        label_x.saturating_sub(lbl.chars().count() / 2),
+                        mid_y.saturating_sub(1),
+                        lbl,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Draw a single horizontal edge (LR/RL layouts). `arrow_x` is the cell
+    /// where the arrow head is drawn, adjacent to the target border.
+    fn draw_single_edge_h(
+        &self,
+        canvas: &mut AsciiCanvas,
+        from_x: usize,
+        from_y: usize,
+        arrow_x: usize,
+        to_y: usize,
+        label: Option<&str>,
+    ) {
+        if from_x == arrow_x {
+            return;
+        }
+        let rightward = arrow_x > from_x;
+        let arrow = if self.is_unicode() {
+            if rightward {
+                '►'
+            } else {
+                '◄'
+            }
+        } else if rightward {
+            '>'
+        } else {
+            '<'
+        };
+        let v_line = if self.is_unicode() { '│' } else { '|' };
+        let h_line = if self.is_unicode() { '─' } else { '-' };
+
+        if from_y == to_y {
+            let (h_start, h_end) = if rightward {
+                (from_x, arrow_x)
+            } else {
+                (arrow_x + 1, from_x + 1)
+            };
+            for x in h_start..h_end {
+                canvas.set_char(x, from_y, h_line);
+            }
+            canvas.set_char(arrow_x, to_y, arrow);
+            if let Some(lbl) = label {
+                if !lbl.is_empty() {
+                    let len = lbl.chars().count();
+                    let mid = (from_x + arrow_x) / 2;
+                    if len + 2 < h_end.saturating_sub(h_start) {
+                        // Label fits inline on the line itself
+                        canvas.draw_text(mid.saturating_sub(len / 2), from_y, lbl);
+                    } else {
+                        // Fall back to the free row above the box band
+                        canvas.draw_text(
+                            mid.saturating_sub(len / 2),
+                            from_y.saturating_sub(2),
+                            lbl,
+                        );
+                    }
+                }
+            }
+        } else {
+            let mid_x = (from_x + arrow_x) / 2;
+            let (h1_start, h1_end) = if rightward {
+                (from_x, mid_x)
+            } else {
+                (mid_x + 1, from_x + 1)
+            };
+            for x in h1_start..h1_end {
+                canvas.set_char(x, from_y, h_line);
+            }
+            let downward = to_y > from_y;
+            // Corner leaving the source row toward the target row
+            let corner1 = if self.is_unicode() {
+                match (rightward, downward) {
+                    (true, true) => '┐',
+                    (true, false) => '┘',
+                    (false, true) => '┌',
+                    (false, false) => '└',
+                }
+            } else {
+                '+'
+            };
+            self.set_corner(canvas, mid_x, from_y, corner1);
+            let (v_start, v_end) = if downward {
+                (from_y + 1, to_y)
+            } else {
+                (to_y + 1, from_y)
+            };
+            for y in v_start..v_end {
+                canvas.set_char(mid_x, y, v_line);
+            }
+            // Corner turning back onto the target row
+            let corner2 = if self.is_unicode() {
+                match (rightward, downward) {
+                    (true, true) => '└',
+                    (true, false) => '┌',
+                    (false, true) => '┘',
+                    (false, false) => '┐',
+                }
+            } else {
+                '+'
+            };
+            self.set_corner(canvas, mid_x, to_y, corner2);
+            let (h2_start, h2_end) = if rightward {
+                (mid_x + 1, arrow_x)
+            } else {
+                (arrow_x + 1, mid_x)
+            };
+            for x in h2_start..h2_end {
+                canvas.set_char(x, to_y, h_line);
+            }
+            canvas.set_char(arrow_x, to_y, arrow);
+            if let Some(lbl) = label {
+                if !lbl.is_empty() {
+                    let mid = (from_x + mid_x) / 2;
+                    canvas.draw_text(
+                        mid.saturating_sub(lbl.chars().count() / 2),
+                        from_y.saturating_sub(1),
+                        lbl,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Draw a self-loop above the box (used in horizontal layouts where the
+    /// right side is occupied by outgoing edges)
+    fn draw_self_loop_top(&self, canvas: &mut AsciiCanvas, rect: Rect, label: Option<&str>) {
+        let (x, y, w, _h) = rect;
+        if y < 2 {
+            return;
+        }
+        let cx = x + w / 2;
+        let x1 = cx.saturating_sub(2).max(x + 1);
+        let x2 = (cx + 1).min(x + w.saturating_sub(2));
+        let h_line = if self.is_unicode() { '─' } else { '-' };
+        let arrow_down = if self.is_unicode() { '▼' } else { 'v' };
+        let (left_corner, right_corner) = if self.is_unicode() {
+            ('┌', '┐')
+        } else {
+            ('+', '+')
+        };
+
+        canvas.set_char(x1, y - 1, if self.is_unicode() { '│' } else { '|' });
+        canvas.set_char(x1, y - 2, left_corner);
+        for col in (x1 + 1)..x2 {
+            canvas.set_char(col, y - 2, h_line);
+        }
+        canvas.set_char(x2, y - 2, right_corner);
+        canvas.set_char(x2, y - 1, arrow_down);
+
+        if let Some(lbl) = label {
+            if !lbl.is_empty() {
+                canvas.draw_text(x2 + 2, y - 2, lbl);
+            }
+        }
+    }
+
+    /// True when the direct upward route (BT) would cut through a state box
+    fn up_route_blocked(trans: &PositionedTransition, obstacles: &[Rect]) -> bool {
+        let from_x = trans.from_x;
+        let from_y = trans.from_y;
+        let to_x = trans.to_x;
+        let to_y = trans.to_y;
+        if to_y >= from_y {
+            return false;
+        }
+        if from_x == to_x {
+            return Self::col_blocked(obstacles, from_x, to_y + 1, from_y + 1);
+        }
+        let mid_y = to_y + (from_y - to_y) / 2;
+        let (x_min, x_max) = if to_x > from_x {
+            (from_x, to_x)
+        } else {
+            (to_x, from_x)
+        };
+        Self::col_blocked(obstacles, from_x, mid_y + 1, from_y + 1)
+            || Self::span_blocked(obstacles, mid_y, x_min, x_max + 1, &[])
+            || Self::col_blocked(obstacles, to_x, to_y + 1, mid_y)
+    }
+
+    /// True when the direct horizontal route (LR/RL) would cut through a
+    /// state box. `arrow_x` is the arrow cell adjacent to the target border.
+    fn h_route_blocked(arrow_x: usize, trans: &PositionedTransition, obstacles: &[Rect]) -> bool {
+        let from_x = trans.from_x;
+        let from_y = trans.from_y;
+        let to_y = trans.to_y;
+        let (x_min, x_max) = if arrow_x > from_x {
+            (from_x, arrow_x)
+        } else {
+            (arrow_x + 1, from_x + 1)
+        };
+        if from_y == to_y {
+            return Self::span_blocked(obstacles, from_y, x_min, x_max, &[]);
+        }
+        let mid_x = (from_x + arrow_x) / 2;
+        let (y_min, y_max) = if to_y > from_y {
+            (from_y + 1, to_y)
+        } else {
+            (to_y + 1, from_y)
+        };
+        let (h1_min, h1_max, h2_min, h2_max) = if arrow_x > from_x {
+            (from_x, mid_x + 1, mid_x, arrow_x)
+        } else {
+            (mid_x, from_x + 1, arrow_x + 1, mid_x + 1)
+        };
+        Self::span_blocked(obstacles, from_y, h1_min, h1_max, &[])
+            || Self::col_blocked(obstacles, mid_x, y_min, y_max)
+            || Self::span_blocked(obstacles, to_y, h2_min, h2_max, &[])
+    }
+
+    /// Set a corner character, merging with an existing sibling corner into
+    /// a tee junction where two edges share the cell
+    fn set_corner(&self, canvas: &mut AsciiCanvas, x: usize, y: usize, c: char) {
+        if !self.is_unicode() {
+            canvas.set_char(x, y, '+');
+            return;
+        }
+        let existing = canvas.get_char(x, y);
+        let merged = match (existing, c) {
+            ('┘', '┐') | ('┐', '┘') | ('┤', '┘') | ('┤', '┐') => '┤',
+            ('└', '┌') | ('┌', '└') | ('├', '└') | ('├', '┌') => '├',
+            ('┘', '└') | ('└', '┘') | ('┴', '└') | ('┴', '┘') => '┴',
+            ('┐', '┌') | ('┌', '┐') | ('┬', '┌') | ('┬', '┐') => '┬',
+            _ => c,
+        };
+        canvas.set_char(x, y, merged);
+    }
+
+    /// Plot a line character, drawing a crossing glyph where perpendicular
+    /// line segments intersect and never erasing arrow heads
+    fn plot_line(&self, canvas: &mut AsciiCanvas, x: usize, y: usize, c: char) {
+        let existing = canvas.get_char(x, y);
+        if matches!(existing, '▲' | '▼' | '◄' | '►' | '^' | 'v' | '<' | '>') {
+            return;
+        }
+        let crossing = if self.is_unicode() { '┼' } else { '+' };
+        let perpendicular = matches!(
+            (c, existing),
+            ('│', '─') | ('─', '│') | ('|', '-') | ('-', '|')
+        );
+        if perpendicular || existing == crossing {
+            canvas.set_char(x, y, crossing);
+        } else {
+            canvas.set_char(x, y, c);
+        }
+    }
+
+    /// Draw a back-edge for horizontal layouts through a channel row below
+    /// the diagram
+    fn draw_back_edge_h(
+        &self,
+        canvas: &mut AsciiCanvas,
+        from_rect: Rect,
+        to_rect: Rect,
+        channel_y: usize,
+        label: Option<&str>,
+        obstacles: &[Rect],
+    ) {
+        let (fx, fy, fw, fh) = from_rect;
+        let (tx, ty, tw, th) = to_rect;
+        // Bias exits right-of-center and entries left-of-center so an exit
+        // and an entry on the same state never share a column
+        let fcx = (fx + fw / 2 + 1).min(fx + fw.saturating_sub(1));
+        let fcy = fy + fh / 2;
+        let tcx = (tx + tw / 2).saturating_sub(1).max(tx);
+        let tcy = ty + th / 2;
+
+        // Same column (stacked states): draw a direct vertical edge
+        if tx < fx + fw && fx < tx + tw {
+            if ty >= fy + fh {
+                self.draw_single_edge(canvas, fcx, fy + fh, tcx, ty.saturating_sub(1), label);
+            } else if fy >= ty + th {
+                self.draw_single_edge_up(canvas, fcx, fy.saturating_sub(1), tcx, ty + th, label);
+            }
+            return;
+        }
+
+        let v_line = if self.is_unicode() { '│' } else { '|' };
+        let h_line = if self.is_unicode() { '─' } else { '-' };
+        let arrow_up = if self.is_unicode() { '▲' } else { '^' };
+
+        let target_is_east = tcx > fcx;
+
+        // Exit the source through the bottom if free, otherwise through the
+        // side facing the target
+        let exit_x = if !Self::col_blocked(obstacles, fcx, fy + fh, channel_y) {
+            for y in (fy + fh)..channel_y {
+                self.plot_line(canvas, fcx, y, v_line);
+            }
+            fcx
+        } else if target_is_east {
+            let ex = fx + fw + 1;
+            canvas.set_char(fx + fw, fcy, h_line);
+            canvas.set_char(ex, fcy, if self.is_unicode() { '┐' } else { '+' });
+            for y in (fcy + 1)..channel_y {
+                self.plot_line(canvas, ex, y, v_line);
+            }
+            ex
+        } else {
+            let ex = fx.saturating_sub(2);
+            canvas.set_char(fx.saturating_sub(1), fcy, h_line);
+            canvas.set_char(ex, fcy, if self.is_unicode() { '┌' } else { '+' });
+            for y in (fcy + 1)..channel_y {
+                self.plot_line(canvas, ex, y, v_line);
+            }
+            ex
+        };
+
+        // Enter the target through the bottom if free, otherwise through the
+        // side facing the source
+        let entry_x = if !Self::col_blocked(obstacles, tcx, ty + th, channel_y) {
+            canvas.set_char(tcx, ty + th, arrow_up);
+            for y in (ty + th + 1)..channel_y {
+                self.plot_line(canvas, tcx, y, v_line);
+            }
+            tcx
+        } else if target_is_east {
+            // Approach from the west
+            let ex = tx.saturating_sub(2);
+            canvas.set_char(
+                tx.saturating_sub(1),
+                tcy,
+                if self.is_unicode() { '►' } else { '>' },
+            );
+            canvas.set_char(ex, tcy, if self.is_unicode() { '┌' } else { '+' });
+            for y in (tcy + 1)..channel_y {
+                self.plot_line(canvas, ex, y, v_line);
+            }
+            ex
+        } else {
+            // Approach from the east
+            let ex = tx + tw + 1;
+            canvas.set_char(tx + tw, tcy, if self.is_unicode() { '◄' } else { '<' });
+            canvas.set_char(ex, tcy, if self.is_unicode() { '┐' } else { '+' });
+            for y in (tcy + 1)..channel_y {
+                self.plot_line(canvas, ex, y, v_line);
+            }
+            ex
+        };
+
+        // Horizontal run along the channel row
+        let (x_min, x_max) = if exit_x < entry_x {
+            (exit_x, entry_x)
+        } else {
+            (entry_x, exit_x)
+        };
+        let (left_corner, right_corner) = if self.is_unicode() {
+            ('└', '┘')
+        } else {
+            ('+', '+')
+        };
+        canvas.set_char(x_min, channel_y, left_corner);
+        for x in (x_min + 1)..x_max {
+            self.plot_line(canvas, x, channel_y, h_line);
+        }
+        canvas.set_char(x_max, channel_y, right_corner);
+
+        if let Some(lbl) = label {
+            if !lbl.is_empty() {
+                let mid = (x_min + x_max) / 2;
+                canvas.draw_text(
+                    mid.saturating_sub(lbl.chars().count() / 2),
+                    channel_y + 1,
+                    lbl,
+                );
             }
         }
     }
@@ -675,6 +1159,134 @@ impl StateRenderer {
         canvas.set_char(to_x, to_y, arrow_down);
     }
 
+    /// Plan note boxes for the states present in this layout
+    fn plan_notes(&self, db: &StateDatabase, layout: &StateLayoutResult) -> Vec<NotePlan> {
+        db.notes()
+            .iter()
+            .filter_map(|note| {
+                if let Some(target) = &note.target {
+                    if !layout.states.iter().any(|s| &s.id == target) {
+                        warn!(target = %target, "Note target not present in layout; skipping note");
+                        return None;
+                    }
+                }
+                let lines = wrap_text(&note.text, NOTE_WRAP_WIDTH);
+                let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) + 4;
+                let height = lines.len() + 2;
+                Some(NotePlan {
+                    lines,
+                    width,
+                    height,
+                    target: note.target.clone(),
+                    position: note.position,
+                })
+            })
+            .collect()
+    }
+
+    /// Draw a note box with dashed borders
+    fn draw_note_box(&self, canvas: &mut AsciiCanvas, x: usize, y: usize, plan: &NotePlan) {
+        let (corner_tl, corner_tr, corner_bl, corner_br, h, v) = if self.is_unicode() {
+            ('┌', '┐', '└', '┘', '┄', '┆')
+        } else {
+            ('+', '+', '+', '+', '.', ':')
+        };
+        let w = plan.width;
+        canvas.set_char(x, y, corner_tl);
+        canvas.set_char(x + w - 1, y, corner_tr);
+        canvas.set_char(x, y + plan.height - 1, corner_bl);
+        canvas.set_char(x + w - 1, y + plan.height - 1, corner_br);
+        for i in 1..w - 1 {
+            canvas.set_char(x + i, y, h);
+            canvas.set_char(x + i, y + plan.height - 1, h);
+        }
+        for row in 1..plan.height - 1 {
+            canvas.set_char(x, y + row, v);
+            canvas.set_char(x + w - 1, y + row, v);
+            // Clear the interior so notes never show through underlying art
+            for col in 1..w - 1 {
+                canvas.set_char(x + col, y + row, ' ');
+            }
+        }
+        for (i, line) in plan.lines.iter().enumerate() {
+            canvas.draw_text(x + 2, y + 1 + i, line);
+        }
+    }
+
+    /// Draw a dashed horizontal connector, filling only empty cells that lie
+    /// outside every state box
+    fn draw_dashed_connector(
+        &self,
+        canvas: &mut AsciiCanvas,
+        x_start: usize,
+        x_end: usize,
+        y: usize,
+        obstacles: &[Rect],
+    ) {
+        let dash = if self.is_unicode() { '┄' } else { '.' };
+        for x in x_start..x_end {
+            let inside_box = obstacles
+                .iter()
+                .any(|&(bx, by, bw, bh)| x >= bx && x < bx + bw && y >= by && y < by + bh);
+            if !inside_box && canvas.get_char(x, y) == ' ' {
+                canvas.set_char(x, y, dash);
+            }
+        }
+    }
+
+    /// Draw the planned notes: left notes in the reserved left margin, right
+    /// notes to the right of the diagram content, floating notes at the
+    /// bottom
+    fn draw_notes(
+        &self,
+        canvas: &mut AsciiCanvas,
+        notes: &[NotePlan],
+        rects: &HashMap<&str, Rect>,
+        obstacles: &[Rect],
+        left_margin: usize,
+        right_base: usize,
+        content_bottom: usize,
+    ) {
+        let mut left_bottom = 0usize;
+        let mut right_bottom = 0usize;
+        let mut floating_y = 0usize;
+        for plan in notes {
+            match (&plan.target, plan.position) {
+                (Some(target), NotePosition::LeftOf) => {
+                    let Some(&(tx, ty, _tw, th)) = rects.get(target.as_str()) else {
+                        continue;
+                    };
+                    let cy = ty + th / 2;
+                    let y = cy.saturating_sub(plan.height / 2).max(left_bottom);
+                    let x = left_margin.saturating_sub(2 + plan.width);
+                    self.draw_note_box(canvas, x, y, plan);
+                    self.draw_dashed_connector(canvas, x + plan.width, tx, cy, obstacles);
+                    left_bottom = y + plan.height + 1;
+                }
+                (Some(target), NotePosition::RightOf) => {
+                    let Some(&(tx, ty, tw, th)) = rects.get(target.as_str()) else {
+                        continue;
+                    };
+                    let cy = ty + th / 2;
+                    let y = cy.saturating_sub(plan.height / 2).max(right_bottom);
+                    self.draw_note_box(canvas, right_base, y, plan);
+                    self.draw_dashed_connector(canvas, tx + tw, right_base, cy, obstacles);
+                    right_bottom = y + plan.height + 1;
+                }
+                _ => {
+                    // Floating note: below all diagram content
+                    let y = content_bottom
+                        .max(left_bottom)
+                        .max(right_bottom)
+                        .max(floating_y)
+                        + 1;
+                    self.draw_note_box(canvas, left_margin, y, plan);
+                    floating_y = y + plan.height;
+                }
+            }
+        }
+    }
+
     /// Render the layout result
     fn render_layout(
         &self,
@@ -686,37 +1298,117 @@ impl StateRenderer {
             return String::new();
         }
 
+        // Plan notes and reserve a left margin for left-of notes by shifting
+        // the whole layout right
+        let notes = self.plan_notes(db, layout);
+        let left_margin = notes
+            .iter()
+            .filter(|n| n.target.is_some() && n.position == NotePosition::LeftOf)
+            .map(|n| n.width + 3)
+            .max()
+            .unwrap_or(0);
+        let orientation = layout.orientation;
+        // Horizontal layouts reserve two rows on top for self-loop arcs
+        let top_margin = if orientation.is_horizontal() { 2 } else { 0 };
+        let layout = &Self::shifted_layout(layout, left_margin, top_margin);
+
         // Rectangle lookup for edge routing
         let mut rects: HashMap<&str, Rect> = HashMap::new();
         let mut all_rects: Vec<Rect> = Vec::new();
+        let mut rank_of: HashMap<&str, usize> = HashMap::new();
         for state in &layout.states {
             let rect = (state.x, state.y, state.width, state.height);
             rects.insert(&state.id, rect);
             all_rects.push(rect);
+            rank_of.insert(&state.id, state.rank);
         }
 
-        // Classify transitions: self-loops, direct downward edges, and side
-        // edges (back-edges/cycles plus any downward edge whose direct route
-        // would cut through another state box)
+        // Classify transitions: self-loops, direct forward edges (following
+        // the layout direction), and side edges (back-edges/cycles plus any
+        // forward edge whose direct route would cut through another state
+        // box)
         let mut self_loops: Vec<&PositionedTransition> = Vec::new();
-        let mut downward: Vec<&PositionedTransition> = Vec::new();
+        let mut forward: Vec<&PositionedTransition> = Vec::new();
         let mut side_edges: Vec<&PositionedTransition> = Vec::new();
         for trans in &layout.transitions {
             if trans.from_id == trans.to_id {
                 self_loops.push(trans);
-            } else if trans.to_y > trans.from_y && !Self::direct_route_blocked(trans, &all_rects) {
-                downward.push(trans);
+                continue;
+            }
+            let rank_forward = match (
+                rank_of.get(trans.from_id.as_str()),
+                rank_of.get(trans.to_id.as_str()),
+            ) {
+                (Some(f), Some(t)) => t > f,
+                _ => false,
+            };
+            let direct_ok = rank_forward
+                && match orientation {
+                    Orientation::TopBottom => {
+                        trans.to_y > trans.from_y && !Self::direct_route_blocked(trans, &all_rects)
+                    }
+                    Orientation::BottomTop => {
+                        trans.to_y < trans.from_y && !Self::up_route_blocked(trans, &all_rects)
+                    }
+                    Orientation::LeftRight => {
+                        trans.to_x > trans.from_x
+                            && !Self::h_route_blocked(
+                                trans.to_x.saturating_sub(1),
+                                trans,
+                                &all_rects,
+                            )
+                    }
+                    Orientation::RightLeft => {
+                        trans.to_x < trans.from_x
+                            && !Self::h_route_blocked(trans.to_x, trans, &all_rects)
+                    }
+                };
+            if direct_ok {
+                forward.push(trans);
             } else {
                 side_edges.push(trans);
             }
         }
 
+        // Right-side channel columns must clear both the diagram content and
+        // any forward-edge label drawn beside a straight vertical edge
+        // (those labels start at from_x + 2)
+        let forward_label_extent = forward
+            .iter()
+            .filter(|t| t.from_x == t.to_x)
+            .filter_map(|t| {
+                t.label
+                    .as_deref()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| t.from_x + 2 + l.chars().count())
+            })
+            .max()
+            .unwrap_or(0);
+        let channel_base = layout.width.max(forward_label_extent) + 3;
+
+        // Pre-compute channel positions, spacing them so each channel's
+        // label (drawn at channel_x + 2) clears the next channel column
+        let mut channel_positions: Vec<usize> = Vec::with_capacity(side_edges.len());
+        let mut next_channel = channel_base;
+        for trans in &side_edges {
+            channel_positions.push(next_channel);
+            next_channel += 3 + trans
+                .label
+                .as_deref()
+                .map(|l| l.chars().count() + 1)
+                .unwrap_or(0);
+        }
+        let channel_end = next_channel;
+
         // Calculate canvas size with extra space for arrows, labels, and
-        // right-side edge channels
-        let channel_base = layout.width + 3;
+        // edge channels (right side for vertical layouts, below for
+        // horizontal ones)
         let extra_height = layout.transitions.len() * 2;
-        let width = channel_base + side_edges.len() * 3 + 24;
-        let height = layout.height + extra_height + 2;
+        let (width, height) = if orientation.is_horizontal() {
+            (layout.width + 24, layout.height + side_edges.len() * 2 + 4)
+        } else {
+            (channel_end + 24, layout.height + extra_height + 2)
+        };
 
         let mut canvas = AsciiCanvas::new(width, height);
 
@@ -764,9 +1456,126 @@ impl StateRenderer {
             }
         }
 
+        // Draw forward edges following the layout direction
+        match orientation {
+            Orientation::TopBottom => {
+                self.draw_forward_edges_tb(&mut canvas, &forward);
+            }
+            Orientation::BottomTop => {
+                for trans in &forward {
+                    self.draw_single_edge_up(
+                        &mut canvas,
+                        trans.from_x,
+                        trans.from_y,
+                        trans.to_x,
+                        trans.to_y,
+                        trans.label.as_deref(),
+                    );
+                }
+            }
+            Orientation::LeftRight => {
+                for trans in &forward {
+                    self.draw_single_edge_h(
+                        &mut canvas,
+                        trans.from_x,
+                        trans.from_y,
+                        trans.to_x.saturating_sub(1),
+                        trans.to_y,
+                        trans.label.as_deref(),
+                    );
+                }
+            }
+            Orientation::RightLeft => {
+                for trans in &forward {
+                    self.draw_single_edge_h(
+                        &mut canvas,
+                        trans.from_x,
+                        trans.from_y,
+                        trans.to_x,
+                        trans.to_y,
+                        trans.label.as_deref(),
+                    );
+                }
+            }
+        }
+
+        // Draw self-loops (on top of the box in horizontal layouts, where
+        // the right side is used by outgoing edges)
+        for trans in &self_loops {
+            if let Some(&rect) = rects.get(trans.from_id.as_str()) {
+                if orientation.is_horizontal() {
+                    self.draw_self_loop_top(&mut canvas, rect, trans.label.as_deref());
+                } else {
+                    self.draw_self_loop(&mut canvas, rect, trans.label.as_deref());
+                }
+            }
+        }
+
+        // Draw side edges (cycles and blocked routes) through channels:
+        // right-side columns for vertical layouts, rows below the diagram
+        // for horizontal ones
+        for (i, trans) in side_edges.iter().enumerate() {
+            if let (Some(&from_rect), Some(&to_rect)) = (
+                rects.get(trans.from_id.as_str()),
+                rects.get(trans.to_id.as_str()),
+            ) {
+                if orientation.is_horizontal() {
+                    let channel_y = layout.height + 2 + i * 2;
+                    self.draw_back_edge_h(
+                        &mut canvas,
+                        from_rect,
+                        to_rect,
+                        channel_y,
+                        trans.label.as_deref(),
+                        &all_rects,
+                    );
+                } else {
+                    let channel_x = channel_positions[i];
+                    self.draw_back_edge(
+                        &mut canvas,
+                        from_rect,
+                        to_rect,
+                        channel_x,
+                        trans.label.as_deref(),
+                        &all_rects,
+                    );
+                }
+            }
+        }
+
+        // Draw notes beside their target states (right notes go past any
+        // side-edge channels so nothing collides)
+        if !notes.is_empty() {
+            let right_base = if side_edges.is_empty() || orientation.is_horizontal() {
+                layout.width + 3
+            } else {
+                channel_end + 2
+            };
+            let content_bottom = if orientation.is_horizontal() && !side_edges.is_empty() {
+                layout.height + 2 + side_edges.len() * 2
+            } else {
+                layout.height
+            };
+            self.draw_notes(
+                &mut canvas,
+                &notes,
+                &rects,
+                &all_rects,
+                left_margin,
+                right_base,
+                content_bottom,
+            );
+        }
+
+        canvas.to_string()
+    }
+
+    /// Draw TB forward edges with split (fan-out) and merge (fan-in)
+    /// junctions, falling back to single orthogonal edges
+    fn draw_forward_edges_tb(&self, canvas: &mut AsciiCanvas, forward: &[&PositionedTransition]) {
         // Group downward transitions by source for split detection
         let mut by_source: HashMap<String, Vec<&PositionedTransition>> = HashMap::new();
-        for trans in &downward {
+        for trans in forward {
             by_source
                 .entry(trans.from_id.clone())
                 .or_default()
@@ -775,7 +1584,7 @@ impl StateRenderer {
 
         // Group downward transitions by target for merge detection
         let mut by_target: HashMap<String, Vec<&PositionedTransition>> = HashMap::new();
-        for trans in &downward {
+        for trans in forward {
             by_target
                 .entry(trans.to_id.clone())
                 .or_default()
@@ -793,7 +1602,7 @@ impl StateRenderer {
                     .iter()
                     .map(|t| (t.to_x, t.to_y.saturating_sub(1), t.label.as_deref()))
                     .collect();
-                self.draw_split_edges(&mut canvas, first.from_x, first.from_y, &targets);
+                self.draw_split_edges(canvas, first.from_x, first.from_y, &targets);
                 for t in transitions {
                     drawn.insert((&t.from_id, &t.to_id));
                 }
@@ -813,7 +1622,7 @@ impl StateRenderer {
                     let sources: Vec<(usize, usize)> =
                         undrawn.iter().map(|t| (t.from_x, t.from_y)).collect();
                     self.draw_merge_edges(
-                        &mut canvas,
+                        canvas,
                         &sources,
                         first.to_x,
                         first.to_y.saturating_sub(1),
@@ -826,10 +1635,10 @@ impl StateRenderer {
         }
 
         // Draw remaining single downward edges
-        for trans in &downward {
+        for trans in forward {
             if !drawn.contains(&(trans.from_id.as_str(), trans.to_id.as_str())) {
                 self.draw_single_edge(
-                    &mut canvas,
+                    canvas,
                     trans.from_x,
                     trans.from_y,
                     trans.to_x,
@@ -838,38 +1647,43 @@ impl StateRenderer {
                 );
             }
         }
+    }
 
-        // Draw self-loops
-        for trans in &self_loops {
-            if let Some(&rect) = rects.get(trans.from_id.as_str()) {
-                self.draw_self_loop(&mut canvas, rect, trans.label.as_deref());
+    /// Return a copy of the layout with every element shifted right by `dx`
+    /// and down by `dy`
+    fn shifted_layout(layout: &StateLayoutResult, dx: usize, dy: usize) -> StateLayoutResult {
+        let mut shifted = layout.clone();
+        if dx > 0 || dy > 0 {
+            for state in &mut shifted.states {
+                state.x += dx;
+                state.y += dy;
             }
-        }
-
-        // Draw side edges (cycles and blocked routes) through right-side channels
-        for (i, trans) in side_edges.iter().enumerate() {
-            if let (Some(&from_rect), Some(&to_rect)) = (
-                rects.get(trans.from_id.as_str()),
-                rects.get(trans.to_id.as_str()),
-            ) {
-                let channel_x = channel_base + i * 3;
-                self.draw_back_edge(
-                    &mut canvas,
-                    from_rect,
-                    to_rect,
-                    channel_x,
-                    trans.label.as_deref(),
-                    &all_rects,
-                );
+            for trans in &mut shifted.transitions {
+                trans.from_x += dx;
+                trans.to_x += dx;
+                trans.from_y += dy;
+                trans.to_y += dy;
             }
+            shifted.width += dx;
+            shifted.height += dy;
         }
-
-        canvas.to_string()
+        shifted
     }
 
     /// Render a database (recursively rendering composite state bodies) to a
     /// tight canvas string
     fn render_db(&self, database: &StateDatabase) -> Result<String> {
+        // Concurrent regions render side by side, separated by a dashed
+        // vertical divider
+        if database.has_regions() {
+            let mut bodies: Vec<Vec<String>> = Vec::new();
+            for region in database.regions() {
+                let rendered = self.render_db(region)?;
+                bodies.push(rendered.lines().map(String::from).collect());
+            }
+            return Ok(self.hstack_regions(&bodies));
+        }
+
         let layout_algo = StateLayoutAlgorithm::new();
 
         // Recursively render composite bodies first so their size can drive
@@ -903,6 +1717,35 @@ impl StateRenderer {
 
         let layout = layout_algo.layout_with_sizes(database, &size_overrides)?;
         Ok(self.render_layout(&layout, database, &composite_bodies))
+    }
+
+    /// Stack region renders horizontally with a dashed vertical divider
+    /// between neighbouring regions
+    fn hstack_regions(&self, bodies: &[Vec<String>]) -> String {
+        let divider = if self.is_unicode() { '┆' } else { ':' };
+        let widths: Vec<usize> = bodies
+            .iter()
+            .map(|b| b.iter().map(|l| l.chars().count()).max().unwrap_or(0))
+            .collect();
+        let height = bodies.iter().map(|b| b.len()).max().unwrap_or(0);
+
+        let mut rows: Vec<String> = Vec::with_capacity(height);
+        for row in 0..height {
+            let mut line = String::new();
+            for (i, body) in bodies.iter().enumerate() {
+                if i > 0 {
+                    line.push(' ');
+                    line.push(divider);
+                    line.push(' ');
+                }
+                let cell = body.get(row).map(String::as_str).unwrap_or("");
+                line.push_str(cell);
+                let pad = widths[i].saturating_sub(cell.chars().count());
+                line.push_str(&" ".repeat(pad));
+            }
+            rows.push(line.trim_end().to_string());
+        }
+        rows.join("\n")
     }
 
     /// Render the database to ASCII
@@ -1115,6 +1958,268 @@ mod tests {
             "Scoped terminals:\n{}",
             output
         );
+    }
+
+    #[test]
+    fn test_render_lr_direction_side_by_side() {
+        let mut db = StateDatabase::new();
+        db.set_direction("LR");
+        db.add_transition(EdgeData::new("[*]", "Still")).unwrap();
+        db.add_transition(EdgeData::with_label(
+            "Still",
+            "Moving",
+            EdgeType::Arrow,
+            "go",
+        ))
+        .unwrap();
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+
+        // Both states share a row and a right-pointing arrow connects them
+        let row = output
+            .lines()
+            .find(|l| l.contains("Still") && l.contains("Moving"))
+            .unwrap_or_else(|| panic!("states not side by side:\n{output}"));
+        assert!(row.contains('►'), "row: {row}");
+        assert!(output.contains("go"));
+    }
+
+    #[test]
+    fn test_render_rl_direction_reversed() {
+        let mut db = StateDatabase::new();
+        db.set_direction("RL");
+        db.add_transition(EdgeData::new("[*]", "A")).unwrap();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        let row = output
+            .lines()
+            .find(|l| l.contains('A') && l.contains('B'))
+            .unwrap();
+        // Flow right-to-left: B appears left of A, arrows point left
+        assert!(row.find('B').unwrap() < row.find('A').unwrap());
+        assert!(output.contains('◄'), "output:\n{output}");
+    }
+
+    #[test]
+    fn test_render_bt_direction_upward_arrows() {
+        let mut db = StateDatabase::new();
+        db.set_direction("BT");
+        db.add_transition(EdgeData::new("[*]", "A")).unwrap();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains('▲'), "output:\n{output}");
+        // Start terminal is below A, A below B
+        let lines: Vec<&str> = output.lines().collect();
+        let row_of = |needle: &str| lines.iter().position(|l| l.contains(needle)).unwrap();
+        assert!(row_of("●") > row_of("A"));
+        assert!(row_of("A") > row_of("B"));
+    }
+
+    #[test]
+    fn test_render_lr_ascii_mode() {
+        let mut db = StateDatabase::new();
+        db.set_direction("LR");
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+        db.add_transition(EdgeData::new("B", "A")).unwrap();
+        db.add_transition(EdgeData::new("A", "A")).unwrap();
+
+        let renderer = StateRenderer::with_style(CharacterSet::Ascii);
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains('>'), "output:\n{output}");
+        assert!(
+            output.chars().all(|c| c.is_ascii() || c == '\n'),
+            "non-ascii char in:\n{output}"
+        );
+    }
+
+    #[test]
+    fn test_render_lr_self_loop_on_top() {
+        let mut db = StateDatabase::new();
+        db.set_direction("LR");
+        db.add_transition(EdgeData::with_label("A", "A", EdgeType::Arrow, "retry"))
+            .unwrap();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains("retry"), "output:\n{output}");
+        assert!(output.contains('▼'), "loop arrow missing:\n{output}");
+        // Loop is above the box: the retry label row is above the A row
+        let lines: Vec<&str> = output.lines().collect();
+        let retry_row = lines.iter().position(|l| l.contains("retry")).unwrap();
+        let a_row = lines
+            .iter()
+            .position(|l| l.contains("│ A") || l.contains("A"))
+            .unwrap();
+        assert!(retry_row <= a_row, "output:\n{output}");
+    }
+
+    #[test]
+    fn test_render_concurrent_regions_side_by_side() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("[*]", "Active")).unwrap();
+        {
+            let child = db.composite_mut("Active").unwrap();
+            {
+                let r1 = child.add_region();
+                r1.add_transition(EdgeData::new("[*]", "NumLockOff"))
+                    .unwrap();
+            }
+            let r2 = child.add_region();
+            r2.add_transition(EdgeData::new("[*]", "CapsLockOff"))
+                .unwrap();
+        }
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains("NumLockOff"));
+        assert!(output.contains("CapsLockOff"));
+        // Dashed divider between regions
+        assert!(output.contains('┆'), "divider missing:\n{output}");
+        // Regions are side by side: both states share a row
+        assert!(
+            output
+                .lines()
+                .any(|l| l.contains("NumLockOff") && l.contains("CapsLockOff")),
+            "regions not side by side:\n{output}"
+        );
+    }
+
+    #[test]
+    fn test_render_concurrent_regions_ascii() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("[*]", "Active")).unwrap();
+        {
+            let child = db.composite_mut("Active").unwrap();
+            child
+                .add_region()
+                .add_transition(EdgeData::new("[*]", "A1"))
+                .unwrap();
+            child
+                .add_region()
+                .add_transition(EdgeData::new("[*]", "B1"))
+                .unwrap();
+        }
+
+        let renderer = StateRenderer::with_style(CharacterSet::Ascii);
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains(':'), "ascii divider missing:\n{output}");
+        assert!(
+            output.chars().all(|c| c.is_ascii() || c == '\n'),
+            "non-ascii char in:\n{output}"
+        );
+    }
+
+    #[test]
+    fn test_render_note_right_of_state() {
+        use crate::plugins::state::{NotePosition, StateNote};
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("[*]", "State1")).unwrap();
+        db.add_note(StateNote {
+            target: Some("State1".to_string()),
+            position: NotePosition::RightOf,
+            text: "Important information".to_string(),
+        });
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(
+            output.contains("Important information"),
+            "output:\n{output}"
+        );
+        // Dashed connector and dashed note border present
+        assert!(output.contains('┄'), "output:\n{output}");
+        // Note is to the right of the state box
+        let note_line = output
+            .lines()
+            .find(|l| l.contains("Important information"))
+            .unwrap();
+        let state_line = output.lines().find(|l| l.contains("State1")).unwrap();
+        assert!(
+            note_line.find("Important").unwrap() > state_line.find("State1").unwrap(),
+            "output:\n{output}"
+        );
+    }
+
+    #[test]
+    fn test_render_note_left_of_state() {
+        use crate::plugins::state::{NotePosition, StateNote};
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+        db.add_note(StateNote {
+            target: Some("B".to_string()),
+            position: NotePosition::LeftOf,
+            text: "to the left".to_string(),
+        });
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains("to the left"), "output:\n{output}");
+        // The note text starts left of the target box
+        let note_line = output.lines().find(|l| l.contains("to the left")).unwrap();
+        let target_col = output
+            .lines()
+            .find(|l| l.contains('B'))
+            .and_then(|l| l.find('B'))
+            .unwrap();
+        assert!(note_line.find("to the left").unwrap() < target_col);
+    }
+
+    #[test]
+    fn test_render_floating_note_at_bottom() {
+        use crate::plugins::state::{NotePosition, StateNote};
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+        db.add_note(StateNote {
+            target: None,
+            position: NotePosition::Floating,
+            text: "floating note".to_string(),
+        });
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        let note_row = lines
+            .iter()
+            .position(|l| l.contains("floating note"))
+            .unwrap();
+        let b_row = lines.iter().position(|l| l.contains('B')).unwrap();
+        assert!(note_row > b_row, "floating note not at bottom:\n{output}");
+    }
+
+    #[test]
+    fn test_render_note_ascii_mode() {
+        use crate::plugins::state::{NotePosition, StateNote};
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+        db.add_note(StateNote {
+            target: Some("A".to_string()),
+            position: NotePosition::RightOf,
+            text: "ascii note".to_string(),
+        });
+
+        let renderer = StateRenderer::with_style(CharacterSet::Ascii);
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains("ascii note"));
+        assert!(
+            output.chars().all(|c| c.is_ascii() || c == '\n'),
+            "non-ascii char in:\n{output}"
+        );
+    }
+
+    #[test]
+    fn test_note_text_wrapping() {
+        let lines = super::wrap_text(
+            "this is a fairly long note text that must wrap onto several lines",
+            28,
+        );
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| l.chars().count() <= 28));
     }
 
     #[test]
