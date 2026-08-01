@@ -145,7 +145,7 @@ pub fn render_diagram(input: &str) -> Result<String, JsValue> {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn render_diagram_with_style(input: &str, style: &str) -> Result<String, JsValue> {
-    let character_set: CharacterSet = style.parse().map_err(|e| JsValue::from_str(&e))?;
+    let character_set: CharacterSet = style.parse().map_err(|e: String| JsValue::from_str(&e))?;
 
     let config = RenderConfig {
         style: character_set,
