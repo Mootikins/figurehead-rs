@@ -16,14 +16,29 @@ pub struct Subgraph {
     pub id: String,
     /// Display title for the subgraph border
     pub title: String,
-    /// Node IDs contained in this subgraph
+    /// Node IDs contained directly in this subgraph (nested subgraphs own
+    /// their members themselves)
     pub members: Vec<String>,
+    /// Internal id of the enclosing subgraph, if nested
+    pub parent: Option<String>,
+    /// Author-facing id (`subgraph myId [Title]`), used by edges that
+    /// connect to the subgraph itself
+    pub mermaid_id: Option<String>,
+    /// Direction declared inside the subgraph (`direction TB`), if any
+    pub direction: Option<Direction>,
 }
 
 impl Subgraph {
     /// Create a new subgraph with the given title and members
     pub fn new(id: String, title: String, members: Vec<String>) -> Self {
-        Self { id, title, members }
+        Self {
+            id,
+            title,
+            members,
+            parent: None,
+            mermaid_id: None,
+            direction: None,
+        }
     }
 }
 
@@ -211,6 +226,21 @@ impl FlowchartDatabase {
     /// Returns the generated subgraph ID. Nodes that are already in another
     /// subgraph are silently ignored (first subgraph wins).
     pub fn add_subgraph(&mut self, title: String, members: Vec<String>) -> String {
+        self.add_subgraph_with_meta(title, members, None, None)
+    }
+
+    /// Add a subgraph with full metadata: author-facing id and inner direction
+    ///
+    /// Returns the generated subgraph ID. Nodes that are already in another
+    /// subgraph are silently ignored (first subgraph wins), which makes
+    /// nested subgraphs own their members (inner subgraphs register first).
+    pub fn add_subgraph_with_meta(
+        &mut self,
+        title: String,
+        members: Vec<String>,
+        mermaid_id: Option<String>,
+        direction: Option<Direction>,
+    ) -> String {
         let id = format!("subgraph_{}", self.subgraph_counter);
         self.subgraph_counter += 1;
 
@@ -240,11 +270,89 @@ impl FlowchartDatabase {
             "Adding subgraph to database"
         );
 
-        self.subgraphs
-            .push(Subgraph::new(id.clone(), title, filtered_members));
+        let mut subgraph = Subgraph::new(id.clone(), title, filtered_members);
+        subgraph.mermaid_id = mermaid_id;
+        subgraph.direction = direction;
+        self.subgraphs.push(subgraph);
 
         debug!(subgraph_count = self.subgraphs.len(), "Subgraph added");
         id
+    }
+
+    /// Record that `child_id` is nested directly inside `parent_id`
+    pub fn set_subgraph_parent(&mut self, child_id: &str, parent_id: &str) {
+        if let Some(subgraph) = self.subgraphs.iter_mut().find(|s| s.id == child_id) {
+            subgraph.parent = Some(parent_id.to_string());
+        }
+    }
+
+    /// Find a subgraph by its author-facing mermaid id
+    pub fn subgraph_by_mermaid_id(&self, mermaid_id: &str) -> Option<&Subgraph> {
+        self.subgraphs
+            .iter()
+            .find(|s| s.mermaid_id.as_deref() == Some(mermaid_id))
+    }
+
+    /// Direct child subgraphs of a subgraph
+    pub fn subgraph_children(&self, id: &str) -> Vec<&Subgraph> {
+        self.subgraphs
+            .iter()
+            .filter(|s| s.parent.as_deref() == Some(id))
+            .collect()
+    }
+
+    /// Nesting depth of a subgraph (0 = top level)
+    pub fn subgraph_depth(&self, id: &str) -> usize {
+        let mut depth = 0;
+        let mut current = self.get_subgraph(id).and_then(|s| s.parent.as_deref());
+        while let Some(parent_id) = current {
+            depth += 1;
+            current = self
+                .get_subgraph(parent_id)
+                .and_then(|s| s.parent.as_deref());
+            if depth > self.subgraphs.len() {
+                break; // defensive: cyclic parents
+            }
+        }
+        depth
+    }
+
+    /// All node IDs inside a subgraph, including nested subgraph members
+    pub fn subgraph_all_members(&self, id: &str) -> Vec<String> {
+        let mut result = Vec::new();
+        let mut stack = vec![id.to_string()];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(current) = stack.pop() {
+            if !visited.insert(current.clone()) {
+                continue;
+            }
+            if let Some(subgraph) = self.get_subgraph(&current) {
+                result.extend(subgraph.members.iter().cloned());
+            }
+            for child in self.subgraph_children(&current) {
+                stack.push(child.id.clone());
+            }
+        }
+        result
+    }
+
+    /// Remove a node entirely (used to drop phantom nodes auto-created for
+    /// edges that actually reference a subgraph id)
+    pub fn remove_node(&mut self, id: &str) {
+        self.nodes.remove(id);
+        self.node_order.retain(|n| n != id);
+    }
+
+    /// Rewrite every edge endpoint equal to `from_id` to `to_id`
+    pub fn rewrite_edge_endpoints(&mut self, from_id: &str, to_id: &str) {
+        for edge in &mut self.edges {
+            if edge.from == from_id {
+                edge.from = to_id.to_string();
+            }
+            if edge.to == from_id {
+                edge.to = to_id.to_string();
+            }
+        }
     }
 
     /// Get a subgraph by ID

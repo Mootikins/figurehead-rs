@@ -2060,7 +2060,10 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
             subgraph_count = layout.subgraphs.len()
         );
         let _subgraph_enter = subgraph_span.enter();
-        for subgraph in &layout.subgraphs {
+        // Outer boxes first so nested boxes draw their borders on top
+        let mut subgraphs_by_depth: Vec<&PositionedSubgraph> = layout.subgraphs.iter().collect();
+        subgraphs_by_depth.sort_by_key(|s| s.depth);
+        for subgraph in subgraphs_by_depth {
             trace!(
                 subgraph_id = %subgraph.id,
                 subgraph_title = %subgraph.title,
@@ -2068,6 +2071,7 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
                 y = subgraph.y,
                 width = subgraph.width,
                 height = subgraph.height,
+                depth = subgraph.depth,
                 "Drawing subgraph"
             );
             self.draw_subgraph(&mut canvas, subgraph);

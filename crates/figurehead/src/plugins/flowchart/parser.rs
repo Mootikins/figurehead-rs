@@ -3,7 +3,7 @@
 //! Parses flowchart diagram markup into structured data by delegating to the chumsky-based
 //! statement parser for each logical statement in the input.
 
-use super::chumsky_parser::{ChumskyFlowchartParser, Edge, NodeRef, Statement};
+use super::chumsky_parser::{ChumskyFlowchartParser, Edge, NodeRef, Statement, SubgraphHeader};
 use super::FlowchartDatabase;
 use crate::core::{Database, EdgeData, NodeData, Parser};
 use anyhow::Result;
@@ -432,17 +432,8 @@ fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> R
                 apply_edge(edge, database)?;
             }
         }
-        Statement::Subgraph(title, children) => {
-            // Collect node IDs from children before applying them
-            let member_ids = collect_node_ids(children);
-
-            // Apply child statements to add nodes and edges
-            for child in children {
-                apply_statement(child, database)?;
-            }
-
-            // Register the subgraph with its members
-            database.add_subgraph(normalize_label(title), member_ids);
+        Statement::Subgraph(header, children) => {
+            apply_subgraph(header, children, database)?;
         }
         Statement::ClassDef(names, style) => {
             // Define CSS classes
@@ -480,6 +471,44 @@ fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> R
     }
 
     Ok(())
+}
+
+/// Apply a subgraph statement: register nested subgraphs first (so they own
+/// their members), then this subgraph, wiring up parent links and the
+/// declared inner direction. Returns the internal subgraph id.
+fn apply_subgraph(
+    header: &SubgraphHeader,
+    children: &[Statement],
+    database: &mut FlowchartDatabase,
+) -> Result<String> {
+    // Collect node IDs from children before applying them (includes nested
+    // members; the database's first-wins rule assigns them to the inner
+    // subgraph because it registers first)
+    let member_ids = collect_node_ids(children);
+
+    let mut child_subgraph_ids = Vec::new();
+    let mut direction = None;
+
+    for child in children {
+        match child {
+            Statement::Subgraph(child_header, grandchildren) => {
+                child_subgraph_ids.push(apply_subgraph(child_header, grandchildren, database)?);
+            }
+            Statement::Direction(dir) => direction = Some(*dir),
+            other => apply_statement(other, database)?,
+        }
+    }
+
+    let id = database.add_subgraph_with_meta(
+        normalize_label(&header.title),
+        member_ids,
+        header.id.clone(),
+        direction,
+    );
+    for child_id in child_subgraph_ids {
+        database.set_subgraph_parent(&child_id, &id);
+    }
+    Ok(id)
 }
 
 fn apply_edge(edge: &Edge, database: &mut FlowchartDatabase) -> Result<()> {
