@@ -169,6 +169,73 @@ impl Default for FlowchartLayoutAlgorithm {
     }
 }
 
+/// Build a standalone database for a collapsed cluster: its member nodes,
+/// the edges among them, its descendant subgraphs, and its declared
+/// direction. Used to lay out `direction`-declaring subgraphs recursively.
+fn build_cluster_database(database: &FlowchartDatabase, cluster_id: &str) -> FlowchartDatabase {
+    let cluster = database.get_subgraph(cluster_id).expect("cluster exists");
+    let mut sub =
+        FlowchartDatabase::with_direction(cluster.direction.unwrap_or(database.direction()));
+
+    let members: std::collections::HashSet<String> = database
+        .subgraph_all_members(cluster_id)
+        .into_iter()
+        .collect();
+    for node in database.nodes() {
+        if members.contains(&node.id) {
+            let _ = sub.add_node(node.clone());
+        }
+    }
+
+    // Register descendant subgraphs breadth-first (parents before children)
+    // and remember the id mapping for parent links and edge endpoints.
+    let mut id_map: HashMap<String, String> = HashMap::new();
+    let mut queue: Vec<String> = database
+        .subgraph_children(cluster_id)
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    let mut index = 0;
+    while index < queue.len() {
+        let sg_id = queue[index].clone();
+        index += 1;
+        if let Some(sg) = database.get_subgraph(&sg_id) {
+            let new_id = sub.add_subgraph_with_meta(
+                sg.title.clone(),
+                sg.members.clone(),
+                sg.mermaid_id.clone(),
+                sg.direction,
+            );
+            if let Some(new_parent) = sg.parent.as_deref().and_then(|p| id_map.get(p)) {
+                sub.set_subgraph_parent(&new_id, new_parent);
+            }
+            id_map.insert(sg_id.clone(), new_id);
+            for child in database.subgraph_children(&sg_id) {
+                queue.push(child.id.clone());
+            }
+        }
+    }
+
+    // Edges fully inside the cluster (including edges to nested subgraphs)
+    for edge in database.edges() {
+        let map_endpoint = |id: &str| -> Option<String> {
+            if members.contains(id) {
+                Some(id.to_string())
+            } else {
+                id_map.get(id).cloned()
+            }
+        };
+        if let (Some(from), Some(to)) = (map_endpoint(&edge.from), map_endpoint(&edge.to)) {
+            let mut mapped = edge.clone();
+            mapped.from = from;
+            mapped.to = to;
+            let _ = sub.add_edge(mapped);
+        }
+    }
+
+    sub
+}
+
 impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
     type Output = FlowchartLayoutResult;
 
@@ -201,12 +268,122 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             });
         }
 
+        // Per-subgraph direction: a cluster declaring a direction different
+        // from the graph is laid out recursively in its own direction and
+        // embedded into the outer layout as a single super-node.
+        let collapsed_ids: Vec<String> = {
+            let candidates: Vec<&str> = database
+                .subgraphs()
+                .filter(|sg| {
+                    sg.direction.is_some()
+                        && sg.direction != Some(direction)
+                        && !database.subgraph_all_members(&sg.id).is_empty()
+                })
+                .map(|sg| sg.id.as_str())
+                .collect();
+            // Keep only maximal clusters (no collapsed ancestor); nested
+            // direction changes are handled by the recursive sub-layout.
+            candidates
+                .iter()
+                .filter(|&&id| {
+                    let mut parent = database
+                        .get_subgraph(id)
+                        .and_then(|sg| sg.parent.as_deref());
+                    while let Some(p) = parent {
+                        if candidates.contains(&p) {
+                            return false;
+                        }
+                        parent = database.get_subgraph(p).and_then(|sg| sg.parent.as_deref());
+                    }
+                    true
+                })
+                .map(|&id| id.to_string())
+                .collect()
+        };
+
+        // member node id / descendant subgraph id -> collapsed cluster id
+        let mut collapse_map: HashMap<String, String> = HashMap::new();
+        for cluster_id in &collapsed_ids {
+            for member in database.subgraph_all_members(cluster_id) {
+                collapse_map.insert(member, cluster_id.clone());
+            }
+            let mut stack: Vec<String> = database
+                .subgraph_children(cluster_id)
+                .iter()
+                .map(|s| s.id.clone())
+                .collect();
+            while let Some(descendant) = stack.pop() {
+                for child in database.subgraph_children(&descendant) {
+                    stack.push(child.id.clone());
+                }
+                collapse_map.insert(descendant, cluster_id.clone());
+            }
+        }
+
+        // Recursively lay out each collapsed cluster
+        let mut cluster_layouts: HashMap<String, FlowchartLayoutResult> = HashMap::new();
+        for cluster_id in &collapsed_ids {
+            let sub_database = build_cluster_database(database, cluster_id);
+            let sub_layout = self.layout(&sub_database)?;
+            cluster_layouts.insert(cluster_id.clone(), sub_layout);
+        }
+
+        // Ids that participate in the outer layout: nodes outside collapsed
+        // clusters plus one pseudo-node per collapsed cluster
+        let layout_ids: Vec<&str> = nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .filter(|id| !collapse_map.contains_key(*id))
+            .chain(collapsed_ids.iter().map(|id| {
+                database
+                    .get_subgraph(id)
+                    .map(|sg| sg.id.as_str())
+                    .unwrap_or(id.as_str())
+            }))
+            .collect();
+
         let mut node_sizes: HashMap<&str, (usize, usize)> = HashMap::new();
         for node in &nodes {
+            if collapse_map.contains_key(node.id.as_str()) {
+                continue;
+            }
             let size = self.calculate_node_size(&node.label, node.shape);
             node_sizes.insert(&node.id, size);
         }
-        debug!(node_count = nodes.len(), "Calculated node sizes");
+        for cluster_id in &collapsed_ids {
+            let sub = &cluster_layouts[cluster_id];
+            let sg = database.get_subgraph(cluster_id).expect("cluster exists");
+            let title_min = UnicodeWidthStr::width(sg.title.as_str()) + 4;
+            // Actual content extent (the sub-canvas keeps trailing slack)
+            let content_w = sub
+                .nodes
+                .iter()
+                .map(|n| n.x + n.width)
+                .chain(sub.subgraphs.iter().map(|s| s.x + s.width))
+                .chain(
+                    sub.edges
+                        .iter()
+                        .flat_map(|e| e.waypoints.iter().map(|&(x, _)| x + 1)),
+                )
+                .max()
+                .unwrap_or(sub.width);
+            let content_h = sub
+                .nodes
+                .iter()
+                .map(|n| n.y + n.height)
+                .chain(sub.subgraphs.iter().map(|s| s.y + s.height))
+                .chain(
+                    sub.edges
+                        .iter()
+                        .flat_map(|e| e.waypoints.iter().map(|&(_, y)| y + 1)),
+                )
+                .max()
+                .unwrap_or(sub.height);
+            let width = (content_w + 3).max(title_min);
+            let height = content_h + 3;
+            node_sizes.insert(sg.id.as_str(), (width, height));
+        }
+        debug!(node_count = layout_ids.len(), "Calculated node sizes");
         drop(_size_enter);
 
         // Assign layers using topological sort
@@ -214,17 +391,20 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         let _layer_enter = layer_span.enter();
 
         // Effective edges: an edge endpoint naming a subgraph id constrains
-        // all of that subgraph's member nodes (recursively). Plain edges
-        // pass through unchanged, keeping identical behavior otherwise.
-        let id_lookup: HashMap<&str, &str> = nodes
-            .iter()
-            .map(|n| (n.id.as_str(), n.id.as_str()))
-            .collect();
+        // all of that subgraph's member nodes (recursively); endpoints inside
+        // a collapsed cluster resolve to the cluster's pseudo-node. Plain
+        // edges pass through unchanged, keeping identical behavior otherwise.
+        let id_lookup: HashMap<&str, &str> = layout_ids.iter().map(|&id| (id, id)).collect();
         let expand_endpoint = |id: &str| -> Vec<String> {
-            if database.has_node(id) {
+            let id = collapse_map.get(id).map(String::as_str).unwrap_or(id);
+            if collapsed_ids.iter().any(|c| c == id) || database.has_node(id) {
                 vec![id.to_string()]
             } else if database.get_subgraph(id).is_some() {
-                database.subgraph_all_members(id)
+                database
+                    .subgraph_all_members(id)
+                    .into_iter()
+                    .map(|m| collapse_map.get(&m).cloned().unwrap_or(m))
+                    .collect()
             } else {
                 Vec::new()
             }
@@ -238,6 +418,11 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     if let (Some(&f), Some(&t)) =
                         (id_lookup.get(f.as_str()), id_lookup.get(t.as_str()))
                     {
+                        // Skip constraints that collapsed into a self-loop
+                        // (both endpoints inside the same cluster)
+                        if f == t && edge.from != edge.to {
+                            continue;
+                        }
                         effective_edges.push((f, t));
                     }
                 }
@@ -249,10 +434,10 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         let mut in_degree: HashMap<&str, usize> = HashMap::new();
         let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
         let mut preds_map: HashMap<&str, Vec<&str>> = HashMap::new();
-        for node in &nodes {
-            in_degree.insert(&node.id, 0);
-            adjacency.insert(&node.id, Vec::new());
-            preds_map.insert(&node.id, Vec::new());
+        for &id in &layout_ids {
+            in_degree.insert(id, 0);
+            adjacency.insert(id, Vec::new());
+            preds_map.insert(id, Vec::new());
         }
         for &(from, to) in &effective_edges {
             if let Some(deg) = in_degree.get_mut(to) {
@@ -288,11 +473,11 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                 }
             }
         }
-        if sorted.len() < nodes.len() {
+        if sorted.len() < layout_ids.len() {
             // Cycle: append remaining nodes in insertion order
-            for node in &nodes {
-                if !sorted.contains(&node.id.as_str()) {
-                    sorted.push(&node.id);
+            for &id in &layout_ids {
+                if !sorted.contains(&id) {
+                    sorted.push(id);
                 }
             }
         }
@@ -339,14 +524,22 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         );
         drop(_layer_enter);
 
-        // Subgraph ancestry chain (root..innermost) for every node; used to
-        // keep cluster members contiguous within a layer and to reserve
-        // space between nodes for subgraph borders.
-        let node_chain: HashMap<&str, Vec<&str>> = nodes
+        // Subgraph ancestry chain (root..innermost) for every laid-out id;
+        // used to keep cluster members contiguous within a layer and to
+        // reserve space between nodes for subgraph borders. A collapsed
+        // cluster's pseudo-node carries the cluster's own ancestor chain.
+        let node_chain: HashMap<&str, Vec<&str>> = layout_ids
             .iter()
-            .map(|n| {
+            .map(|&id| {
+                let mut current = if collapsed_ids.iter().any(|c| c == id) {
+                    database
+                        .get_subgraph(id)
+                        .and_then(|sg| sg.parent.as_deref())
+                        .and_then(|p| database.get_subgraph(p))
+                } else {
+                    database.node_subgraph(id)
+                };
                 let mut chain: Vec<&str> = Vec::new();
-                let mut current = database.node_subgraph(&n.id);
                 while let Some(sg) = current {
                     chain.push(sg.id.as_str());
                     current = sg
@@ -355,7 +548,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                         .and_then(|parent| database.get_subgraph(parent));
                 }
                 chain.reverse(); // root first
-                (n.id.as_str(), chain)
+                (id, chain)
             })
             .collect();
 
@@ -710,6 +903,21 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
 
             for &i in &order {
                 let sg = subgraph_list[i];
+                if collapsed_ids.iter().any(|c| c == &sg.id) {
+                    // Collapsed cluster: the box IS the pseudo-node rect
+                    if let Some(&(x, y, w, h)) = node_rect.get(sg.id.as_str()) {
+                        raw_boxes.insert(
+                            sg.id.clone(),
+                            (x as isize, y as isize, (x + w) as isize, (y + h) as isize),
+                        );
+                    }
+                    continue;
+                }
+                if collapse_map.contains_key(&sg.id) {
+                    // Descendant of a collapsed cluster: box comes from the
+                    // recursive sub-layout, merged in later
+                    continue;
+                }
                 let mut min_x = isize::MAX;
                 let mut min_y = isize::MAX;
                 let mut max_x = isize::MIN;
@@ -764,8 +972,9 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             max_height = (max_height as isize + dy) as usize;
         }
 
-        let positioned_subgraphs: Vec<PositionedSubgraph> = subgraph_list
+        let mut positioned_subgraphs: Vec<PositionedSubgraph> = subgraph_list
             .iter()
+            .filter(|sg| raw_boxes.contains_key(&sg.id))
             .map(|sg| {
                 let (x1, y1, x2, y2) = raw_boxes[&sg.id];
                 PositionedSubgraph {
@@ -789,11 +998,34 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         let edge_span = span!(Level::DEBUG, "route_edges");
         let _edge_enter = edge_span.enter();
 
+        // Resolve edge endpoints through collapsed clusters; edges fully
+        // inside a cluster were already routed by the recursive sub-layout.
+        let resolved_edges: Vec<crate::core::EdgeData> = database
+            .edges()
+            .filter_map(|edge| {
+                let from = collapse_map
+                    .get(&edge.from)
+                    .cloned()
+                    .unwrap_or_else(|| edge.from.clone());
+                let to = collapse_map
+                    .get(&edge.to)
+                    .cloned()
+                    .unwrap_or_else(|| edge.to.clone());
+                if from == to && edge.from != edge.to {
+                    return None; // internal cluster edge
+                }
+                let mut resolved = edge.clone();
+                resolved.from = from;
+                resolved.to = to;
+                Some(resolved)
+            })
+            .collect();
+
         // Group edges by source node (for splits)
         let mut edges_by_source: HashMap<&str, Vec<&crate::core::EdgeData>> = HashMap::new();
         // Group edges by target node (for merges)
         let mut edges_by_target: HashMap<&str, Vec<&crate::core::EdgeData>> = HashMap::new();
-        for edge in database.edges() {
+        for edge in &resolved_edges {
             edges_by_source.entry(&edge.from).or_default().push(edge);
             edges_by_target.entry(&edge.to).or_default().push(edge);
         }
@@ -1043,6 +1275,59 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             "Edge routing completed"
         );
         drop(_edge_enter);
+
+        // Embed the recursive cluster layouts into the outer coordinate
+        // space: content starts one cell inside the cluster's border box.
+        for cluster_id in &collapsed_ids {
+            let Some(sub) = cluster_layouts.get(cluster_id) else {
+                continue;
+            };
+            let Some(pseudo) = positioned_nodes
+                .iter()
+                .find(|n| &n.id == cluster_id)
+                .cloned()
+            else {
+                continue;
+            };
+            let off_x = pseudo.x + 1;
+            let off_y = pseudo.y + 1;
+            for node in &sub.nodes {
+                positioned_nodes.push(PositionedNode {
+                    id: node.id.clone(),
+                    x: node.x + off_x,
+                    y: node.y + off_y,
+                    width: node.width,
+                    height: node.height,
+                });
+            }
+            for edge in &sub.edges {
+                positioned_edges.push(PositionedEdge {
+                    from_id: edge.from_id.clone(),
+                    to_id: edge.to_id.clone(),
+                    waypoints: edge
+                        .waypoints
+                        .iter()
+                        .map(|&(x, y)| (x + off_x, y + off_y))
+                        .collect(),
+                    junction: edge.junction.map(|(x, y)| (x + off_x, y + off_y)),
+                    merge_junction: edge.merge_junction.map(|(x, y)| (x + off_x, y + off_y)),
+                    group_index: edge.group_index,
+                    group_size: edge.group_size,
+                });
+            }
+            let base_depth = database.subgraph_depth(cluster_id) + 1;
+            for subgraph in &sub.subgraphs {
+                positioned_subgraphs.push(PositionedSubgraph {
+                    id: format!("{}::{}", cluster_id, subgraph.id),
+                    title: subgraph.title.clone(),
+                    x: subgraph.x + off_x,
+                    y: subgraph.y + off_y,
+                    width: subgraph.width,
+                    height: subgraph.height,
+                    depth: base_depth + subgraph.depth,
+                });
+            }
+        }
 
         // Check if any back-edges need extra width for routing around diagram
         let back_edge_margin = if any_back_edges { 4 } else { 0 }; // route_x uses max_width + 2

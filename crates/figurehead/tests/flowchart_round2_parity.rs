@@ -241,6 +241,86 @@ fn subgraph_id_edges_order_layers() {
     );
 }
 
+// =========================================================================
+// Task 4: per-subgraph direction honored in layout
+// =========================================================================
+
+/// The mermaid docs example: LR graph with a TB cluster
+const SUBGRAPH_DIRECTION_INPUT: &str = "flowchart LR\n  subgraph TOP\n    direction TB\n    top1[top item 1] --> top2[top item 2]\n  end\n  A --> TOP --> B\n";
+
+#[test]
+fn subgraph_direction_is_stored() {
+    let parser = FlowchartParser::new();
+    let mut db = FlowchartDatabase::new();
+    parser.parse(SUBGRAPH_DIRECTION_INPUT, &mut db).unwrap();
+
+    let sg = db.subgraph_by_mermaid_id("TOP").expect("TOP subgraph");
+    assert_eq!(sg.direction, Some(figurehead::core::Direction::TopDown));
+}
+
+#[test]
+fn subgraph_direction_honored_in_layout() {
+    let parser = FlowchartParser::new();
+    let mut db = FlowchartDatabase::new();
+    parser.parse(SUBGRAPH_DIRECTION_INPUT, &mut db).unwrap();
+
+    use figurehead::core::LayoutAlgorithm;
+    let layout = figurehead::plugins::flowchart::FlowchartLayoutAlgorithm::new()
+        .layout(&db)
+        .unwrap();
+
+    let node = |id: &str| {
+        layout
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .unwrap_or_else(|| panic!("node {} not positioned", id))
+    };
+    // Inside TOP the flow is TB: top2 strictly below top1, columns overlap
+    let (t1, t2) = (node("top1"), node("top2"));
+    assert!(
+        t2.y >= t1.y + t1.height,
+        "top2 should be laid out below top1 (TB inside cluster): top1 y={} h={}, top2 y={}",
+        t1.y,
+        t1.height,
+        t2.y
+    );
+    assert!(
+        t2.x < t1.x + t1.width && t1.x < t2.x + t2.width,
+        "top1/top2 should share a column in a TB cluster"
+    );
+    // Outer flow stays LR: A left of the cluster members, B right of them
+    let (a, b) = (node("A"), node("B"));
+    assert!(a.x + a.width <= t1.x, "A should be left of the TOP cluster");
+    assert!(
+        b.x >= t1.x + t1.width,
+        "B should be right of the TOP cluster"
+    );
+}
+
+#[test]
+fn subgraph_direction_renders_vertical_cluster() {
+    let output = render_flow(SUBGRAPH_DIRECTION_INPUT);
+    assert!(output.contains("TOP"), "missing cluster title:\n{}", output);
+    assert!(
+        output.contains("top item 1") && output.contains("top item 2"),
+        "missing cluster members:\n{}",
+        output
+    );
+
+    // TB inside the cluster: "top item 1" must be on an earlier line than
+    // "top item 2" (in the outer LR flow they would share a line)
+    let pos1 = find_positions(&output, "top item 1");
+    let pos2 = find_positions(&output, "top item 2");
+    assert_eq!(pos1.len(), 1);
+    assert_eq!(pos2.len(), 1);
+    assert!(
+        pos2[0].1 > pos1[0].1,
+        "cluster members should stack vertically:\n{}",
+        output
+    );
+}
+
 #[test]
 fn lr_collision_regression_exact_output() {
     let output = render_flow(COLLISION_INPUT);
