@@ -274,11 +274,12 @@ impl GitGraphSyntaxParser {
         if name.is_empty() {
             return Err(GitGraphError::MissingBranchName("branch"));
         }
-        // `order:` is parsed off the name; honoring it needs branch-lane layout
+        let mut order = None;
         for attr in Self::scan_attributes(attr_rest) {
             match attr.key.as_deref() {
                 Some("order") => {
-                    trace!(branch = %name, order = %attr.value, "Branch order noted (not yet used by layout)")
+                    trace!(branch = %name, order = %attr.value, "Branch order attribute");
+                    order = Some(attr.value);
                 }
                 _ => warn!(?attr, "Ignoring unknown branch attribute"),
             }
@@ -287,7 +288,20 @@ impl GitGraphSyntaxParser {
             return Err(GitGraphError::DuplicateBranch(name));
         }
         state.branches.insert(name.clone(), state.head.clone());
-        state.current_branch = name;
+        state.current_branch = name.clone();
+
+        // Emit the branch declaration so lane layout can honor creation
+        // order and the `order:` attribute
+        let mut metadata = SyntaxMetadata::new().with_attr("type", "branch");
+        if let Some(order) = order {
+            metadata = metadata.with_attr("order", order);
+        }
+        state.nodes.push(SyntaxNode::Group {
+            id: name,
+            label: None,
+            children: Vec::new(),
+            metadata,
+        });
         Ok(())
     }
 

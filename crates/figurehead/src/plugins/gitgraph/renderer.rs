@@ -1,16 +1,26 @@
 //! ASCII rendering implementation for git graphs
 //!
-//! Converts positioned commits into ASCII diagrams.
+//! Draws the branch-lane layout: commit glyphs per type, commit labels,
+//! branch name labels, and lane/elbow edges. Edges are accumulated as
+//! per-cell direction bits so corners, tees and crossings pick the right
+//! box-drawing character automatically.
 
 use anyhow::Result;
+use std::collections::HashMap;
 use tracing::{debug, info, span, trace, Level};
 
 use unicode_width::UnicodeWidthStr;
 
 use super::database::CommitType;
-use super::layout::{GitGraphLayoutAlgorithm, PositionedCommit};
+use super::layout::{GitGraphLayoutAlgorithm, GitGraphLayoutResult};
 use super::GitGraphDatabase;
-use crate::core::{AsciiCanvas, CharacterSet, Database, LayoutAlgorithm, Renderer};
+use crate::core::{AsciiCanvas, CharacterSet, LayoutAlgorithm, Renderer};
+
+/// Direction bits for line cells
+const UP: u8 = 1;
+const DOWN: u8 = 2;
+const LEFT: u8 = 4;
+const RIGHT: u8 = 8;
 
 /// Git graph ASCII renderer
 pub struct GitGraphRenderer {
@@ -71,83 +81,99 @@ impl GitGraphRenderer {
         }
     }
 
-    fn draw_commit(
-        &self,
-        canvas: &mut AsciiCanvas,
-        commit: &PositionedCommit,
-        label: &str,
-        commit_type: CommitType,
-    ) {
-        let x = commit.x + commit.width / 2;
-        let y = commit.y + commit.height / 2;
-
-        canvas.set_char(x, y, self.commit_glyph(commit_type));
-
-        // Draw label (commit id + tags) below the commit
-        if !label.is_empty() {
-            let label_x = x.saturating_sub(UnicodeWidthStr::width(label) / 2);
-            canvas.draw_text(label_x, commit.y + commit.height + 1, label);
+    /// Character for a cell's accumulated line-direction bits
+    fn line_char(&self, bits: u8) -> char {
+        let has_v = bits & (UP | DOWN) != 0;
+        let has_h = bits & (LEFT | RIGHT) != 0;
+        if self.style.is_ascii() {
+            return match (has_v, has_h) {
+                (true, true) => '+',
+                (true, false) => '|',
+                _ => '-',
+            };
+        }
+        match (
+            bits & UP != 0,
+            bits & DOWN != 0,
+            bits & LEFT != 0,
+            bits & RIGHT != 0,
+        ) {
+            (true, true, true, true) => '┼',
+            (true, true, true, false) => '┤',
+            (true, true, false, true) => '├',
+            (true, false, true, true) => '┴',
+            (false, true, true, true) => '┬',
+            (true, false, true, false) => '┘',
+            (true, false, false, true) => '└',
+            (false, true, true, false) => '┐',
+            (false, true, false, true) => '┌',
+            (true, true, false, false)
+            | (true, false, false, false)
+            | (false, true, false, false) => '│',
+            _ => '─',
         }
     }
 
-    fn draw_edge(&self, canvas: &mut AsciiCanvas, waypoints: &[(usize, usize)]) {
-        if waypoints.len() < 2 {
-            return;
+    /// Accumulate an axis-aligned polyline into the direction-bit grid
+    fn mark_polyline(bits: &mut HashMap<(usize, usize), u8>, waypoints: &[(usize, usize)]) {
+        for pair in waypoints.windows(2) {
+            let ((x1, y1), (x2, y2)) = (pair[0], pair[1]);
+            if y1 == y2 {
+                let (lo, hi) = (x1.min(x2), x1.max(x2));
+                for x in lo..hi {
+                    *bits.entry((x, y1)).or_default() |= RIGHT;
+                    *bits.entry((x + 1, y1)).or_default() |= LEFT;
+                }
+            } else if x1 == x2 {
+                let (lo, hi) = (y1.min(y2), y1.max(y2));
+                for y in lo..hi {
+                    *bits.entry((x1, y)).or_default() |= DOWN;
+                    *bits.entry((x1, y + 1)).or_default() |= UP;
+                }
+            }
+        }
+    }
+
+    fn draw_layout(&self, database: &GitGraphDatabase, layout: &GitGraphLayoutResult) -> String {
+        let mut canvas = AsciiCanvas::new(layout.width, layout.height);
+
+        // Edges first (as direction bits), so glyphs and labels overlay them
+        let mut bits: HashMap<(usize, usize), u8> = HashMap::new();
+        for edge in &layout.edges {
+            Self::mark_polyline(&mut bits, &edge.waypoints);
+        }
+        for (&(x, y), &b) in &bits {
+            canvas.set_char(x, y, self.line_char(b));
         }
 
-        let (x1, y1) = waypoints[0];
-        let (x2, y2) = waypoints[waypoints.len() - 1];
-
-        let line_char = if self.style.is_ascii() { '|' } else { '│' };
-        let h_line_char = if self.style.is_ascii() { '-' } else { '─' };
-
-        // Draw based on orientation
-        if x1 == x2 {
-            // Pure vertical line
-            let (start, end) = if y1 < y2 { (y1, y2) } else { (y2, y1) };
-            for y in start..=end {
-                if canvas.get_char(x1, y) == ' ' {
-                    canvas.set_char(x1, y, line_char);
-                }
-            }
-        } else if y1 == y2 {
-            // Pure horizontal line
-            let (start, end) = if x1 < x2 { (x1, x2) } else { (x2, x1) };
-            for x in start..=end {
-                if canvas.get_char(x, y1) == ' ' {
-                    canvas.set_char(x, y1, h_line_char);
-                }
-            }
-        } else {
-            // L-shaped path: draw both segments
-            // Vertical segment
-            let (v_start, v_end) = if y1 < y2 { (y1, y2) } else { (y2, y1) };
-            for y in v_start..=v_end {
-                if canvas.get_char(x1, y) == ' ' {
-                    canvas.set_char(x1, y, line_char);
-                }
-            }
-
-            // Horizontal segment
-            let (h_start, h_end) = if x1 < x2 { (x1, x2) } else { (x2, x1) };
-            let mid_y = if y1 == y2 { y1 } else { y1.min(y2) };
-            for x in h_start..=h_end {
-                let existing = canvas.get_char(x, mid_y);
-                if existing == ' ' || existing == line_char {
-                    canvas.set_char(x, mid_y, h_line_char);
-                }
-            }
-
-            // Corner
-            let corner = if self.style.is_ascii() {
-                '+'
-            } else if y1 < y2 {
-                '└'
+        // Branch name labels
+        for label in &layout.branch_labels {
+            if label.centered {
+                canvas.draw_text_centered(label.x, label.y, &label.name);
             } else {
-                '┌'
-            };
-            canvas.set_char(x2, mid_y, corner);
+                canvas.draw_text(label.x, label.y, &label.name);
+            }
         }
+
+        // Commit glyphs and labels
+        for commit in &layout.commits {
+            let commit_type = database
+                .commit_meta(&commit.id)
+                .map(|m| m.commit_type)
+                .unwrap_or_default();
+            canvas.set_char(commit.x, commit.y, self.commit_glyph(commit_type));
+
+            let label = database.display_label(&commit.id);
+            if !label.is_empty() {
+                if commit.label_centered {
+                    canvas.draw_text_centered(commit.label_x, commit.label_y, &label);
+                } else {
+                    canvas.draw_text(commit.label_x, commit.label_y, &label);
+                }
+            }
+        }
+
+        canvas.to_string()
     }
 }
 
@@ -165,14 +191,12 @@ impl Renderer<GitGraphDatabase> for GitGraphRenderer {
             Level::INFO,
             "render_gitgraph",
             style = ?self.style,
-            commit_count = database.node_count(),
-            edge_count = database.edge_count()
+            commit_count = database.commit_sequence().len()
         );
         let _enter = render_span.enter();
 
         trace!("Starting git graph rendering");
 
-        // Compute layout
         let layout_algo = GitGraphLayoutAlgorithm::new();
         let layout = layout_algo.layout(database)?;
 
@@ -181,27 +205,7 @@ impl Renderer<GitGraphDatabase> for GitGraphRenderer {
             return Ok(String::new());
         }
 
-        // Create canvas
-        let mut canvas = AsciiCanvas::new(layout.width, layout.height);
-
-        // Draw edges first (so commits overlay them)
-        for edge in &layout.edges {
-            self.draw_edge(&mut canvas, &edge.waypoints);
-        }
-
-        // Draw commits
-        for commit in &layout.commits {
-            if database.get_node(&commit.id).is_some() {
-                let label = database.display_label(&commit.id);
-                let commit_type = database
-                    .commit_meta(&commit.id)
-                    .map(|m| m.commit_type)
-                    .unwrap_or_default();
-                self.draw_commit(&mut canvas, commit, &label, commit_type);
-            }
-        }
-
-        let mut output = canvas.to_string();
+        let mut output = self.draw_layout(database, &layout);
 
         // Frontmatter title: centered line above the diagram
         if let Some(title) = database.title() {
@@ -235,6 +239,7 @@ impl Renderer<GitGraphDatabase> for GitGraphRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::Database;
 
     #[test]
     fn test_basic_rendering() {
@@ -248,5 +253,22 @@ mod tests {
 
         assert!(!output.is_empty());
         assert!(output.contains("Initial") || output.contains("Feature"));
+    }
+
+    #[test]
+    fn test_line_char_junctions() {
+        let r = GitGraphRenderer::new();
+        assert_eq!(r.line_char(LEFT | RIGHT), '─');
+        assert_eq!(r.line_char(UP | DOWN), '│');
+        assert_eq!(r.line_char(LEFT | RIGHT | DOWN), '┬');
+        assert_eq!(r.line_char(LEFT | RIGHT | UP), '┴');
+        assert_eq!(r.line_char(UP | RIGHT), '└');
+        assert_eq!(r.line_char(LEFT | DOWN), '┐');
+        assert_eq!(r.line_char(UP | DOWN | LEFT | RIGHT), '┼');
+
+        let a = GitGraphRenderer::with_style(CharacterSet::Ascii);
+        assert_eq!(a.line_char(LEFT | RIGHT), '-');
+        assert_eq!(a.line_char(UP | DOWN), '|');
+        assert_eq!(a.line_char(LEFT | RIGHT | DOWN), '+');
     }
 }

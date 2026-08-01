@@ -40,6 +40,26 @@ pub struct CommitMeta {
     pub branch: Option<String>,
 }
 
+/// Topological role of a parent edge, mirroring how mermaid draws it
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EdgeKind {
+    /// First-parent edge: same-lane continuation or a branch-creation fork
+    #[default]
+    Parent,
+    /// Second-parent edge of a merge commit (joins back into the target lane)
+    Merge,
+    /// Edge from a cherry-picked source commit to the new commit
+    CherryPick,
+}
+
+/// A branch declared with a `branch` statement (main is tracked separately)
+#[derive(Debug, Clone)]
+pub struct BranchInfo {
+    pub name: String,
+    /// Explicit `order:` attribute, if given
+    pub order: Option<f64>,
+}
+
 /// Git graph database
 #[derive(Debug)]
 pub struct GitGraphDatabase {
@@ -49,8 +69,15 @@ pub struct GitGraphDatabase {
     /// Commit ids in the order they were added (statement order = time order)
     insertion_order: Vec<String>,
     commit_meta: HashMap<String, CommitMeta>,
+    edge_kinds: HashMap<(String, String), EdgeKind>,
+    /// Branches declared via `branch` statements, in creation order
+    branches: Vec<BranchInfo>,
+    main_branch: String,
+    /// mermaid `mainBranchOrder` (default 0)
+    main_branch_order: f64,
     title: Option<String>,
     show_commit_label: bool,
+    show_branches: bool,
 }
 
 impl GitGraphDatabase {
@@ -62,8 +89,13 @@ impl GitGraphDatabase {
             direction: Direction::LeftRight,
             insertion_order: Vec::new(),
             commit_meta: HashMap::new(),
+            edge_kinds: HashMap::new(),
+            branches: Vec::new(),
+            main_branch: "main".to_string(),
+            main_branch_order: 0.0,
             title: None,
             show_commit_label: true,
+            show_branches: true,
         }
     }
 
@@ -116,6 +148,86 @@ impl GitGraphDatabase {
     /// Attach commit metadata (type, tags, message, branch) to a commit
     pub fn set_commit_meta(&mut self, id: impl Into<String>, meta: CommitMeta) {
         self.commit_meta.insert(id.into(), meta);
+    }
+
+    /// Record the topological role of a parent edge (fork vs merge vs pick)
+    pub fn set_edge_kind(
+        &mut self,
+        from: impl Into<String>,
+        to: impl Into<String>,
+        kind: EdgeKind,
+    ) {
+        self.edge_kinds.insert((from.into(), to.into()), kind);
+    }
+
+    /// The topological role of a parent edge (defaults to first-parent)
+    pub fn edge_kind(&self, from: &str, to: &str) -> EdgeKind {
+        self.edge_kinds
+            .get(&(from.to_string(), to.to_string()))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Register a branch declared via a `branch` statement
+    pub fn register_branch(&mut self, name: impl Into<String>, order: Option<f64>) {
+        let name = name.into();
+        if name != self.main_branch && !self.branches.iter().any(|b| b.name == name) {
+            self.branches.push(BranchInfo { name, order });
+        }
+    }
+
+    /// Name of the main branch (mermaid `mainBranchName`, default "main")
+    pub fn main_branch(&self) -> &str {
+        &self.main_branch
+    }
+
+    pub fn set_main_branch(&mut self, name: impl Into<String>) {
+        self.main_branch = name.into();
+    }
+
+    pub fn set_main_branch_order(&mut self, order: f64) {
+        self.main_branch_order = order;
+    }
+
+    /// Whether branch name labels are rendered (mermaid `showBranches`)
+    pub fn show_branches(&self) -> bool {
+        self.show_branches
+    }
+
+    pub fn set_show_branches(&mut self, show: bool) {
+        self.show_branches = show;
+    }
+
+    /// The branch a commit belongs to (falls back to the main branch for
+    /// commits added without metadata, e.g. hand-built databases)
+    pub fn branch_of(&self, id: &str) -> &str {
+        self.commit_meta
+            .get(id)
+            .and_then(|m| m.branch.as_deref())
+            .unwrap_or(&self.main_branch)
+    }
+
+    /// Branch names in lane order, replicating mermaid's
+    /// `getBranchesAsObjArray`: every branch without an explicit `order:`
+    /// gets the fractional order `0.<creation index>` (main is index 0 and
+    /// uses `mainBranchOrder`, default 0), then a stable sort by order.
+    pub fn lane_order(&self) -> Vec<String> {
+        let mut lanes: Vec<(String, f64)> = Vec::with_capacity(self.branches.len() + 1);
+        lanes.push((self.main_branch.clone(), self.main_branch_order));
+        for (i, branch) in self.branches.iter().enumerate() {
+            let effective = branch.order.unwrap_or_else(|| {
+                // parseFloat(`0.${i}`) with i counted across the branch map
+                format!("0.{}", i + 1).parse::<f64>().unwrap_or(0.0)
+            });
+            lanes.push((branch.name.clone(), effective));
+        }
+        lanes.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        lanes.into_iter().map(|(name, _)| name).collect()
+    }
+
+    /// Commit ids in statement (sequence) order
+    pub fn commit_sequence(&self) -> &[String] {
+        &self.insertion_order
     }
 
     /// Metadata for a commit, if any was recorded
@@ -218,8 +330,13 @@ impl Database for GitGraphDatabase {
         self.edges.clear();
         self.insertion_order.clear();
         self.commit_meta.clear();
+        self.edge_kinds.clear();
+        self.branches.clear();
+        self.main_branch = "main".to_string();
+        self.main_branch_order = 0.0;
         self.title = None;
         self.show_commit_label = true;
+        self.show_branches = true;
     }
 }
 
@@ -385,6 +502,63 @@ mod tests {
         db.add_parent_edge("alpha", "mid").unwrap();
 
         assert_eq!(db.topological_sort(), vec!["zeta", "alpha", "mid"]);
+    }
+
+    #[test]
+    fn test_lane_order_creation_order_by_default() {
+        let mut db = GitGraphDatabase::new();
+        db.register_branch("develop", None);
+        db.register_branch("release", None);
+        assert_eq!(db.lane_order(), vec!["main", "develop", "release"]);
+    }
+
+    #[test]
+    fn test_lane_order_explicit_orders_sort_after_fractions() {
+        // mermaid: unordered branches get 0.<index>, explicit orders are
+        // whole numbers, so unordered branches come first (after main)
+        let mut db = GitGraphDatabase::new();
+        db.register_branch("test1", Some(3.0));
+        db.register_branch("test2", None);
+        db.register_branch("test3", Some(1.0));
+        db.register_branch("test4", None);
+        assert_eq!(
+            db.lane_order(),
+            vec!["main", "test2", "test4", "test3", "test1"]
+        );
+    }
+
+    #[test]
+    fn test_lane_order_main_branch_order() {
+        let mut db = GitGraphDatabase::new();
+        db.set_main_branch_order(2.0);
+        db.register_branch("develop", None);
+        assert_eq!(db.lane_order(), vec!["develop", "main"]);
+    }
+
+    #[test]
+    fn test_branch_of_falls_back_to_main() {
+        let mut db = GitGraphDatabase::new();
+        db.add_commit("c1", None::<String>).unwrap();
+        assert_eq!(db.branch_of("c1"), "main");
+        db.set_commit_meta(
+            "c1",
+            CommitMeta {
+                branch: Some("dev".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(db.branch_of("c1"), "dev");
+    }
+
+    #[test]
+    fn test_edge_kind_defaults_to_parent() {
+        let mut db = GitGraphDatabase::new();
+        db.add_commit("a", None::<String>).unwrap();
+        db.add_commit("b", None::<String>).unwrap();
+        db.add_parent_edge("a", "b").unwrap();
+        assert_eq!(db.edge_kind("a", "b"), EdgeKind::Parent);
+        db.set_edge_kind("a", "b", EdgeKind::Merge);
+        assert_eq!(db.edge_kind("a", "b"), EdgeKind::Merge);
     }
 
     #[test]
