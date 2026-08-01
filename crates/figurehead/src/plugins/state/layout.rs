@@ -2,10 +2,15 @@
 //!
 //! Positions states and transitions for rendering.
 
-use super::database::{StateDatabase, START_TERMINAL};
+use super::database::{StateDatabase, StateKind, END_TERMINAL, START_TERMINAL};
 use crate::core::{LayoutAlgorithm, NodeShape};
 use anyhow::Result;
 use std::collections::{HashMap, HashSet, VecDeque};
+
+/// Width of the choice diamond glyph area
+const CHOICE_WIDTH: usize = 5;
+/// Width of the fork/join bar
+const BAR_WIDTH: usize = 9;
 
 /// Type alias for rank layout info: (state dimensions, max height, row width)
 type RankInfo = (Vec<(usize, usize)>, usize, usize);
@@ -105,6 +110,25 @@ impl StateLayoutAlgorithm {
             }
         }
 
+        // The end terminal belongs below everything that transitions into it
+        // (BFS can otherwise pull it up next to intermediate states, which
+        // forces spurious back-edges through occupied rows)
+        if ranks.contains_key(END_TERMINAL) {
+            let pred_max = db
+                .transitions()
+                .iter()
+                .filter(|e| e.to == END_TERMINAL && e.from != END_TERMINAL)
+                .filter_map(|e| ranks.get(&e.from))
+                .copied()
+                .max();
+            if let Some(m) = pred_max {
+                let entry = ranks.entry(END_TERMINAL.to_string()).or_insert(0);
+                if *entry < m + 1 {
+                    *entry = m + 1;
+                }
+            }
+        }
+
         // Handle any unvisited states (disconnected)
         let max_rank = ranks.values().copied().max().unwrap_or(0);
         for state in db.states() {
@@ -128,8 +152,36 @@ impl StateLayoutAlgorithm {
         }
     }
 
+    /// Size of a state, considering explicit overrides (composites) and
+    /// pseudo-state kinds (choice diamonds, fork/join bars)
+    fn state_size(
+        &self,
+        db: &StateDatabase,
+        overrides: &HashMap<String, (usize, usize)>,
+        state: &crate::core::NodeData,
+    ) -> (usize, usize) {
+        if let Some(&size) = overrides.get(&state.id) {
+            return size;
+        }
+        match db.kind_of(&state.id) {
+            StateKind::Choice => (CHOICE_WIDTH, self.state_height),
+            StateKind::Fork | StateKind::Join => (BAR_WIDTH, self.state_height),
+            _ => self.calculate_state_size(&state.label, state.shape),
+        }
+    }
+
     /// Layout the database
     pub fn layout(&self, db: &StateDatabase) -> Result<StateLayoutResult> {
+        self.layout_with_sizes(db, &HashMap::new())
+    }
+
+    /// Layout the database with explicit per-state size overrides
+    /// (used for composite states whose size depends on their rendered body)
+    pub fn layout_with_sizes(
+        &self,
+        db: &StateDatabase,
+        size_overrides: &HashMap<String, (usize, usize)>,
+    ) -> Result<StateLayoutResult> {
         if db.state_count() == 0 {
             return Ok(StateLayoutResult {
                 states: vec![],
@@ -167,7 +219,7 @@ impl StateLayoutAlgorithm {
             let mut row_width = 0;
 
             for (i, state) in states_in_rank.iter().enumerate() {
-                let (w, h) = self.calculate_state_size(&state.label, state.shape);
+                let (w, h) = self.state_size(db, size_overrides, state);
                 state_dims.push((w, h));
                 max_height = max_height.max(h);
                 row_width += w;
