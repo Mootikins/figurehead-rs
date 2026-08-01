@@ -359,6 +359,39 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             }
             Direction::LeftRight | Direction::RightLeft => {
                 // Horizontal layout: layers are columns (X), nodes distributed on Y
+                //
+                // Labeled plain edges (no split/merge junction) render their
+                // label inline on the edge line, so the gap between their
+                // layers must be wide enough for the text.
+                let mut gap_after: Vec<usize> = vec![self.config.rank_sep; layer_nodes.len()];
+                {
+                    let mut out_deg: HashMap<&str, usize> = HashMap::new();
+                    let mut in_deg: HashMap<&str, usize> = HashMap::new();
+                    for edge in database.edges() {
+                        *out_deg.entry(edge.from.as_str()).or_insert(0) += 1;
+                        *in_deg.entry(edge.to.as_str()).or_insert(0) += 1;
+                    }
+                    for edge in database.edges() {
+                        let Some(label) = &edge.label else { continue };
+                        if out_deg.get(edge.from.as_str()).copied().unwrap_or(0) > 1
+                            || in_deg.get(edge.to.as_str()).copied().unwrap_or(0) > 1
+                        {
+                            continue; // split/merge edges keep junction routing
+                        }
+                        let (Some(&lf), Some(&lt)) =
+                            (layers.get(edge.from.as_str()), layers.get(edge.to.as_str()))
+                        else {
+                            continue;
+                        };
+                        if lt != lf + 1 {
+                            continue;
+                        }
+                        // label + padding + visible line stubs on both sides
+                        let need = (UnicodeWidthStr::width(label.as_str()) + 8).min(28);
+                        gap_after[lf] = gap_after[lf].max(need);
+                    }
+                }
+
                 // First, calculate the maximum height needed for any layer
                 let mut layer_max_heights: Vec<usize> = Vec::new();
                 for layer in &layer_nodes {
@@ -402,7 +435,18 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                         max_height = max_height.max(y);
                     }
 
-                    x += layer_width + self.config.rank_sep;
+                    // The gap after this column separates it from the next
+                    // column placed to its right; edges crossing it run from
+                    // the lower to the higher of the two layers.
+                    let gap = if direction.is_reversed() {
+                        gap_after
+                            .get(layer_idx.wrapping_sub(1))
+                            .copied()
+                            .unwrap_or(self.config.rank_sep)
+                    } else {
+                        gap_after[layer_idx]
+                    };
+                    x += layer_width + gap;
                     max_width = max_width.max(x);
                 }
                 // Ensure max_height accounts for the centered layout
@@ -470,6 +514,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             }
         }
 
+        let mut any_back_edges = false;
         for (source_id, edges) in edges_by_source {
             let Some(from) = node_positions.get(source_id) else {
                 continue;
@@ -522,6 +567,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     Direction::LeftRight => to.x < from.x, // target left of source
                     Direction::RightLeft => to.x > from.x, // target right of source
                 };
+                any_back_edges |= is_back_edge;
 
                 // Calculate exit and entry points (and waypoints for back-edges)
                 let waypoints = if is_back_edge {
@@ -608,7 +654,39 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                             to.y + to.height / 2,
                         ),
                     };
-                    vec![(exit_x, exit_y), (entry_x, entry_y)]
+
+                    // Horizontal layouts must enter targets horizontally.
+                    // When source and target sit on different rows, route
+                    // orthogonally through the rank gap so the arrowhead
+                    // arrives at the target's side border instead of stabbing
+                    // it vertically: exit ── turn │ turn ──▶ entry.
+                    // Only for plain edges: split/merge edges are drawn via
+                    // their junctions, and their waypoints only anchor labels.
+                    let is_horizontal =
+                        matches!(direction, Direction::LeftRight | Direction::RightLeft);
+                    let gap_wide_enough = entry_x.abs_diff(exit_x) >= 2;
+                    if is_horizontal
+                        && exit_y != entry_y
+                        && gap_wide_enough
+                        && !is_split
+                        && merge_junction.is_none()
+                    {
+                        // Turn close to the target so the long first run can
+                        // carry an inline edge label.
+                        let turn_x = if entry_x > exit_x {
+                            entry_x - 2
+                        } else {
+                            entry_x + 2
+                        };
+                        vec![
+                            (exit_x, exit_y),
+                            (turn_x, exit_y),
+                            (turn_x, entry_y),
+                            (entry_x, entry_y),
+                        ]
+                    } else {
+                        vec![(exit_x, exit_y), (entry_x, entry_y)]
+                    }
                 };
 
                 positioned_edges.push(PositionedEdge {
@@ -699,8 +777,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         drop(_subgraph_enter);
 
         // Check if any back-edges need extra width for routing around diagram
-        let has_back_edges = positioned_edges.iter().any(|e| e.waypoints.len() > 2);
-        let back_edge_margin = if has_back_edges { 4 } else { 0 }; // route_x uses max_width + 2
+        let back_edge_margin = if any_back_edges { 4 } else { 0 }; // route_x uses max_width + 2
 
         let final_width = max_width + self.config.padding + back_edge_margin;
         let final_height = max_height + self.config.padding;
