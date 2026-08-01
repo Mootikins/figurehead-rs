@@ -109,7 +109,9 @@ impl Orchestrator {
             gitgraph_parser: Some(crate::plugins::gitgraph::GitGraphParser::new()),
             gitgraph_renderer: Some(crate::plugins::gitgraph::GitGraphRenderer::new()),
             sequence_parser: Some(crate::plugins::sequence::SequenceParser::new()),
-            sequence_renderer: Some(crate::plugins::sequence::SequenceRenderer::new()),
+            sequence_renderer: Some(crate::plugins::sequence::SequenceRenderer::with_style(
+                config.style,
+            )),
             class_parser: Some(crate::plugins::class::ClassParser::new()),
             class_renderer: Some(crate::plugins::class::ClassRenderer::new()),
             state_parser: Some(crate::plugins::state::StateParser::new()),

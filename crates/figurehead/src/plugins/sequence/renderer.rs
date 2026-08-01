@@ -8,7 +8,10 @@ use anyhow::Result;
 use tracing::{debug, span, Level};
 
 use super::database::{ArrowHead, ArrowType, LineStyle, ParticipantKind, SequenceDatabase};
-use super::layout::{PositionedFrame, PositionedGroupBox, PositionedNote, SequenceLayoutAlgorithm};
+use super::layout::{
+    PositionedFrame, PositionedGroupBox, PositionedNote, PositionedParticipant,
+    SequenceLayoutAlgorithm,
+};
 use crate::core::{AsciiCanvas, CharacterSet};
 
 /// Sequence diagram renderer
@@ -69,21 +72,31 @@ impl SequenceRenderer {
         }
     }
 
-    /// Draw a participant header box (actors get rounded corners in unicode)
+    /// Draw a participant header box (actors get rounded corners and a
+    /// "☺" glyph in unicode). `clear` blanks the interior first, for boxes
+    /// drawn mid-diagram over existing content.
     fn draw_participant(
         &self,
         canvas: &mut AsciiCanvas,
-        x: usize,
+        participant: &PositionedParticipant,
         y: usize,
-        label: &str,
-        width: usize,
-        kind: ParticipantKind,
+        clear: bool,
     ) {
         let unicode = self.is_unicode();
+        let (x, width, kind) = (participant.x, participant.width, participant.kind);
+        let label = participant.label.as_str();
 
         // Draw box around label
         let left = x.saturating_sub(width / 2);
         let right = left + width - 1;
+
+        if clear {
+            for row in y..=y + 2 {
+                for col in left..=right {
+                    canvas.set_char(col, row, ' ');
+                }
+            }
+        }
 
         let (tl, tr, bl, br) = if unicode {
             match kind {
@@ -113,8 +126,12 @@ impl SequenceRenderer {
         }
         canvas.set_char(right, y + 2, br);
 
-        // Center the label
-        canvas.draw_text_centered(x, y + 1, label);
+        // Center the label (actors get a stick-figure glyph in unicode)
+        if unicode && kind == ParticipantKind::Actor {
+            canvas.draw_text_centered(x, y + 1, &format!("☺ {}", label));
+        } else {
+            canvas.draw_text_centered(x, y + 1, label);
+        }
     }
 
     /// Draw a message arrow with label(s)
@@ -420,26 +437,28 @@ impl SequenceRenderer {
             self.draw_group_box(&mut canvas, gbox);
         }
 
-        // Draw participant headers
+        // Draw participant headers (created participants get their box
+        // mid-diagram instead, drawn after messages)
         for participant in &layout.participants {
-            self.draw_participant(
-                &mut canvas,
-                participant.x,
-                layout.header_y,
-                &participant.label,
-                participant.width,
-                participant.kind,
-            );
+            if participant.created_y.is_some() {
+                continue;
+            }
+            self.draw_participant(&mut canvas, participant, layout.header_y, false);
         }
 
-        // Draw lifelines
+        // Draw lifelines (respecting create/destroy lifecycle)
         for participant in &layout.participants {
-            self.draw_lifeline(
-                &mut canvas,
-                participant.x,
-                layout.lifeline_start_y,
-                layout.height - 1,
-            );
+            let start = participant
+                .created_y
+                .map(|cy| cy + 3)
+                .unwrap_or(layout.lifeline_start_y);
+            let end = participant
+                .destroyed_y
+                .unwrap_or(layout.height - 1)
+                .min(layout.height - 1);
+            if start <= end {
+                self.draw_lifeline(&mut canvas, participant.x, start, end);
+            }
         }
 
         // Activation bars (thicken the lifeline)
@@ -478,6 +497,22 @@ impl SequenceRenderer {
                     &msg.label_lines,
                     &msg.arrow,
                 );
+            }
+        }
+
+        // Mid-diagram header boxes for created participants (over the
+        // creating message's arrow line)
+        for participant in &layout.participants {
+            if let Some(created_y) = participant.created_y {
+                self.draw_participant(&mut canvas, participant, created_y, true);
+            }
+        }
+
+        // Destroy markers: ✕ terminates the lifeline
+        let cross = if self.is_unicode() { '✕' } else { 'X' };
+        for participant in &layout.participants {
+            if let Some(destroyed_y) = participant.destroyed_y {
+                canvas.set_char(participant.x, destroyed_y, cross);
             }
         }
 
@@ -619,6 +654,60 @@ mod tests {
         let renderer = SequenceRenderer::new();
         let output = renderer.render(&db).unwrap();
         assert!(output.contains('✗'));
+    }
+
+    #[test]
+    fn test_render_create_destroy_lifecycle() {
+        use super::super::database::SequenceItem;
+        let mut db = SequenceDatabase::new();
+        db.add_message(Message::new("A", "B", "hi")).unwrap();
+        db.add_participant(Participant::new("C")).unwrap();
+        db.add_item(SequenceItem::Create("C".into()));
+        db.add_message(Message::new("A", "C", "welcome")).unwrap();
+        db.add_item(SequenceItem::Destroy("C".into()));
+        db.add_message(Message::new("A", "C", "bye")).unwrap();
+
+        let renderer = SequenceRenderer::new();
+        let output = renderer.render(&db).unwrap();
+
+        // C's header is mid-diagram, not in the top band
+        let lines: Vec<&str> = output.lines().collect();
+        assert!(!lines[..3].join("\n").contains('C'), "output:\n{}", output);
+        assert!(output.contains('C'));
+        // Lifeline terminated with a cross
+        assert!(output.contains('✕'), "output:\n{}", output);
+    }
+
+    #[test]
+    fn test_render_destroy_ascii_cross() {
+        use super::super::database::SequenceItem;
+        let mut db = SequenceDatabase::new();
+        db.add_message(Message::new("A", "B", "hi")).unwrap();
+        db.add_item(SequenceItem::Destroy("B".into()));
+        db.add_message(Message::new("A", "B", "bye")).unwrap();
+
+        let renderer = SequenceRenderer::with_style(CharacterSet::Ascii);
+        let output = renderer.render(&db).unwrap();
+        assert!(output.is_ascii(), "output:\n{}", output);
+        assert!(output.contains('X'), "output:\n{}", output);
+    }
+
+    #[test]
+    fn test_render_actor_glyph_unicode_only() {
+        use super::super::database::ParticipantKind;
+        let mut db = SequenceDatabase::new();
+        db.add_participant(Participant::new("Ann").with_kind(ParticipantKind::Actor))
+            .unwrap();
+        db.add_message(Message::new("Ann", "Sys", "go")).unwrap();
+
+        let unicode_out = SequenceRenderer::new().render(&db).unwrap();
+        assert!(unicode_out.contains("☺ Ann"));
+        assert!(!unicode_out.contains("☺ Sys"));
+
+        let ascii_out = SequenceRenderer::with_style(CharacterSet::Ascii)
+            .render(&db)
+            .unwrap();
+        assert!(ascii_out.is_ascii(), "output:\n{}", ascii_out);
     }
 
     #[test]

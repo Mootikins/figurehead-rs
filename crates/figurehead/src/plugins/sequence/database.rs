@@ -263,6 +263,12 @@ pub enum SequenceItem {
     BlockEnd,
     Activate(String),
     Deactivate(String),
+    /// `create participant X` — X's lifeline starts at the next message
+    /// involving it
+    Create(String),
+    /// `destroy X` — X's lifeline ends (with an ✕) at the next message
+    /// involving it
+    Destroy(String),
 }
 
 /// A `box`..`end` grouping of participants (rendered around headers)
