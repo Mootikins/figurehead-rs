@@ -3,7 +3,7 @@
 //! Parses git graph syntax using the syntax parser abstraction.
 
 use super::config::GitGraphConfig;
-use super::database::{CommitMeta, CommitType};
+use super::database::{CommitMeta, CommitType, EdgeKind};
 use super::syntax_parser::{GitGraphSyntaxParser, TAG_SEPARATOR};
 use super::GitGraphDatabase;
 use crate::core::{Database, EdgeData, NodeData, NodeShape, Parser, SyntaxParser};
@@ -45,6 +45,9 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
         }
         database.set_title(config.title.clone());
         database.set_show_commit_label(config.show_commit_label);
+        database.set_show_branches(config.show_branches);
+        database.set_main_branch(&config.main_branch_name);
+        database.set_main_branch_order(config.main_branch_order);
 
         // Parse syntax into AST
         let syntax_nodes = self.syntax_parser.parse(input)?;
@@ -91,20 +94,35 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
                     from,
                     to,
                     label,
-                    metadata: _metadata,
+                    metadata,
                 } => {
-                    // Create parent edge (in git, edges go from child to parent)
+                    // Create parent edge (edges point parent -> child in
+                    // statement order)
                     let edge = if let Some(label) = label {
                         EdgeData::with_label(&from, &to, crate::core::EdgeType::Arrow, label)
                     } else {
                         EdgeData::new(&from, &to)
                     };
                     database.add_edge(edge)?;
+                    // Record the edge's topological role so layout can route
+                    // fork elbows differently from merge/cherry-pick joins
+                    let kind = match metadata.get("type").map(String::as_str) {
+                        Some("merge") => EdgeKind::Merge,
+                        Some("cherry-pick") => EdgeKind::CherryPick,
+                        _ => EdgeKind::Parent,
+                    };
+                    database.set_edge_kind(&from, &to, kind);
                     edge_count += 1;
                 }
-                crate::core::SyntaxNode::Group { .. } => {
-                    // Groups not yet supported for git graphs
-                    debug!("Skipping group node (not yet supported)");
+                crate::core::SyntaxNode::Group { id, metadata, .. } => {
+                    // Branch declarations arrive as groups: register the lane
+                    if metadata.get("type").map(String::as_str) == Some("branch") {
+                        let order = metadata.get("order").and_then(|o| o.parse::<f64>().ok());
+                        database.register_branch(&id, order);
+                        debug!(branch = %id, ?order, "Registered branch lane");
+                    } else {
+                        debug!("Skipping unknown group node");
+                    }
                 }
             }
         }

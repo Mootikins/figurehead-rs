@@ -24,9 +24,14 @@ pub struct GitGraphConfig {
     pub main_branch_name: String,
     /// Whether commit id labels are drawn (mermaid `showCommitLabel`)
     pub show_commit_label: bool,
+    /// Whether branch name labels are drawn (mermaid `showBranches`)
+    pub show_branches: bool,
+    /// Lane sort position of the main branch (mermaid `mainBranchOrder`)
+    pub main_branch_order: f64,
     /// Diagram title from frontmatter
     pub title: Option<String>,
-    /// Tolerated but not honored (needs branch-lane layout)
+    /// Tolerated but not honored (mermaid packs commits of equal depth into
+    /// the same column; figurehead keeps one sequence column per commit)
     pub parallel_commits: bool,
 }
 
@@ -36,6 +41,8 @@ impl Default for GitGraphConfig {
             direction: None,
             main_branch_name: "main".to_string(),
             show_commit_label: true,
+            show_branches: true,
+            main_branch_order: 0.0,
             title: None,
             parallel_commits: false,
         }
@@ -143,11 +150,17 @@ impl GitGraphConfig {
             }
         } else if let Some(value) = yaml_value(line, "showCommitLabel") {
             self.show_commit_label = clean_value(value) != "false";
+        } else if let Some(value) = yaml_value(line, "showBranches") {
+            self.show_branches = clean_value(value) != "false";
+        } else if let Some(value) = yaml_value(line, "mainBranchOrder") {
+            if let Ok(order) = clean_value(value).parse::<f64>() {
+                self.main_branch_order = order;
+            }
         } else if let Some(value) = yaml_value(line, "parallelCommits") {
             self.parallel_commits = clean_value(value) == "true";
         }
-        // All other frontmatter keys (themes, showBranches, orders, ...)
-        // are tolerated and ignored.
+        // All other frontmatter keys (themes, rotateCommitLabel, ...) are
+        // tolerated and ignored.
     }
 
     fn apply_directive(&mut self, line: &str) {
@@ -156,6 +169,14 @@ impl GitGraphConfig {
         }
         if let Some(value) = directive_value(line, "showCommitLabel") {
             self.show_commit_label = value != "false";
+        }
+        if let Some(value) = directive_value(line, "showBranches") {
+            self.show_branches = value != "false";
+        }
+        if let Some(value) = directive_value(line, "mainBranchOrder") {
+            if let Ok(order) = value.parse::<f64>() {
+                self.main_branch_order = order;
+            }
         }
     }
 
@@ -226,6 +247,14 @@ mod tests {
         assert_eq!(config.main_branch_name, "MetroLine1");
         assert!(!config.show_commit_label);
         assert!(config.parallel_commits);
+    }
+
+    #[test]
+    fn test_frontmatter_show_branches_and_order() {
+        let input = "---\nconfig:\n  gitGraph:\n    showBranches: false\n    mainBranchOrder: 2\n---\ngitGraph\n  commit";
+        let config = GitGraphConfig::from_input(input);
+        assert!(!config.show_branches);
+        assert_eq!(config.main_branch_order, 2.0);
     }
 
     #[test]

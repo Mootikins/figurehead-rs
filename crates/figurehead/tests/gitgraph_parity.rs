@@ -174,10 +174,14 @@ fn test_branch_statement_creates_no_commit_node() {
     assert_eq!(db.node_count(), 2);
     assert!(!db.has_node("branch_develop"));
 
+    // The branch name appears exactly once, as a lane label — not as an
+    // extra commit glyph in the graph
     let output = render(input).unwrap();
-    assert!(
-        !output.contains("develop"),
-        "branch name must not render as a commit:\n{output}"
+    assert_eq!(output.matches("develop").count(), 1);
+    assert_eq!(
+        output.matches('○').count(),
+        2,
+        "exactly two commit glyphs:\n{output}"
     );
 }
 

@@ -1,4 +1,2 @@
-   ○     ─────    ○     ─────    ○
-
-
-Initial        Feature        Release
+main       ○──────────○──────────○
+        Initial    Feature    Release
