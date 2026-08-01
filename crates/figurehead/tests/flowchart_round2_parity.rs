@@ -5,7 +5,7 @@
 //! closely modeled on) the mermaid.js flowchart docs
 //! (`packages/mermaid/src/docs/syntax/flowchart.md`).
 
-use figurehead::core::{Parser, Renderer};
+use figurehead::core::{Database, Parser, Renderer};
 use figurehead::plugins::flowchart::{FlowchartDatabase, FlowchartParser, FlowchartRenderer};
 
 fn render_flow(input: &str) -> String {
@@ -160,6 +160,84 @@ fn nested_subgraphs_exact_output() {
         expected,
         "actual:\n{}",
         output
+    );
+}
+
+// =========================================================================
+// Task 3: edges to/from subgraph ids connect to the subgraph box
+// =========================================================================
+
+/// The mermaid docs example for subgraph-to-subgraph edges
+const SUBGRAPH_EDGE_INPUT: &str = "flowchart TB\n    c1-->a2\n    subgraph one\n    a1-->a2\n    end\n    subgraph two\n    b1-->b2\n    end\n    subgraph three\n    c1-->c2\n    end\n    one --> two\n    three --> two\n";
+
+#[test]
+fn subgraph_id_edges_do_not_create_phantom_nodes() {
+    let parser = FlowchartParser::new();
+    let mut db = FlowchartDatabase::new();
+    parser.parse(SUBGRAPH_EDGE_INPUT, &mut db).unwrap();
+
+    // `one`, `two`, `three` are subgraphs, not nodes
+    assert!(db.get_node("one").is_none(), "phantom node 'one' created");
+    assert!(db.get_node("two").is_none(), "phantom node 'two' created");
+    assert!(
+        db.get_node("three").is_none(),
+        "phantom node 'three' created"
+    );
+    assert_eq!(db.subgraph_count(), 3);
+
+    // Real member nodes still exist
+    for id in ["a1", "a2", "b1", "b2", "c1", "c2"] {
+        assert!(db.get_node(id).is_some(), "missing node {}", id);
+    }
+}
+
+#[test]
+fn subgraph_id_edges_render_without_phantom_boxes() {
+    let output = render_flow(SUBGRAPH_EDGE_INPUT);
+
+    // No phantom node boxes labeled with the subgraph ids: the ids appear
+    // only as box titles (embedded in ═ borders), never inside │ … │ walls.
+    for id in ["one", "two", "three"] {
+        let boxed = format!("│ {} │", id);
+        assert!(
+            !output.contains(&boxed),
+            "subgraph id '{}' rendered as node box:\n{}",
+            id,
+            output
+        );
+        assert!(
+            output.contains(id),
+            "subgraph title '{}' missing:\n{}",
+            id,
+            output
+        );
+    }
+}
+
+#[test]
+fn subgraph_id_edges_order_layers() {
+    // `one --> two` must place two's members in later layers than one's
+    let parser = FlowchartParser::new();
+    let mut db = FlowchartDatabase::new();
+    parser.parse(SUBGRAPH_EDGE_INPUT, &mut db).unwrap();
+
+    use figurehead::core::LayoutAlgorithm;
+    let layout = figurehead::plugins::flowchart::FlowchartLayoutAlgorithm::new()
+        .layout(&db)
+        .unwrap();
+
+    let node_y = |id: &str| {
+        layout
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| n.y)
+            .unwrap_or_else(|| panic!("node {} not positioned", id))
+    };
+    // TB flow: all of one's members must be above all of two's members
+    assert!(
+        node_y("a1") < node_y("b1") && node_y("a2") < node_y("b1"),
+        "subgraph 'two' should be laid out below 'one'"
     );
 }
 

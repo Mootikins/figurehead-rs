@@ -121,6 +121,10 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
             }
         }
 
+        // Edges naming a subgraph id connect to the subgraph itself, not to
+        // a phantom node
+        resolve_subgraph_edges(database);
+
         info!(
             node_count = database.node_count(),
             edge_count = database.edge_count(),
@@ -471,6 +475,40 @@ fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> R
     }
 
     Ok(())
+}
+
+/// Rewrite edges whose endpoints name a subgraph id: drop the phantom node
+/// that generic edge handling auto-created for the id and retarget the edge
+/// to the internal subgraph id, so layout/rendering connect to the subgraph
+/// box border instead of a phantom node.
+fn resolve_subgraph_edges(database: &mut FlowchartDatabase) {
+    let candidates: Vec<(String, String)> = database
+        .subgraphs()
+        .filter_map(|sg| sg.mermaid_id.clone().map(|mid| (mid, sg.id.clone())))
+        .collect();
+
+    for (mermaid_id, internal_id) in candidates {
+        let references_subgraph = database
+            .edges()
+            .any(|e| e.from == mermaid_id || e.to == mermaid_id);
+        if !references_subgraph {
+            continue;
+        }
+
+        // Only a phantom auto-created node (label == id, default shape) may
+        // be replaced; an explicitly declared node keeps winning.
+        let is_phantom = database
+            .get_node(&mermaid_id)
+            .map(|n| n.label == mermaid_id && n.shape == crate::core::NodeShape::Rectangle)
+            .unwrap_or(true);
+        if !is_phantom {
+            continue;
+        }
+
+        trace!(subgraph_id = %internal_id, mermaid_id = %mermaid_id, "Resolving edges to subgraph border");
+        database.remove_node(&mermaid_id);
+        database.rewrite_edge_endpoints(&mermaid_id, &internal_id);
+    }
 }
 
 /// Apply a subgraph statement: register nested subgraphs first (so they own

@@ -2112,31 +2112,44 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
                 "Drawing edge"
             );
 
-            let from_node = layout.nodes.iter().find(|n| n.id == edge.from_id);
-            let to_node = layout.nodes.iter().find(|n| n.id == edge.to_id);
+            // Endpoint rectangles: nodes, or subgraph boxes for edges that
+            // connect to a subgraph border
+            let rect_for = |id: &str| -> Option<(usize, usize, usize, usize)> {
+                layout
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == id)
+                    .map(|n| (n.x, n.y, n.width, n.height))
+                    .or_else(|| {
+                        layout
+                            .subgraphs
+                            .iter()
+                            .find(|s| s.id == id)
+                            .map(|s| (s.x, s.y, s.width, s.height))
+                    })
+            };
+            let from_rect = rect_for(&edge.from_id);
+            let to_rect = rect_for(&edge.to_id);
 
             // Compute edge exit/entry points based on direction
-            let (from_center, to_center) = if let (Some(from), Some(to)) = (from_node, to_node) {
-                let fc = match database.direction() {
-                    crate::core::Direction::TopDown => {
-                        (from.x + from.width / 2, from.y + from.height)
-                    }
-                    crate::core::Direction::BottomUp => (from.x + from.width / 2, from.y),
-                    crate::core::Direction::LeftRight => {
-                        (from.x + from.width, from.y + from.height / 2)
-                    }
-                    crate::core::Direction::RightLeft => (from.x, from.y + from.height / 2),
+            let (from_center, to_center) =
+                if let (Some((fx, fy, fw, fh)), Some((tx, ty, tw, th))) = (from_rect, to_rect) {
+                    let fc = match database.direction() {
+                        crate::core::Direction::TopDown => (fx + fw / 2, fy + fh),
+                        crate::core::Direction::BottomUp => (fx + fw / 2, fy),
+                        crate::core::Direction::LeftRight => (fx + fw, fy + fh / 2),
+                        crate::core::Direction::RightLeft => (fx, fy + fh / 2),
+                    };
+                    let tc = match database.direction() {
+                        crate::core::Direction::TopDown => (tx + tw / 2, ty),
+                        crate::core::Direction::BottomUp => (tx + tw / 2, ty + th),
+                        crate::core::Direction::LeftRight => (tx, ty + th / 2),
+                        crate::core::Direction::RightLeft => (tx + tw, ty + th / 2),
+                    };
+                    (Some(fc), Some(tc))
+                } else {
+                    (None, None)
                 };
-                let tc = match database.direction() {
-                    crate::core::Direction::TopDown => (to.x + to.width / 2, to.y),
-                    crate::core::Direction::BottomUp => (to.x + to.width / 2, to.y + to.height),
-                    crate::core::Direction::LeftRight => (to.x, to.y + to.height / 2),
-                    crate::core::Direction::RightLeft => (to.x + to.width, to.y + to.height / 2),
-                };
-                (Some(fc), Some(tc))
-            } else {
-                (None, None)
-            };
 
             // Handle split junction (edges from same source)
             if let Some(junction) = edge.junction {

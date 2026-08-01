@@ -212,12 +212,96 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         // Assign layers using topological sort
         let layer_span = span!(Level::DEBUG, "assign_layers");
         let _layer_enter = layer_span.enter();
-        let sorted = database.topological_sort();
-        let mut layers: HashMap<&str, usize> = HashMap::new();
 
+        // Effective edges: an edge endpoint naming a subgraph id constrains
+        // all of that subgraph's member nodes (recursively). Plain edges
+        // pass through unchanged, keeping identical behavior otherwise.
+        let id_lookup: HashMap<&str, &str> = nodes
+            .iter()
+            .map(|n| (n.id.as_str(), n.id.as_str()))
+            .collect();
+        let expand_endpoint = |id: &str| -> Vec<String> {
+            if database.has_node(id) {
+                vec![id.to_string()]
+            } else if database.get_subgraph(id).is_some() {
+                database.subgraph_all_members(id)
+            } else {
+                Vec::new()
+            }
+        };
+        let mut effective_edges: Vec<(&str, &str)> = Vec::new();
+        for edge in database.edges() {
+            let froms = expand_endpoint(&edge.from);
+            let tos = expand_endpoint(&edge.to);
+            for f in &froms {
+                for t in &tos {
+                    if let (Some(&f), Some(&t)) =
+                        (id_lookup.get(f.as_str()), id_lookup.get(t.as_str()))
+                    {
+                        effective_edges.push((f, t));
+                    }
+                }
+            }
+        }
+
+        // Kahn's algorithm over the effective edges (mirrors
+        // FlowchartDatabase::topological_sort including tie-breaking)
+        let mut in_degree: HashMap<&str, usize> = HashMap::new();
+        let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut preds_map: HashMap<&str, Vec<&str>> = HashMap::new();
+        for node in &nodes {
+            in_degree.insert(&node.id, 0);
+            adjacency.insert(&node.id, Vec::new());
+            preds_map.insert(&node.id, Vec::new());
+        }
+        for &(from, to) in &effective_edges {
+            if let Some(deg) = in_degree.get_mut(to) {
+                *deg += 1;
+            }
+            if let Some(adj) = adjacency.get_mut(from) {
+                adj.push(to);
+            }
+            if let Some(preds) = preds_map.get_mut(to) {
+                preds.push(from);
+            }
+        }
+
+        let mut queue: Vec<&str> = in_degree
+            .iter()
+            .filter(|(_, &deg)| deg == 0)
+            .map(|(&id, _)| id)
+            .collect();
+        queue.sort();
+
+        let mut sorted: Vec<&str> = Vec::new();
+        while let Some(node) = queue.pop() {
+            sorted.push(node);
+            if let Some(neighbors) = adjacency.get(node) {
+                for &neighbor in neighbors {
+                    if let Some(deg) = in_degree.get_mut(neighbor) {
+                        *deg -= 1;
+                        if *deg == 0 {
+                            queue.push(neighbor);
+                            queue.sort();
+                        }
+                    }
+                }
+            }
+        }
+        if sorted.len() < nodes.len() {
+            // Cycle: append remaining nodes in insertion order
+            for node in &nodes {
+                if !sorted.contains(&node.id.as_str()) {
+                    sorted.push(&node.id);
+                }
+            }
+        }
+
+        let mut layers: HashMap<&str, usize> = HashMap::new();
         for &node_id in &sorted {
             // Layer = max layer of predecessors + 1
-            let preds = database.predecessors(node_id);
+            let empty = Vec::new();
+            let preds = preds_map.get(node_id).unwrap_or(&empty);
             let layer = if preds.is_empty() {
                 0
             } else {
@@ -297,6 +381,53 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             }
         }
 
+        // Extra rank separation where subgraph borders sit between layers:
+        // a box that ends at layer L and another that starts at layer L+1
+        // both put border rows into the same rank gap, leaving no room for
+        // edge junctions between the boxes.
+        let mut cluster_extra: Vec<usize> = vec![0; layer_nodes.len()];
+        if database.subgraph_count() > 0 {
+            let mut sg_span: HashMap<&str, (usize, usize)> = HashMap::new();
+            for (node, chain) in &node_chain {
+                if let Some(&layer) = layers.get(*node) {
+                    for sg in chain {
+                        let entry = sg_span.entry(sg).or_insert((usize::MAX, 0));
+                        entry.0 = entry.0.min(layer);
+                        entry.1 = entry.1.max(layer);
+                    }
+                }
+            }
+            for boundary in 0..layer_nodes.len().saturating_sub(1) {
+                let mut ends = 0usize;
+                let mut starts = 0usize;
+                for &node in &layer_nodes[boundary] {
+                    let count = node_chain
+                        .get(node)
+                        .map(|chain| {
+                            chain
+                                .iter()
+                                .filter(|sg| sg_span.get(*sg).map(|s| s.1) == Some(boundary))
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    ends = ends.max(count);
+                }
+                for &node in &layer_nodes[boundary + 1] {
+                    let count = node_chain
+                        .get(node)
+                        .map(|chain| {
+                            chain
+                                .iter()
+                                .filter(|sg| sg_span.get(*sg).map(|s| s.0) == Some(boundary + 1))
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    starts = starts.max(count);
+                }
+                cluster_extra[boundary] = (2 * ends + 2 * starts).saturating_sub(2);
+            }
+        }
+
         // Gap between two adjacent nodes in a layer: base separation plus
         // two cells per subgraph border that runs between them.
         let empty_chain: Vec<&str> = Vec::new();
@@ -371,14 +502,15 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
 
                 let mut y = self.config.padding;
 
-                let layer_iter: Box<dyn Iterator<Item = &Vec<&str>>> = if direction.is_reversed() {
-                    Box::new(layer_nodes.iter().rev())
-                } else {
-                    Box::new(layer_nodes.iter())
-                };
+                let layer_iter: Box<dyn Iterator<Item = (usize, &Vec<&str>)>> =
+                    if direction.is_reversed() {
+                        Box::new(layer_nodes.iter().enumerate().rev())
+                    } else {
+                        Box::new(layer_nodes.iter().enumerate())
+                    };
 
                 let mut placed_center_x: HashMap<String, usize> = HashMap::new();
-                for layer in layer_iter {
+                for (layer_idx, layer) in layer_iter {
                     let mut layer_height = 0;
 
                     if layer.len() == 1 {
@@ -439,7 +571,15 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                         }
                     }
 
-                    y += layer_height + self.config.rank_sep;
+                    // Boundary between this row of nodes and the next one
+                    // placed below it (flow boundary index = lower layer)
+                    let boundary = if direction.is_reversed() {
+                        layer_idx.wrapping_sub(1)
+                    } else {
+                        layer_idx
+                    };
+                    let extra = cluster_extra.get(boundary).copied().unwrap_or(0);
+                    y += layer_height + self.config.rank_sep + extra;
                     max_height = max_height.max(y);
                 }
             }
@@ -449,7 +589,9 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                 // Labeled plain edges (no split/merge junction) render their
                 // label inline on the edge line, so the gap between their
                 // layers must be wide enough for the text.
-                let mut gap_after: Vec<usize> = vec![self.config.rank_sep; layer_nodes.len()];
+                let mut gap_after: Vec<usize> = (0..layer_nodes.len())
+                    .map(|l| self.config.rank_sep + cluster_extra.get(l).copied().unwrap_or(0))
+                    .collect();
                 {
                     let mut out_deg: HashMap<&str, usize> = HashMap::new();
                     let mut in_deg: HashMap<&str, usize> = HashMap::new();
@@ -657,10 +799,23 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         }
 
         let mut positioned_edges = Vec::new();
-        let node_positions: HashMap<&str, &PositionedNode> = positioned_nodes
+        // Routing rectangles: nodes plus subgraph boxes, so edges whose
+        // endpoint is a subgraph id connect to the subgraph border
+        let mut node_positions: HashMap<String, PositionedNode> = positioned_nodes
             .iter()
-            .map(|n| (n.id.as_str(), n))
+            .map(|n| (n.id.clone(), n.clone()))
             .collect();
+        for subgraph in &positioned_subgraphs {
+            node_positions
+                .entry(subgraph.id.clone())
+                .or_insert_with(|| PositionedNode {
+                    id: subgraph.id.clone(),
+                    x: subgraph.x,
+                    y: subgraph.y,
+                    width: subgraph.width,
+                    height: subgraph.height,
+                });
+        }
 
         // Pre-calculate merge junctions for targets with multiple incoming FORWARD edges
         // (back-edges enter from the side and shouldn't count toward merge junctions)

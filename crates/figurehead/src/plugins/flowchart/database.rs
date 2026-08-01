@@ -341,6 +341,9 @@ impl FlowchartDatabase {
     pub fn remove_node(&mut self, id: &str) {
         self.nodes.remove(id);
         self.node_order.retain(|n| n != id);
+        for subgraph in &mut self.subgraphs {
+            subgraph.members.retain(|m| m != id);
+        }
     }
 
     /// Rewrite every edge endpoint equal to `from_id` to `to_id`
