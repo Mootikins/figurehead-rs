@@ -330,16 +330,18 @@ impl FlowchartRenderer {
     }
 
     fn draw_asymmetric(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str) {
-        // Start with a rectangle base
-        self.draw_rectangle(canvas, node, label, BoxChars::rectangle(self.style));
+        // Start with a rectangle base; it already draws the
+        // CharacterSet-appropriate corners on the right edge.
+        let chars = BoxChars::rectangle(self.style);
+        self.draw_rectangle(canvas, node, label, chars);
 
         // Replace the right edge with an angled flag tip
         let mid_y = node.y + node.height / 2;
         let tip_x = node.x + node.width - 1;
         canvas.set_char(tip_x, mid_y, '>');
         if node.height > 2 {
-            canvas.set_char(tip_x, node.y, '┐');
-            canvas.set_char(tip_x, node.y + node.height - 1, '┘');
+            canvas.set_char(tip_x, node.y, chars.top_right);
+            canvas.set_char(tip_x, node.y + node.height - 1, chars.bottom_right);
         }
     }
 

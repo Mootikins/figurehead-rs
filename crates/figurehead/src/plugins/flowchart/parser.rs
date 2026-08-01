@@ -381,39 +381,98 @@ pub(crate) fn normalize_label(label: &str) -> String {
     decode_entities(&out)
 }
 
-/// Decode mermaid `#NNN;` numeric and a few named HTML entity codes.
+/// Decode mermaid `#NNN;`/`#name;` and HTML `&#NNN;`/`&name;` entity codes.
+///
+/// Mermaid decodes labels with the browser's HTML entity decoder
+/// (`utils.entityDecode`), so both the mermaid-specific `#...;` form and
+/// the standard HTML `&...;` form are supported. Anything that is not a
+/// recognized entity is left literal.
 fn decode_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(pos) = rest.find('#') {
+    while let Some(pos) = rest.find(['#', '&']) {
         out.push_str(&rest[..pos]);
+        let trigger = rest.as_bytes()[pos] as char;
         let after = &rest[pos + 1..];
-        if let Some(semi) = after.find(';') {
+        let decoded = after.find(';').and_then(|semi| {
             let name = &after[..semi];
-            let decoded = if !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()) {
-                name.parse::<u32>().ok().and_then(char::from_u32)
-            } else {
-                match name {
-                    "quot" => Some('"'),
-                    "amp" => Some('&'),
-                    "lt" => Some('<'),
-                    "gt" => Some('>'),
-                    "semi" => Some(';'),
-                    "hash" => Some('#'),
-                    _ => None,
-                }
+            let ch = match trigger {
+                // mermaid style: #35; / #x23; / #quot;
+                '#' => decode_numeric_entity(name).or_else(|| named_entity(name)),
+                // HTML style: &#35; / &#x23; / &quot;
+                _ => match name.strip_prefix('#') {
+                    Some(numeric) => decode_numeric_entity(numeric),
+                    None => named_entity(name),
+                },
             };
-            if let Some(c) = decoded {
+            ch.map(|c| (c, semi))
+        });
+        match decoded {
+            Some((c, semi)) => {
                 out.push(c);
                 rest = &after[semi + 1..];
-                continue;
+            }
+            None => {
+                out.push(trigger);
+                rest = after;
             }
         }
-        out.push('#');
-        rest = after;
     }
     out.push_str(rest);
     out
+}
+
+/// Decode the body of a numeric entity: `NNN` (decimal) or `xHH` (hex).
+fn decode_numeric_entity(body: &str) -> Option<char> {
+    let (digits, radix) = match body.strip_prefix(['x', 'X']) {
+        Some(hex) => (hex, 16),
+        None => (body, 10),
+    };
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(digits, radix)
+        .ok()
+        .and_then(char::from_u32)
+}
+
+/// Look up a common named HTML entity.
+fn named_entity(name: &str) -> Option<char> {
+    Some(match name {
+        "quot" => '"',
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "semi" => ';',
+        "hash" | "num" => '#',
+        "apos" => '\'',
+        // Non-breaking space is rendered as a plain space so `--style
+        // ascii` output stays pure ascii.
+        "nbsp" => ' ',
+        "copy" => '©',
+        "reg" => '®',
+        "trade" => '™',
+        "deg" => '°',
+        "plusmn" => '±',
+        "times" => '×',
+        "divide" => '÷',
+        "micro" => 'µ',
+        "para" => '¶',
+        "sect" => '§',
+        "middot" => '·',
+        "laquo" => '«',
+        "raquo" => '»',
+        "hellip" => '…',
+        "mdash" => '—',
+        "ndash" => '–',
+        "bull" => '•',
+        "dagger" => '†',
+        "euro" => '€',
+        "pound" => '£',
+        "yen" => '¥',
+        "cent" => '¢',
+        _ => return None,
+    })
 }
 
 fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> Result<()> {

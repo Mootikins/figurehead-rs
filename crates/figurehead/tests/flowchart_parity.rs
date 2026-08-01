@@ -54,6 +54,46 @@ fn entity_codes_decoded() {
     assert_eq!(db.get_node("B").unwrap().label, "A dec char:\u{2665}");
 }
 
+#[test]
+fn html_named_entities_decoded() {
+    // Mermaid decodes HTML entities in labels (utils.entityDecode)
+    let db = parse("flowchart LR\n    A[\"a &amp; b &lt;c&gt; &quot;q&quot;\"] --> B");
+    assert_eq!(db.get_node("A").unwrap().label, "a & b <c> \"q\"");
+}
+
+#[test]
+fn html_common_named_entities_decoded() {
+    let db = parse(
+        "flowchart LR\n    A[\"x&nbsp;y &copy; &reg; &trade; &deg; &plusmn; &times; &divide;\"]",
+    );
+    // nbsp is rendered as a plain space so ascii output stays ascii
+    assert_eq!(db.get_node("A").unwrap().label, "x y © ® ™ ° ± × ÷");
+
+    let db = parse("flowchart LR\n    B[\"&laquo;&hellip;&mdash;&ndash;&bull;&middot;&raquo;\"]");
+    assert_eq!(db.get_node("B").unwrap().label, "«…—–•·»");
+
+    let db = parse("flowchart LR\n    C[\"&sect;&para;&micro;&euro;&pound;&yen;&cent;&apos;\"]");
+    assert_eq!(db.get_node("C").unwrap().label, "§¶µ€£¥¢'");
+}
+
+#[test]
+fn html_numeric_entities_decoded() {
+    let db = parse("flowchart LR\n    A[\"heart &#9829; hex &#x2665;\"] --> B");
+    assert_eq!(
+        db.get_node("A").unwrap().label,
+        "heart \u{2665} hex \u{2665}"
+    );
+}
+
+#[test]
+fn unknown_or_bare_ampersands_left_literal() {
+    let db = parse("flowchart LR\n    A[\"Fish & Chips; &bogusname; &amp\"] --> B");
+    assert_eq!(
+        db.get_node("A").unwrap().label,
+        "Fish & Chips; &bogusname; &amp"
+    );
+}
+
 // =========================================================================
 // Shapes
 // =========================================================================

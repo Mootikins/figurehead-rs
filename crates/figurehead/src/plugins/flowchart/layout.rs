@@ -1148,61 +1148,144 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
 
                 // Calculate exit and entry points (and waypoints for back-edges)
                 let waypoints = if is_back_edge {
-                    // Route back-edges around the diagram
+                    // Route back-edges around the diagram through a side
+                    // channel. Segments must skirt around every node's
+                    // bounding box: `seg_clear` reports whether an
+                    // axis-aligned segment stays clear of all nodes other
+                    // than the edge's own endpoints.
+                    let seg_clear = |x1: usize, y1: usize, x2: usize, y2: usize| -> bool {
+                        let (lox, hix) = (x1.min(x2), x1.max(x2));
+                        let (loy, hiy) = (y1.min(y2), y1.max(y2));
+                        !node_positions.values().any(|n| {
+                            n.id != source_id
+                                && n.id != edge.to
+                                && n.width > 0
+                                && n.height > 0
+                                && hix >= n.x
+                                && lox <= n.x + n.width - 1
+                                && hiy >= n.y
+                                && loy <= n.y + n.height - 1
+                        })
+                    };
                     let route_x = max_width + 2; // Route 2 cells past right edge
-                    match direction {
-                        Direction::TopDown => {
-                            // Exit from right side, go right, up, left, enter from right
+                    let mut points = match direction {
+                        Direction::TopDown | Direction::BottomUp => {
+                            // Exit from right side, go right, along, left,
+                            // enter from right. Entry stops at the border
+                            // cell so the arrowhead lands adjacent to it.
                             let exit_x = from.x + from.width;
                             let exit_y = from.y + from.height / 2;
-                            let entry_x = to.x + to.width;
+                            let entry_x = to.x + to.width - 1;
                             let entry_y = to.y + to.height / 2;
-                            vec![
-                                (exit_x, exit_y),
-                                (route_x, exit_y),
-                                (route_x, entry_y),
-                                (entry_x, entry_y),
-                            ]
+                            if seg_clear(exit_x, exit_y, route_x, exit_y) {
+                                vec![
+                                    (exit_x, exit_y),
+                                    (route_x, exit_y),
+                                    (route_x, entry_y),
+                                    (entry_x, entry_y),
+                                ]
+                            } else {
+                                // The straight run to the side channel is
+                                // blocked by a sibling node: escape
+                                // vertically first (below the occupied
+                                // rows for TD, above them for BU), then
+                                // run over to the channel.
+                                let escape_x = from.x + from.width / 2;
+                                let (escape_y, clear_y) = match direction {
+                                    Direction::TopDown => {
+                                        let escape_y = from.y + from.height;
+                                        let mut clear_y = escape_y + 1;
+                                        while clear_y < max_height + 1
+                                            && !(seg_clear(escape_x, escape_y, escape_x, clear_y)
+                                                && seg_clear(escape_x, clear_y, route_x, clear_y))
+                                        {
+                                            clear_y += 1;
+                                        }
+                                        (escape_y, clear_y)
+                                    }
+                                    _ => {
+                                        let escape_y = from.y.saturating_sub(1);
+                                        let mut clear_y = escape_y.saturating_sub(1);
+                                        while clear_y > 0
+                                            && !(seg_clear(escape_x, escape_y, escape_x, clear_y)
+                                                && seg_clear(escape_x, clear_y, route_x, clear_y))
+                                        {
+                                            clear_y -= 1;
+                                        }
+                                        (escape_y, clear_y)
+                                    }
+                                };
+                                vec![
+                                    (escape_x, escape_y),
+                                    (escape_x, clear_y),
+                                    (route_x, clear_y),
+                                    (route_x, entry_y),
+                                    (entry_x, entry_y),
+                                ]
+                            }
                         }
-                        Direction::BottomUp => {
-                            let exit_x = from.x + from.width;
-                            let exit_y = from.y + from.height / 2;
-                            let entry_x = to.x + to.width;
-                            let entry_y = to.y + to.height / 2;
-                            vec![
-                                (exit_x, exit_y),
-                                (route_x, exit_y),
-                                (route_x, entry_y),
-                                (entry_x, entry_y),
-                            ]
-                        }
-                        Direction::LeftRight => {
+                        Direction::LeftRight | Direction::RightLeft => {
+                            // Exit from the bottom, run along a channel
+                            // below the diagram, enter from the bottom.
+                            // Entry stops at the border cell so the
+                            // arrowhead lands adjacent to it.
                             let route_y = max_height + 2;
                             let exit_x = from.x + from.width / 2;
                             let exit_y = from.y + from.height;
                             let entry_x = to.x + to.width / 2;
-                            let entry_y = to.y + to.height;
-                            vec![
-                                (exit_x, exit_y),
-                                (exit_x, route_y),
-                                (entry_x, route_y),
-                                (entry_x, entry_y),
-                            ]
+                            let entry_y = to.y + to.height - 1;
+                            if seg_clear(exit_x, exit_y, exit_x, route_y) {
+                                vec![
+                                    (exit_x, exit_y),
+                                    (exit_x, route_y),
+                                    (entry_x, route_y),
+                                    (entry_x, entry_y),
+                                ]
+                            } else {
+                                // The drop to the bottom channel is blocked
+                                // by a node below the source: escape
+                                // sideways first (right of the occupied
+                                // columns for LR, left of them for RL),
+                                // then drop down to the channel.
+                                let escape_y = from.y + from.height / 2;
+                                let (escape_x, clear_x) = match direction {
+                                    Direction::LeftRight => {
+                                        let escape_x = from.x + from.width;
+                                        let mut clear_x = escape_x + 1;
+                                        while clear_x < max_width + 1
+                                            && !(seg_clear(escape_x, escape_y, clear_x, escape_y)
+                                                && seg_clear(clear_x, escape_y, clear_x, route_y))
+                                        {
+                                            clear_x += 1;
+                                        }
+                                        (escape_x, clear_x)
+                                    }
+                                    _ => {
+                                        let escape_x = from.x.saturating_sub(1);
+                                        let mut clear_x = escape_x.saturating_sub(1);
+                                        while clear_x > 0
+                                            && !(seg_clear(escape_x, escape_y, clear_x, escape_y)
+                                                && seg_clear(clear_x, escape_y, clear_x, route_y))
+                                        {
+                                            clear_x -= 1;
+                                        }
+                                        (escape_x, clear_x)
+                                    }
+                                };
+                                vec![
+                                    (escape_x, escape_y),
+                                    (clear_x, escape_y),
+                                    (clear_x, route_y),
+                                    (entry_x, route_y),
+                                    (entry_x, entry_y),
+                                ]
+                            }
                         }
-                        Direction::RightLeft => {
-                            let route_y = max_height + 2;
-                            let exit_x = from.x + from.width / 2;
-                            let exit_y = from.y + from.height;
-                            let entry_x = to.x + to.width / 2;
-                            let entry_y = to.y + to.height;
-                            vec![
-                                (exit_x, exit_y),
-                                (exit_x, route_y),
-                                (entry_x, route_y),
-                                (entry_x, entry_y),
-                            ]
-                        }
-                    }
+                    };
+                    // Escape routes clamped at the canvas edge can produce
+                    // zero-length segments; drop the duplicated waypoints.
+                    points.dedup();
+                    points
                 } else {
                     // Normal forward edge
                     // Slanted shapes (parallelograms/trapezoids) draw their
