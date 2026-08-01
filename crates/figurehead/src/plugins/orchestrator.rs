@@ -237,7 +237,9 @@ impl Orchestrator {
 
         let output = match diagram_type.as_str() {
             "flowchart" => self.process_flowchart(clean),
-            "gitgraph" => self.process_gitgraph(clean),
+            // The gitgraph plugin reads frontmatter itself (gitGraph config +
+            // title), so it gets the original input and handles its own title.
+            "gitgraph" => return self.process_gitgraph(input),
             "sequence" => self.process_sequence(clean),
             "class" => self.process_class(clean),
             "state" => self.process_state(clean),

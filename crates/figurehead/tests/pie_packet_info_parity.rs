@@ -333,7 +333,9 @@ fn info_show_info_on_next_line() {
 fn info_tolerates_comments_and_frontmatter() {
     let input = "---\ntitle: hello\n---\n%% comment\ninfo\n";
     let out = convert(input).unwrap();
-    assert_eq!(out.trim(), format!("v{}", env!("CARGO_PKG_VERSION")));
+    // The central preprocessor renders the frontmatter title above the output
+    assert!(out.contains("hello"));
+    assert!(out.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))));
 }
 
 // ---------------------------------------------------------------------------
