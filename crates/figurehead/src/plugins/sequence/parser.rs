@@ -105,7 +105,9 @@ impl SequenceParser {
     /// Case-insensitively strip a leading keyword followed by a word
     /// boundary. Returns the trimmed remainder if the keyword matches.
     fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-        if line.len() < keyword.len() {
+        // The boundary check also guards against multibyte characters
+        // straddling the keyword length (split_at would panic otherwise).
+        if line.len() < keyword.len() || !line.is_char_boundary(keyword.len()) {
             return None;
         }
         let (head, rest) = line.split_at(keyword.len());
@@ -1229,6 +1231,45 @@ mod tests {
             SequenceParser::decode_entities("keep #bogusname; intact"),
             "keep #bogusname; intact"
         );
+    }
+
+    #[test]
+    fn test_multibyte_participants_no_panic() {
+        // Regression: strip_keyword used byte-indexed split_at and panicked
+        // on lines starting with multibyte characters (e.g. CJK ids).
+        let parser = SequenceParser::new();
+        let mut db = SequenceDatabase::new();
+        parser
+            .parse(
+                "sequenceDiagram\n    participant 客户端\n    participant 服务器\n    客户端->>服务器: 请求数据",
+                &mut db,
+            )
+            .unwrap();
+
+        assert_eq!(db.participant_count(), 2);
+        assert_eq!(db.message_count(), 1);
+        let msg = db.messages().next().unwrap();
+        assert_eq!(msg.from, "客户端");
+        assert_eq!(msg.to, "服务器");
+        assert_eq!(msg.label, "请求数据");
+    }
+
+    #[test]
+    fn test_multibyte_statements_no_panic() {
+        // Every statement form that goes through keyword stripping must
+        // tolerate multibyte identifiers and labels.
+        let parser = SequenceParser::new();
+        let mut db = SequenceDatabase::new();
+        parser
+            .parse(
+                "sequenceDiagram\n    actor 用户\n    箱->>用户: ホ\n    Note over 用户: 注意\n    activate 用户\n    deactivate 用户\n    loop 每分钟\n    用户->>箱: 你好#59;世界\n    end",
+                &mut db,
+            )
+            .unwrap();
+        assert_eq!(db.participant_count(), 2);
+        assert_eq!(db.message_count(), 2);
+        let labels: Vec<_> = db.messages().map(|m| m.label.as_str()).collect();
+        assert_eq!(labels, vec!["ホ", "你好;世界"]);
     }
 
     #[test]
