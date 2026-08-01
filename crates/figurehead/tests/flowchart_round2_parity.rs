@@ -321,6 +321,32 @@ fn subgraph_direction_renders_vertical_cluster() {
     );
 }
 
+// =========================================================================
+// Task 5 sweep: invisible edges must not leave split/merge artifacts
+// =========================================================================
+
+#[test]
+fn invisible_edges_leave_no_junction_artifacts() {
+    // docs/ideal-output/08_invisible_edges_td.mmd
+    let input = "flowchart TD\n  A[Top] --> B[Visible]\n  A ~~~ C[Spacer]\n  C --> D[Bottom]\n";
+    let output = render_flow(input);
+
+    // The invisible edge A ~~~ C used to force a split junction on A,
+    // drawing a dangling `┴` and a broken horizontal stub.
+    assert!(
+        !output.contains('┴'),
+        "no split junction should be drawn for invisible edges:\n{}",
+        output
+    );
+    // Exactly two visible arrows (A->B and C->D)
+    assert_eq!(
+        output.matches('▼').count(),
+        2,
+        "expected two arrows:\n{}",
+        output
+    );
+}
+
 #[test]
 fn lr_collision_regression_exact_output() {
     let output = render_flow(COLLISION_INPUT);

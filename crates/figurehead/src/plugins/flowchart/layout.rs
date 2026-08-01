@@ -1054,9 +1054,11 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         let mut merge_junctions: HashMap<&str, (usize, usize)> = HashMap::new();
         for (target_id, incoming_edges) in &edges_by_target {
             if let Some(to) = node_positions.get(*target_id) {
-                // Count only forward edges (not back-edges)
+                // Count only VISIBLE forward edges (invisible edges are pure
+                // layout constraints; back-edges enter from the side)
                 let forward_edge_count = incoming_edges
                     .iter()
+                    .filter(|edge| edge.edge_type != crate::core::EdgeType::Invisible)
                     .filter(|edge| {
                         if let Some(from) = node_positions.get(edge.from.as_str()) {
                             // Forward edge: source is "before" target in flow direction
@@ -1090,7 +1092,12 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                 continue;
             };
 
-            let group_size = edges.len();
+            // Invisible edges are layout-only constraints: they never render,
+            // so they must not force a split junction on their source.
+            let group_size = edges
+                .iter()
+                .filter(|e| e.edge_type != crate::core::EdgeType::Invisible)
+                .count();
             let is_split = group_size > 1;
 
             // Calculate junction point for splits
@@ -1198,6 +1205,20 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     }
                 } else {
                     // Normal forward edge
+                    // Slanted shapes (parallelograms/trapezoids) draw their
+                    // side walls one cell inside the bounding box at the
+                    // middle row, so horizontal edges reach one cell further.
+                    let side_inset = |id: &str| -> usize {
+                        match database.get_node(id).map(|n| n.shape) {
+                            Some(
+                                NodeShape::Parallelogram
+                                | NodeShape::ParallelogramAlt
+                                | NodeShape::Trapezoid
+                                | NodeShape::TrapezoidAlt,
+                            ) => 1,
+                            _ => 0,
+                        }
+                    };
                     let (exit_x, exit_y, entry_x, entry_y) = match direction {
                         Direction::TopDown => (
                             from.x + from.width / 2,
@@ -1212,15 +1233,15 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                             to.y + to.height,
                         ),
                         Direction::LeftRight => (
-                            from.x + from.width,
+                            from.x + from.width - side_inset(&edge.from),
                             from.y + from.height / 2,
-                            to.x,
+                            to.x + side_inset(&edge.to),
                             to.y + to.height / 2,
                         ),
                         Direction::RightLeft => (
-                            from.x,
+                            from.x + side_inset(&edge.from),
                             from.y + from.height / 2,
-                            to.x + to.width,
+                            to.x + to.width - side_inset(&edge.to),
                             to.y + to.height / 2,
                         ),
                     };
@@ -1259,14 +1280,23 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     }
                 };
 
+                let is_invisible = edge.edge_type == crate::core::EdgeType::Invisible;
                 positioned_edges.push(PositionedEdge {
                     from_id: edge.from.clone(),
                     to_id: edge.to.clone(),
                     waypoints,
-                    junction,
-                    merge_junction,
-                    group_index: if is_split { Some(group_index) } else { None },
-                    group_size: if is_split { Some(group_size) } else { None },
+                    junction: if is_invisible { None } else { junction },
+                    merge_junction: if is_invisible { None } else { merge_junction },
+                    group_index: if is_split && !is_invisible {
+                        Some(group_index)
+                    } else {
+                        None
+                    },
+                    group_size: if is_split && !is_invisible {
+                        Some(group_size)
+                    } else {
+                        None
+                    },
                 });
             }
         }
