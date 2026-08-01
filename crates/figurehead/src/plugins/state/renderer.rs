@@ -1364,18 +1364,44 @@ impl StateRenderer {
             }
         }
 
+        // Right-side channel columns must clear both the diagram content and
+        // any forward-edge label drawn beside a straight vertical edge
+        // (those labels start at from_x + 2)
+        let forward_label_extent = forward
+            .iter()
+            .filter(|t| t.from_x == t.to_x)
+            .filter_map(|t| {
+                t.label
+                    .as_deref()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| t.from_x + 2 + l.chars().count())
+            })
+            .max()
+            .unwrap_or(0);
+        let channel_base = layout.width.max(forward_label_extent) + 3;
+
+        // Pre-compute channel positions, spacing them so each channel's
+        // label (drawn at channel_x + 2) clears the next channel column
+        let mut channel_positions: Vec<usize> = Vec::with_capacity(side_edges.len());
+        let mut next_channel = channel_base;
+        for trans in &side_edges {
+            channel_positions.push(next_channel);
+            next_channel += 3 + trans
+                .label
+                .as_deref()
+                .map(|l| l.chars().count() + 1)
+                .unwrap_or(0);
+        }
+        let channel_end = next_channel;
+
         // Calculate canvas size with extra space for arrows, labels, and
         // edge channels (right side for vertical layouts, below for
         // horizontal ones)
-        let channel_base = layout.width + 3;
         let extra_height = layout.transitions.len() * 2;
         let (width, height) = if orientation.is_horizontal() {
             (layout.width + 24, layout.height + side_edges.len() * 2 + 4)
         } else {
-            (
-                channel_base + side_edges.len() * 3 + 24,
-                layout.height + extra_height + 2,
-            )
+            (channel_end + 24, layout.height + extra_height + 2)
         };
 
         let mut canvas = AsciiCanvas::new(width, height);
@@ -1498,7 +1524,7 @@ impl StateRenderer {
                         &all_rects,
                     );
                 } else {
-                    let channel_x = channel_base + i * 3;
+                    let channel_x = channel_positions[i];
                     self.draw_back_edge(
                         &mut canvas,
                         from_rect,
@@ -1517,7 +1543,7 @@ impl StateRenderer {
             let right_base = if side_edges.is_empty() || orientation.is_horizontal() {
                 layout.width + 3
             } else {
-                channel_base + side_edges.len() * 3 + 2
+                channel_end + 2
             };
             let content_bottom = if orientation.is_horizontal() && !side_edges.is_empty() {
                 layout.height + 2 + side_edges.len() * 2
@@ -1640,6 +1666,17 @@ impl StateRenderer {
     /// Render a database (recursively rendering composite state bodies) to a
     /// tight canvas string
     fn render_db(&self, database: &StateDatabase) -> Result<String> {
+        // Concurrent regions render side by side, separated by a dashed
+        // vertical divider
+        if database.has_regions() {
+            let mut bodies: Vec<Vec<String>> = Vec::new();
+            for region in database.regions() {
+                let rendered = self.render_db(region)?;
+                bodies.push(rendered.lines().map(String::from).collect());
+            }
+            return Ok(self.hstack_regions(&bodies));
+        }
+
         let layout_algo = StateLayoutAlgorithm::new();
 
         // Recursively render composite bodies first so their size can drive
@@ -1673,6 +1710,35 @@ impl StateRenderer {
 
         let layout = layout_algo.layout_with_sizes(database, &size_overrides)?;
         Ok(self.render_layout(&layout, database, &composite_bodies))
+    }
+
+    /// Stack region renders horizontally with a dashed vertical divider
+    /// between neighbouring regions
+    fn hstack_regions(&self, bodies: &[Vec<String>]) -> String {
+        let divider = if self.is_unicode() { '┆' } else { ':' };
+        let widths: Vec<usize> = bodies
+            .iter()
+            .map(|b| b.iter().map(|l| l.chars().count()).max().unwrap_or(0))
+            .collect();
+        let height = bodies.iter().map(|b| b.len()).max().unwrap_or(0);
+
+        let mut rows: Vec<String> = Vec::with_capacity(height);
+        for row in 0..height {
+            let mut line = String::new();
+            for (i, body) in bodies.iter().enumerate() {
+                if i > 0 {
+                    line.push(' ');
+                    line.push(divider);
+                    line.push(' ');
+                }
+                let cell = body.get(row).map(String::as_str).unwrap_or("");
+                line.push_str(cell);
+                let pad = widths[i].saturating_sub(cell.chars().count());
+                line.push_str(&" ".repeat(pad));
+            }
+            rows.push(line.trim_end().to_string());
+        }
+        rows.join("\n")
     }
 
     /// Render the database to ASCII
@@ -1984,6 +2050,62 @@ mod tests {
             .position(|l| l.contains("│ A") || l.contains("A"))
             .unwrap();
         assert!(retry_row <= a_row, "output:\n{output}");
+    }
+
+    #[test]
+    fn test_render_concurrent_regions_side_by_side() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("[*]", "Active")).unwrap();
+        {
+            let child = db.composite_mut("Active").unwrap();
+            {
+                let r1 = child.add_region();
+                r1.add_transition(EdgeData::new("[*]", "NumLockOff"))
+                    .unwrap();
+            }
+            let r2 = child.add_region();
+            r2.add_transition(EdgeData::new("[*]", "CapsLockOff"))
+                .unwrap();
+        }
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains("NumLockOff"));
+        assert!(output.contains("CapsLockOff"));
+        // Dashed divider between regions
+        assert!(output.contains('┆'), "divider missing:\n{output}");
+        // Regions are side by side: both states share a row
+        assert!(
+            output
+                .lines()
+                .any(|l| l.contains("NumLockOff") && l.contains("CapsLockOff")),
+            "regions not side by side:\n{output}"
+        );
+    }
+
+    #[test]
+    fn test_render_concurrent_regions_ascii() {
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("[*]", "Active")).unwrap();
+        {
+            let child = db.composite_mut("Active").unwrap();
+            child
+                .add_region()
+                .add_transition(EdgeData::new("[*]", "A1"))
+                .unwrap();
+            child
+                .add_region()
+                .add_transition(EdgeData::new("[*]", "B1"))
+                .unwrap();
+        }
+
+        let renderer = StateRenderer::with_style(CharacterSet::Ascii);
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains(':'), "ascii divider missing:\n{output}");
+        assert!(
+            output.chars().all(|c| c.is_ascii() || c == '\n'),
+            "non-ascii char in:\n{output}"
+        );
     }
 
     #[test]

@@ -62,6 +62,10 @@ pub struct StateDatabase {
     state_classes: HashMap<String, Vec<String>>,
     /// Inline `style` statement styles keyed by state id
     inline_styles: HashMap<String, StyleDefinition>,
+    /// Concurrent regions (from `--` dividers inside a composite state).
+    /// When non-empty, this database's content lives in the regions rather
+    /// than in its own state/transition lists.
+    regions: Vec<StateDatabase>,
     /// Notes (block, inline, floating)
     notes: Vec<StateNote>,
     /// Declared layout direction (TB/TD/BT/LR/RL); parsed, layout support pending
@@ -231,6 +235,30 @@ impl StateDatabase {
         }
     }
 
+    /// Append a new concurrent region and return it
+    pub fn add_region(&mut self) -> &mut StateDatabase {
+        self.regions.push(StateDatabase::new());
+        self.regions.last_mut().expect("region just pushed")
+    }
+
+    /// Concurrent regions (empty for non-concurrent databases)
+    pub fn regions(&self) -> &[StateDatabase] {
+        &self.regions
+    }
+
+    /// True when this database is split into concurrent regions
+    pub fn has_regions(&self) -> bool {
+        !self.regions.is_empty()
+    }
+
+    /// Find a state in this database or (recursively) its concurrent regions
+    pub fn find_state(&self, id: &str) -> Option<&NodeData> {
+        self.states
+            .iter()
+            .find(|s| s.id == id)
+            .or_else(|| self.regions.iter().find_map(|r| r.find_state(id)))
+    }
+
     /// Add a note
     pub fn add_note(&mut self, note: StateNote) {
         self.notes.push(note);
@@ -338,6 +366,7 @@ impl StateDatabase {
         self.class_defs.clear();
         self.state_classes.clear();
         self.inline_styles.clear();
+        self.regions.clear();
         self.notes.clear();
         self.direction = None;
         self.title = None;
@@ -357,7 +386,7 @@ impl Database for StateDatabase {
     }
 
     fn get_node(&self, id: &str) -> Option<&Self::Node> {
-        self.states.iter().find(|s| s.id == id)
+        self.find_state(id)
     }
 
     fn nodes(&self) -> impl Iterator<Item = &Self::Node> {
