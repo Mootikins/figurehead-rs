@@ -2,7 +2,9 @@
 //!
 //! Parses git graph syntax using the syntax parser abstraction.
 
-use super::syntax_parser::GitGraphSyntaxParser;
+use super::config::GitGraphConfig;
+use super::database::{CommitMeta, CommitType};
+use super::syntax_parser::{GitGraphSyntaxParser, TAG_SEPARATOR};
 use super::GitGraphDatabase;
 use crate::core::{Database, EdgeData, NodeData, NodeShape, Parser, SyntaxParser};
 use anyhow::Result;
@@ -34,20 +36,15 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
 
         trace!("Starting git graph parsing");
 
-        // Check for direction specification: gitGraph TD or gitGraph LR
-        let lines: Vec<&str> = input.lines().map(|l| l.trim()).collect();
-        for line in &lines {
-            let line_lower = line.to_lowercase();
-            if line_lower.starts_with("gitgraph") {
-                let parts: Vec<&str> = line.split_whitespace().collect();
-                if parts.len() >= 2 {
-                    if let Ok(direction) = parts[1].parse::<crate::core::Direction>() {
-                        database.set_direction(direction);
-                        debug!(direction = ?direction, "Parsed git graph direction");
-                    }
-                }
-            }
+        // Diagram-level configuration: orientation suffix (gitGraph LR:/TB:/BT:),
+        // frontmatter title and gitGraph options, %%{init}%% directives.
+        let config = GitGraphConfig::from_input(input);
+        if let Some(direction) = config.direction {
+            database.set_direction(direction);
+            debug!(?direction, "Parsed git graph orientation");
         }
+        database.set_title(config.title.clone());
+        database.set_show_commit_label(config.show_commit_label);
 
         // Parse syntax into AST
         let syntax_nodes = self.syntax_parser.parse(input)?;
@@ -65,13 +62,29 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
                 crate::core::SyntaxNode::Node {
                     id,
                     label,
-                    metadata: _metadata,
+                    metadata,
                 } => {
                     // Create commit node
                     let shape = NodeShape::Circle; // Commits are circles
 
                     let node = NodeData::with_shape(&id, label.as_deref().unwrap_or(&id), shape);
                     database.add_node(node)?;
+
+                    // Plumb commit metadata (type, tags, message, branch)
+                    // through to the database for layout and rendering
+                    let meta = CommitMeta {
+                        commit_type: metadata
+                            .get("commit_type")
+                            .map(|t| CommitType::from_metadata(t))
+                            .unwrap_or_default(),
+                        tags: metadata
+                            .get("tags")
+                            .map(|tags| tags.split(TAG_SEPARATOR).map(str::to_string).collect())
+                            .unwrap_or_default(),
+                        message: metadata.get("message").cloned(),
+                        branch: metadata.get("branch").cloned(),
+                    };
+                    database.set_commit_meta(&id, meta);
                     node_count += 1;
                 }
                 crate::core::SyntaxNode::Edge {
@@ -109,7 +122,7 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
     }
 
     fn version(&self) -> &'static str {
-        "0.1.0"
+        "0.2.0"
     }
 
     fn can_parse(&self, input: &str) -> bool {
@@ -120,6 +133,7 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::Direction;
 
     #[test]
     fn test_parse_linear_graph() {
@@ -143,7 +157,51 @@ mod tests {
    checkout develop
    commit"#;
         parser.parse(input, &mut database).unwrap();
-        // Should have 2 commits + 1 branch node = 3 nodes
-        assert_eq!(database.node_count(), 3);
+        // 2 commits; branch statements no longer create pseudo-nodes
+        assert_eq!(database.node_count(), 2);
+    }
+
+    #[test]
+    fn test_parse_orientation_suffix() {
+        for (header, expected) in [
+            ("gitGraph LR:", Direction::LeftRight),
+            ("gitGraph TB:", Direction::TopDown),
+            ("gitGraph BT:", Direction::BottomUp),
+        ] {
+            let parser = GitGraphParser::new();
+            let mut database = GitGraphDatabase::new();
+            let input = format!("{}\n   commit", header);
+            parser.parse(&input, &mut database).unwrap();
+            assert_eq!(database.direction(), expected, "header {header}");
+        }
+    }
+
+    #[test]
+    fn test_parse_default_orientation_is_lr() {
+        let parser = GitGraphParser::new();
+        let mut database = GitGraphDatabase::new();
+        parser.parse("gitGraph\n   commit", &mut database).unwrap();
+        assert_eq!(database.direction(), Direction::LeftRight);
+    }
+
+    #[test]
+    fn test_parse_commit_metadata_plumbed() {
+        let parser = GitGraphParser::new();
+        let mut database = GitGraphDatabase::new();
+        let input = r#"gitGraph
+   commit id: "Normal" tag: "v1.0.0"
+   commit id: "Reverse" type: REVERSE
+   commit id: "Highlight" type: HIGHLIGHT"#;
+        parser.parse(input, &mut database).unwrap();
+
+        let normal = database.commit_meta("Normal").unwrap();
+        assert_eq!(normal.commit_type, CommitType::Normal);
+        assert_eq!(normal.tags, vec!["v1.0.0".to_string()]);
+
+        let reverse = database.commit_meta("Reverse").unwrap();
+        assert_eq!(reverse.commit_type, CommitType::Reverse);
+
+        let highlight = database.commit_meta("Highlight").unwrap();
+        assert_eq!(highlight.commit_type, CommitType::Highlight);
     }
 }

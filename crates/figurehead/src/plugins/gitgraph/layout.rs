@@ -83,10 +83,10 @@ impl LayoutAlgorithm<GitGraphDatabase> for GitGraphLayoutAlgorithm {
             });
         }
 
-        // Calculate commit sizes
+        // Calculate commit sizes from the full display label (id + tags)
         let mut commit_sizes: HashMap<&str, (usize, usize)> = HashMap::new();
         for node in &nodes {
-            let size = self.calculate_commit_size(&node.label);
+            let size = self.calculate_commit_size(&database.display_label(&node.id));
             commit_sizes.insert(&node.id, size);
         }
 

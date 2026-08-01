@@ -5,6 +5,9 @@
 use anyhow::Result;
 use tracing::{debug, info, span, trace, Level};
 
+use unicode_width::UnicodeWidthStr;
+
+use super::database::CommitType;
 use super::layout::{GitGraphLayoutAlgorithm, PositionedCommit};
 use super::GitGraphDatabase;
 use crate::core::{AsciiCanvas, CharacterSet, Database, LayoutAlgorithm, Renderer};
@@ -25,17 +28,66 @@ impl GitGraphRenderer {
         Self { style }
     }
 
-    fn draw_commit(&self, canvas: &mut AsciiCanvas, commit: &PositionedCommit, label: &str) {
+    /// Glyph for a commit, distinct per commit type (mermaid parity: NORMAL,
+    /// REVERSE, HIGHLIGHT, merge commits and cherry-picks all look different)
+    fn commit_glyph(&self, commit_type: CommitType) -> char {
+        let ascii = self.style.is_ascii();
+        match commit_type {
+            CommitType::Normal => {
+                if ascii {
+                    '*'
+                } else {
+                    '○'
+                }
+            }
+            CommitType::Reverse => {
+                if ascii {
+                    'x'
+                } else {
+                    '⊗'
+                }
+            }
+            CommitType::Highlight => {
+                if ascii {
+                    '#'
+                } else {
+                    '■'
+                }
+            }
+            CommitType::Merge => {
+                if ascii {
+                    '@'
+                } else {
+                    '◉'
+                }
+            }
+            CommitType::CherryPick => {
+                if ascii {
+                    'o'
+                } else {
+                    '◎'
+                }
+            }
+        }
+    }
+
+    fn draw_commit(
+        &self,
+        canvas: &mut AsciiCanvas,
+        commit: &PositionedCommit,
+        label: &str,
+        commit_type: CommitType,
+    ) {
         let x = commit.x + commit.width / 2;
         let y = commit.y + commit.height / 2;
 
-        // Draw commit as circle (using * or ○)
-        let commit_char = if self.style.is_ascii() { '*' } else { '○' };
-        canvas.set_char(x, y, commit_char);
+        canvas.set_char(x, y, self.commit_glyph(commit_type));
 
-        // Draw label below commit
-        let label_x = x.saturating_sub(label.len() / 2);
-        canvas.draw_text(label_x, commit.y + commit.height + 1, label);
+        // Draw label (commit id + tags) below the commit
+        if !label.is_empty() {
+            let label_x = x.saturating_sub(UnicodeWidthStr::width(label) / 2);
+            canvas.draw_text(label_x, commit.y + commit.height + 1, label);
+        }
     }
 
     fn draw_edge(&self, canvas: &mut AsciiCanvas, waypoints: &[(usize, usize)]) {
@@ -139,12 +191,24 @@ impl Renderer<GitGraphDatabase> for GitGraphRenderer {
 
         // Draw commits
         for commit in &layout.commits {
-            if let Some(node_data) = database.get_node(&commit.id) {
-                self.draw_commit(&mut canvas, commit, &node_data.label);
+            if database.get_node(&commit.id).is_some() {
+                let label = database.display_label(&commit.id);
+                let commit_type = database
+                    .commit_meta(&commit.id)
+                    .map(|m| m.commit_type)
+                    .unwrap_or_default();
+                self.draw_commit(&mut canvas, commit, &label, commit_type);
             }
         }
 
-        let output = canvas.to_string();
+        let mut output = canvas.to_string();
+
+        // Frontmatter title: centered line above the diagram
+        if let Some(title) = database.title() {
+            let title_width = UnicodeWidthStr::width(title);
+            let pad = layout.width.saturating_sub(title_width) / 2;
+            output = format!("{}{}\n\n{}", " ".repeat(pad), title, output);
+        }
         info!(
             output_len = output.len(),
             canvas_width = layout.width,
