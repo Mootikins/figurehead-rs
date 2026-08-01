@@ -4,12 +4,49 @@
 //! boxes, choice diamonds, fork/join bars, self-loops, and back-edges
 //! (cycles).
 
-use super::database::{StateDatabase, StateKind, START_TERMINAL};
+use super::database::{NotePosition, StateDatabase, StateKind, START_TERMINAL};
 use super::layout::{PositionedTransition, StateLayoutAlgorithm, StateLayoutResult};
 use crate::core::{AsciiCanvas, CharacterSet, Database, NodeShape, Renderer};
 use anyhow::Result;
 use std::collections::HashMap;
-use tracing::{debug, span, trace, Level};
+use tracing::{debug, span, trace, warn, Level};
+
+/// Maximum text width inside a note box before wrapping
+const NOTE_WRAP_WIDTH: usize = 28;
+
+/// A note box planned for drawing beside a state
+struct NotePlan {
+    lines: Vec<String>,
+    width: usize,
+    height: usize,
+    /// Target state id (None for floating notes)
+    target: Option<String>,
+    position: NotePosition,
+}
+
+/// Wrap text at word boundaries to at most `max` characters per line
+fn wrap_text(text: &str, max: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        if current.is_empty() {
+            current = word.to_string();
+        } else if current.chars().count() + 1 + word.chars().count() <= max {
+            current.push(' ');
+            current.push_str(word);
+        } else {
+            lines.push(std::mem::take(&mut current));
+            current = word.to_string();
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
 
 /// Box drawing characters
 struct BoxChars {
@@ -675,6 +712,122 @@ impl StateRenderer {
         canvas.set_char(to_x, to_y, arrow_down);
     }
 
+    /// Plan note boxes for the states present in this layout
+    fn plan_notes(&self, db: &StateDatabase, layout: &StateLayoutResult) -> Vec<NotePlan> {
+        db.notes()
+            .iter()
+            .filter_map(|note| {
+                if let Some(target) = &note.target {
+                    if !layout.states.iter().any(|s| &s.id == target) {
+                        warn!(target = %target, "Note target not present in layout; skipping note");
+                        return None;
+                    }
+                }
+                let lines = wrap_text(&note.text, NOTE_WRAP_WIDTH);
+                let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) + 4;
+                let height = lines.len() + 2;
+                Some(NotePlan {
+                    lines,
+                    width,
+                    height,
+                    target: note.target.clone(),
+                    position: note.position,
+                })
+            })
+            .collect()
+    }
+
+    /// Draw a note box with dashed borders
+    fn draw_note_box(&self, canvas: &mut AsciiCanvas, x: usize, y: usize, plan: &NotePlan) {
+        let (corner_tl, corner_tr, corner_bl, corner_br, h, v) = if self.is_unicode() {
+            ('┌', '┐', '└', '┘', '┄', '┆')
+        } else {
+            ('+', '+', '+', '+', '.', ':')
+        };
+        let w = plan.width;
+        canvas.set_char(x, y, corner_tl);
+        canvas.set_char(x + w - 1, y, corner_tr);
+        canvas.set_char(x, y + plan.height - 1, corner_bl);
+        canvas.set_char(x + w - 1, y + plan.height - 1, corner_br);
+        for i in 1..w - 1 {
+            canvas.set_char(x + i, y, h);
+            canvas.set_char(x + i, y + plan.height - 1, h);
+        }
+        for row in 1..plan.height - 1 {
+            canvas.set_char(x, y + row, v);
+            canvas.set_char(x + w - 1, y + row, v);
+            // Clear the interior so notes never show through underlying art
+            for col in 1..w - 1 {
+                canvas.set_char(x + col, y + row, ' ');
+            }
+        }
+        for (i, line) in plan.lines.iter().enumerate() {
+            canvas.draw_text(x + 2, y + 1 + i, line);
+        }
+    }
+
+    /// Draw a dashed horizontal connector, filling only empty cells
+    fn draw_dashed_connector(&self, canvas: &mut AsciiCanvas, x_start: usize, x_end: usize, y: usize) {
+        let dash = if self.is_unicode() { '┄' } else { '.' };
+        for x in x_start..x_end {
+            if canvas.get_char(x, y) == ' ' {
+                canvas.set_char(x, y, dash);
+            }
+        }
+    }
+
+    /// Draw the planned notes: left notes in the reserved left margin, right
+    /// notes to the right of the diagram content, floating notes at the
+    /// bottom
+    fn draw_notes(
+        &self,
+        canvas: &mut AsciiCanvas,
+        notes: &[NotePlan],
+        rects: &HashMap<&str, Rect>,
+        left_margin: usize,
+        right_base: usize,
+        content_bottom: usize,
+    ) {
+        let mut left_bottom = 0usize;
+        let mut right_bottom = 0usize;
+        let mut floating_y = 0usize;
+        for plan in notes {
+            match (&plan.target, plan.position) {
+                (Some(target), NotePosition::LeftOf) => {
+                    let Some(&(tx, ty, _tw, th)) = rects.get(target.as_str()) else {
+                        continue;
+                    };
+                    let cy = ty + th / 2;
+                    let y = cy.saturating_sub(plan.height / 2).max(left_bottom);
+                    let x = left_margin.saturating_sub(2 + plan.width);
+                    self.draw_note_box(canvas, x, y, plan);
+                    self.draw_dashed_connector(canvas, x + plan.width, tx, cy);
+                    left_bottom = y + plan.height + 1;
+                }
+                (Some(target), NotePosition::RightOf) => {
+                    let Some(&(tx, ty, tw, th)) = rects.get(target.as_str()) else {
+                        continue;
+                    };
+                    let cy = ty + th / 2;
+                    let y = cy.saturating_sub(plan.height / 2).max(right_bottom);
+                    self.draw_note_box(canvas, right_base, y, plan);
+                    self.draw_dashed_connector(canvas, tx + tw, right_base, cy);
+                    right_bottom = y + plan.height + 1;
+                }
+                _ => {
+                    // Floating note: below all diagram content
+                    let y = content_bottom
+                        .max(left_bottom)
+                        .max(right_bottom)
+                        .max(floating_y)
+                        + 1;
+                    self.draw_note_box(canvas, left_margin, y, plan);
+                    floating_y = y + plan.height;
+                }
+            }
+        }
+    }
+
     /// Render the layout result
     fn render_layout(
         &self,
@@ -685,6 +838,17 @@ impl StateRenderer {
         if layout.states.is_empty() {
             return String::new();
         }
+
+        // Plan notes and reserve a left margin for left-of notes by shifting
+        // the whole layout right
+        let notes = self.plan_notes(db, layout);
+        let left_margin = notes
+            .iter()
+            .filter(|n| n.target.is_some() && n.position == NotePosition::LeftOf)
+            .map(|n| n.width + 3)
+            .max()
+            .unwrap_or(0);
+        let layout = &Self::shifted_layout(layout, left_margin);
 
         // Rectangle lookup for edge routing
         let mut rects: HashMap<&str, Rect> = HashMap::new();
@@ -864,7 +1028,41 @@ impl StateRenderer {
             }
         }
 
+        // Draw notes beside their target states (right notes go past any
+        // side-edge channels so nothing collides)
+        if !notes.is_empty() {
+            let right_base = if side_edges.is_empty() {
+                layout.width + 3
+            } else {
+                channel_base + side_edges.len() * 3 + 2
+            };
+            self.draw_notes(
+                &mut canvas,
+                &notes,
+                &rects,
+                left_margin,
+                right_base,
+                layout.height,
+            );
+        }
+
         canvas.to_string()
+    }
+
+    /// Return a copy of the layout with every element shifted right by `dx`
+    fn shifted_layout(layout: &StateLayoutResult, dx: usize) -> StateLayoutResult {
+        let mut shifted = layout.clone();
+        if dx > 0 {
+            for state in &mut shifted.states {
+                state.x += dx;
+            }
+            for trans in &mut shifted.transitions {
+                trans.from_x += dx;
+                trans.to_x += dx;
+            }
+            shifted.width += dx;
+        }
+        shifted
     }
 
     /// Render a database (recursively rendering composite state bodies) to a
@@ -1115,6 +1313,110 @@ mod tests {
             "Scoped terminals:\n{}",
             output
         );
+    }
+
+    #[test]
+    fn test_render_note_right_of_state() {
+        use crate::plugins::state::{NotePosition, StateNote};
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("[*]", "State1")).unwrap();
+        db.add_note(StateNote {
+            target: Some("State1".to_string()),
+            position: NotePosition::RightOf,
+            text: "Important information".to_string(),
+        });
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains("Important information"), "output:\n{output}");
+        // Dashed connector and dashed note border present
+        assert!(output.contains('┄'), "output:\n{output}");
+        // Note is to the right of the state box
+        let note_line = output
+            .lines()
+            .find(|l| l.contains("Important information"))
+            .unwrap();
+        let state_line = output.lines().find(|l| l.contains("State1")).unwrap();
+        assert!(
+            note_line.find("Important").unwrap() > state_line.find("State1").unwrap(),
+            "output:\n{output}"
+        );
+    }
+
+    #[test]
+    fn test_render_note_left_of_state() {
+        use crate::plugins::state::{NotePosition, StateNote};
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+        db.add_note(StateNote {
+            target: Some("B".to_string()),
+            position: NotePosition::LeftOf,
+            text: "to the left".to_string(),
+        });
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains("to the left"), "output:\n{output}");
+        // The note text starts left of the target box
+        let note_line = output.lines().find(|l| l.contains("to the left")).unwrap();
+        let target_col = output
+            .lines()
+            .find(|l| l.contains('B'))
+            .and_then(|l| l.find('B'))
+            .unwrap();
+        assert!(note_line.find("to the left").unwrap() < target_col);
+    }
+
+    #[test]
+    fn test_render_floating_note_at_bottom() {
+        use crate::plugins::state::{NotePosition, StateNote};
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+        db.add_note(StateNote {
+            target: None,
+            position: NotePosition::Floating,
+            text: "floating note".to_string(),
+        });
+
+        let renderer = StateRenderer::new();
+        let output = renderer.render(&db).unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        let note_row = lines
+            .iter()
+            .position(|l| l.contains("floating note"))
+            .unwrap();
+        let b_row = lines.iter().position(|l| l.contains('B')).unwrap();
+        assert!(note_row > b_row, "floating note not at bottom:\n{output}");
+    }
+
+    #[test]
+    fn test_render_note_ascii_mode() {
+        use crate::plugins::state::{NotePosition, StateNote};
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+        db.add_note(StateNote {
+            target: Some("A".to_string()),
+            position: NotePosition::RightOf,
+            text: "ascii note".to_string(),
+        });
+
+        let renderer = StateRenderer::with_style(CharacterSet::Ascii);
+        let output = renderer.render(&db).unwrap();
+        assert!(output.contains("ascii note"));
+        assert!(
+            output.chars().all(|c| c.is_ascii() || c == '\n'),
+            "non-ascii char in:\n{output}"
+        );
+    }
+
+    #[test]
+    fn test_note_text_wrapping() {
+        let lines = super::wrap_text(
+            "this is a fairly long note text that must wrap onto several lines",
+            28,
+        );
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| l.chars().count() <= 28));
     }
 
     #[test]
