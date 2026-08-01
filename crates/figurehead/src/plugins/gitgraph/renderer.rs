@@ -239,7 +239,6 @@ impl Renderer<GitGraphDatabase> for GitGraphRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::Database;
 
     #[test]
     fn test_basic_rendering() {

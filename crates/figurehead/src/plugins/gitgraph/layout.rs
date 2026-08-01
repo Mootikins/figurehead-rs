@@ -453,7 +453,6 @@ impl LayoutAlgorithm<GitGraphDatabase> for GitGraphLayoutAlgorithm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::Database;
 
     fn positioned<'a>(result: &'a GitGraphLayoutResult, id: &str) -> &'a PositionedCommit {
         result
