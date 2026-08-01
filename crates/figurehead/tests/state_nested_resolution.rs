@@ -1,0 +1,234 @@
+//! Regression tests: transitions (and other statements) referencing a
+//! composite's inner state from outside must resolve against the full
+//! nested tree instead of silently creating a duplicate top-level state.
+//!
+//! Mermaid semantics: state ids are global; the first declaration wins
+//! placement.
+
+use figurehead::core::Parser;
+use figurehead::plugins::state::{StateDatabase, StateParser, StateRenderer};
+
+fn parse(input: &str) -> StateDatabase {
+    let parser = StateParser::new();
+    let mut db = StateDatabase::new();
+    parser.parse(input, &mut db).expect("parse failed");
+    db
+}
+
+fn render(input: &str) -> String {
+    let db = parse(input);
+    StateRenderer::new().render(&db).expect("render failed")
+}
+
+const OUTSIDE_REFERENCE: &str = "stateDiagram-v2
+    state Parent {
+        Child
+    }
+    [*] --> Parent
+    Other --> Child
+";
+
+#[test]
+fn transition_to_nested_state_does_not_duplicate_it_at_top_level() {
+    let db = parse(OUTSIDE_REFERENCE);
+
+    // Child stays where it was first declared: inside Parent
+    assert!(
+        !db.states().iter().any(|s| s.id == "Child"),
+        "Child leaked to top level: {:?}",
+        db.states().iter().map(|s| &s.id).collect::<Vec<_>>()
+    );
+    let child_db = db.composite("Parent").expect("Parent is composite");
+    assert!(child_db.states().iter().any(|s| s.id == "Child"));
+
+    // The outside transition attaches to the composite ancestor instead
+    assert!(
+        db.transitions()
+            .iter()
+            .any(|t| t.from == "Other" && t.to == "Parent"),
+        "transitions: {:?}",
+        db.transitions()
+    );
+}
+
+#[test]
+fn nested_state_rendered_exactly_once() {
+    let output = render(OUTSIDE_REFERENCE);
+    let child_count = output.matches("Child").count();
+    assert_eq!(child_count, 1, "output:\n{output}");
+}
+
+#[test]
+fn transition_from_nested_state_resolves_to_composite() {
+    let input = "stateDiagram-v2
+    state Parent {
+        Child
+    }
+    Child --> Other
+";
+    let db = parse(input);
+    assert!(!db.states().iter().any(|s| s.id == "Child"));
+    assert!(db
+        .transitions()
+        .iter()
+        .any(|t| t.from == "Parent" && t.to == "Other"));
+}
+
+#[test]
+fn transition_between_states_of_same_composite_delegates_inside() {
+    let input = "stateDiagram-v2
+    state Parent {
+        A
+        B
+    }
+    A --> B : go
+";
+    let db = parse(input);
+    // No top-level duplicates, no top-level self-loop on Parent
+    assert!(!db.states().iter().any(|s| s.id == "A" || s.id == "B"));
+    assert!(db.transitions().is_empty(), "{:?}", db.transitions());
+    let child = db.composite("Parent").unwrap();
+    assert!(child
+        .transitions()
+        .iter()
+        .any(|t| t.from == "A" && t.to == "B" && t.label.as_deref() == Some("go")));
+}
+
+#[test]
+fn transition_resolves_into_deeply_nested_composite() {
+    let input = "stateDiagram-v2
+    state Outer {
+        state Inner {
+            Deep
+        }
+    }
+    Other --> Deep
+";
+    let db = parse(input);
+    assert!(!db.states().iter().any(|s| s.id == "Deep"));
+    assert!(db
+        .transitions()
+        .iter()
+        .any(|t| t.from == "Other" && t.to == "Outer"));
+}
+
+#[test]
+fn transition_resolves_state_inside_concurrent_region() {
+    let input = "stateDiagram-v2
+    state Active {
+        [*] --> NumLockOff
+        --
+        [*] --> CapsLockOff
+    }
+    Other --> NumLockOff
+";
+    let db = parse(input);
+    assert!(!db.states().iter().any(|s| s.id == "NumLockOff"));
+    assert!(db
+        .transitions()
+        .iter()
+        .any(|t| t.from == "Other" && t.to == "Active"));
+}
+
+#[test]
+fn scoped_terminals_are_not_resolved_into_composites() {
+    // A composite's scoped [*] terminals share internal ids with top-level
+    // terminals; endpoint resolution must never re-target [*] into a
+    // composite.
+    let input = "stateDiagram-v2
+    state Parent {
+        [*] --> inner
+        inner --> [*]
+    }
+    [*] --> Parent
+    Parent --> [*]
+";
+    let db = parse(input);
+    assert!(db.has_start_terminal());
+    assert!(db.has_end_terminal());
+    assert!(db
+        .transitions()
+        .iter()
+        .any(|t| t.from == "[*]_start" && t.to == "Parent"));
+    assert!(db
+        .transitions()
+        .iter()
+        .any(|t| t.from == "Parent" && t.to == "[*]_end"));
+}
+
+#[test]
+fn class_applied_outside_lands_on_nested_state() {
+    let input = "stateDiagram-v2
+    state Parent {
+        Child
+    }
+    classDef red fill:#f00
+    class Child red
+";
+    let db = parse(input);
+    assert!(!db.states().iter().any(|s| s.id == "Child"));
+    let child_db = db.composite("Parent").unwrap();
+    let child = child_db
+        .states()
+        .iter()
+        .find(|s| s.id == "Child")
+        .expect("Child inside Parent");
+    assert_eq!(child.classes, vec!["red".to_string()]);
+}
+
+#[test]
+fn inline_style_outside_lands_on_nested_state() {
+    let input = "stateDiagram-v2
+    state Parent {
+        Child
+    }
+    style Child fill:#0f0
+";
+    let db = parse(input);
+    assert!(!db.states().iter().any(|s| s.id == "Child"));
+    let child_db = db.composite("Parent").unwrap();
+    let child = child_db.states().iter().find(|s| s.id == "Child").unwrap();
+    assert!(child
+        .inline_style
+        .as_ref()
+        .and_then(|s| s.fill.as_ref())
+        .is_some());
+}
+
+#[test]
+fn description_outside_updates_nested_state_label() {
+    let input = "stateDiagram-v2
+    state Parent {
+        Child
+    }
+    Child : a description
+";
+    let db = parse(input);
+    assert!(!db.states().iter().any(|s| s.id == "Child"));
+    let child_db = db.composite("Parent").unwrap();
+    let child = child_db.states().iter().find(|s| s.id == "Child").unwrap();
+    assert_eq!(child.label, "a description");
+}
+
+#[test]
+fn bare_reference_to_nested_state_does_not_duplicate() {
+    let input = "stateDiagram-v2
+    state Parent {
+        Child
+    }
+    Child
+";
+    let db = parse(input);
+    assert!(!db.states().iter().any(|s| s.id == "Child"));
+}
+
+#[test]
+fn unknown_states_still_created_implicitly() {
+    let input = "stateDiagram-v2
+    A --> B
+";
+    let db = parse(input);
+    assert!(db.states().iter().any(|s| s.id == "A"));
+    assert!(db.states().iter().any(|s| s.id == "B"));
+    assert_eq!(db.transition_count(), 1);
+}
