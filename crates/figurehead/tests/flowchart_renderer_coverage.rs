@@ -134,3 +134,32 @@ fn test_renderer_style_properties() {
     let ascii_renderer = FlowchartRenderer::with_style(CharacterSet::Ascii);
     assert_eq!(ascii_renderer.style(), CharacterSet::Ascii);
 }
+
+#[test]
+fn test_asymmetric_shape_ascii_style_has_no_unicode() {
+    // Regression: `A>flag]` hardcoded unicode corners into ascii output
+    let mut db = FlowchartDatabase::with_direction(Direction::LeftRight);
+    db.add_shaped_node("A", "flag", NodeShape::Asymmetric)
+        .unwrap();
+    db.add_simple_node("B", "B").unwrap();
+    db.add_simple_edge("A", "B").unwrap();
+
+    let renderer = FlowchartRenderer::with_style(CharacterSet::Ascii);
+    let result = renderer.render(&db).unwrap();
+    assert!(
+        result.is_ascii(),
+        "ascii style output contains non-ascii characters:\n{}",
+        result
+    );
+}
+
+#[test]
+fn test_asymmetric_shape_unicode_corners() {
+    let mut db = FlowchartDatabase::with_direction(Direction::LeftRight);
+    db.add_shaped_node("A", "flag", NodeShape::Asymmetric)
+        .unwrap();
+
+    let renderer = FlowchartRenderer::new();
+    let result = renderer.render(&db).unwrap();
+    assert!(result.contains('┐') && result.contains('┘') && result.contains('>'));
+}
