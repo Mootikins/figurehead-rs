@@ -418,3 +418,51 @@ fn empty_diagram_errors() {
         .process("erDiagram\n", &RenderConfig::default())
         .is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Regressions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn mirrored_cardinality_glyph_orientations_accepted() {
+    // mermaid's lexer (erDiagram.jison) treats both orientations of each
+    // cardinality glyph pair as the same token: |o and o| are ZERO_OR_ONE,
+    // }o and o{ are ZERO_OR_MORE, }| and |{ are ONE_OR_MORE. These used to
+    // be rejected on the "wrong" side and the statement silently dropped.
+    let cases = [
+        ("A o|--|| B : x", "0..1", "1"),
+        ("A ||--|o B : x", "1", "0..1"),
+        ("A o{--}o B : x", "0..N", "0..N"),
+        ("A |{--}| B : x", "1..N", "1..N"),
+        ("A }|--}o B : x", "1..N", "0..N"),
+    ];
+    for (stmt, m1, m2) in cases {
+        let out = render(&format!("erDiagram\n  {}\n", stmt));
+        assert!(
+            out.contains(m1) && out.contains(m2),
+            "missing marker {:?}/{:?} for {:?}:\n{}",
+            m1,
+            m2,
+            stmt,
+            out
+        );
+        assert!(out.contains('x'), "missing label for {:?}:\n{}", stmt, out);
+    }
+}
+
+#[test]
+fn label_does_not_overwrite_connector_corner() {
+    // With a tight horizontal run the centered padded label used to start
+    // exactly on the elbow corner cell, erasing it with the leading space
+    // and leaving a floating vertical segment above.
+    let out = render("erDiagram\n  A ||--|| B : xx\n  CC\n");
+    let label_row = out
+        .lines()
+        .find(|l| l.contains("xx"))
+        .unwrap_or_else(|| panic!("label missing in:\n{}", out));
+    assert!(
+        label_row.contains('└'),
+        "elbow corner erased by label in:\n{}",
+        out
+    );
+}
