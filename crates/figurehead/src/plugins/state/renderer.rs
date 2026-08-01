@@ -1213,17 +1213,22 @@ impl StateRenderer {
         }
     }
 
-    /// Draw a dashed horizontal connector, filling only empty cells
+    /// Draw a dashed horizontal connector, filling only empty cells that lie
+    /// outside every state box
     fn draw_dashed_connector(
         &self,
         canvas: &mut AsciiCanvas,
         x_start: usize,
         x_end: usize,
         y: usize,
+        obstacles: &[Rect],
     ) {
         let dash = if self.is_unicode() { '┄' } else { '.' };
         for x in x_start..x_end {
-            if canvas.get_char(x, y) == ' ' {
+            let inside_box = obstacles
+                .iter()
+                .any(|&(bx, by, bw, bh)| x >= bx && x < bx + bw && y >= by && y < by + bh);
+            if !inside_box && canvas.get_char(x, y) == ' ' {
                 canvas.set_char(x, y, dash);
             }
         }
@@ -1237,6 +1242,7 @@ impl StateRenderer {
         canvas: &mut AsciiCanvas,
         notes: &[NotePlan],
         rects: &HashMap<&str, Rect>,
+        obstacles: &[Rect],
         left_margin: usize,
         right_base: usize,
         content_bottom: usize,
@@ -1254,7 +1260,7 @@ impl StateRenderer {
                     let y = cy.saturating_sub(plan.height / 2).max(left_bottom);
                     let x = left_margin.saturating_sub(2 + plan.width);
                     self.draw_note_box(canvas, x, y, plan);
-                    self.draw_dashed_connector(canvas, x + plan.width, tx, cy);
+                    self.draw_dashed_connector(canvas, x + plan.width, tx, cy, obstacles);
                     left_bottom = y + plan.height + 1;
                 }
                 (Some(target), NotePosition::RightOf) => {
@@ -1264,7 +1270,7 @@ impl StateRenderer {
                     let cy = ty + th / 2;
                     let y = cy.saturating_sub(plan.height / 2).max(right_bottom);
                     self.draw_note_box(canvas, right_base, y, plan);
-                    self.draw_dashed_connector(canvas, tx + tw, right_base, cy);
+                    self.draw_dashed_connector(canvas, tx + tw, right_base, cy, obstacles);
                     right_bottom = y + plan.height + 1;
                 }
                 _ => {
@@ -1554,6 +1560,7 @@ impl StateRenderer {
                 &mut canvas,
                 &notes,
                 &rects,
+                &all_rects,
                 left_margin,
                 right_base,
                 content_bottom,
