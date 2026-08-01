@@ -120,25 +120,76 @@ impl SequenceParser {
         }
     }
 
-    /// Decode numeric HTML entity escapes (`#59;` -> `;`, `#9829;` -> `♥`)
+    /// Look up a named HTML entity (the common names mermaid documents
+    /// support via `#name;` syntax)
+    fn named_entity(name: &str) -> Option<char> {
+        Some(match name {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            "semi" => ';',
+            "colon" => ':',
+            "comma" => ',',
+            "nbsp" => ' ',
+            "hearts" => '♥',
+            "diams" => '♦',
+            "clubs" => '♣',
+            "spades" => '♠',
+            "copy" => '©',
+            "reg" => '®',
+            "trade" => '™',
+            "deg" => '°',
+            "plusmn" => '±',
+            "times" => '×',
+            "divide" => '÷',
+            "infin" => '∞',
+            "larr" => '←',
+            "rarr" => '→',
+            "uarr" => '↑',
+            "darr" => '↓',
+            "harr" => '↔',
+            "mdash" => '—',
+            "ndash" => '–',
+            "hellip" => '…',
+            "bull" => '•',
+            "middot" => '·',
+            "sect" => '§',
+            "para" => '¶',
+            "laquo" => '«',
+            "raquo" => '»',
+            "euro" => '€',
+            "pound" => '£',
+            "cent" => '¢',
+            "yen" => '¥',
+            _ => return None,
+        })
+    }
+
+    /// Decode HTML entity escapes: numeric (`#59;` -> `;`, `#9829;` -> `♥`)
+    /// and named (`#amp;` -> `&`, `#infin;` -> `∞`)
     fn decode_entities(text: &str) -> String {
         let mut out = String::with_capacity(text.len());
         let mut chars = text.char_indices().peekable();
         while let Some((i, c)) = chars.next() {
             if c == '#' {
-                // Look for digits followed by ';'
+                // Look for an alphanumeric body followed by ';'
                 let rest = &text[i + 1..];
                 if let Some(end) = rest.find(';') {
                     let code = &rest[..end];
-                    if !code.is_empty() && code.chars().all(|d| d.is_ascii_digit()) {
-                        if let Some(decoded) = code.parse::<u32>().ok().and_then(char::from_u32) {
-                            out.push(decoded);
-                            // Skip past the entity
-                            for _ in 0..end + 1 {
-                                chars.next();
-                            }
-                            continue;
+                    let decoded = if !code.is_empty() && code.chars().all(|d| d.is_ascii_digit()) {
+                        code.parse::<u32>().ok().and_then(char::from_u32)
+                    } else {
+                        Self::named_entity(code)
+                    };
+                    if let Some(decoded) = decoded {
+                        out.push(decoded);
+                        // Skip past the entity
+                        for _ in 0..end + 1 {
+                            chars.next();
                         }
+                        continue;
                     }
                 }
             }
@@ -425,7 +476,8 @@ impl SequenceParser {
         }
 
         // Participant / actor declarations (also `create participant ...`)
-        let decl_line = Self::strip_keyword(line, "create").unwrap_or(line);
+        let created = Self::strip_keyword(line, "create");
+        let decl_line = created.unwrap_or(line);
         for (kw, kind) in [
             ("participant", ParticipantKind::Participant),
             ("actor", ParticipantKind::Actor),
@@ -437,14 +489,20 @@ impl SequenceParser {
                     if state.stack.last() == Some(&Context::Box) {
                         database.add_participant_to_last_box(&id);
                     }
+                    if created.is_some() {
+                        database.add_item(SequenceItem::Create(id));
+                    }
                 } else {
                     warn!(statement = %line, "Malformed participant declaration");
                 }
                 return Ok(());
             }
         }
-        // destroy lifecycle: participant keeps rendering (deferred feature)
-        if Self::strip_keyword(line, "destroy").is_some() {
+        // destroy lifecycle: terminate the lifeline at the next message
+        if let Some(rest) = Self::strip_keyword(line, "destroy") {
+            if !rest.is_empty() {
+                database.add_item(SequenceItem::Destroy(rest.to_string()));
+            }
             return Ok(());
         }
 
@@ -1108,6 +1166,69 @@ mod tests {
             .unwrap();
         let names: Vec<_> = db.participants().iter().map(|p| p.id.as_str()).collect();
         assert_eq!(names, vec!["Alice", "John"]);
+    }
+
+    #[test]
+    fn test_create_emits_item_and_participant() {
+        let parser = SequenceParser::new();
+        let mut db = SequenceDatabase::new();
+        parser
+            .parse(
+                "sequenceDiagram\n    A->>B: hi\n    create participant C\n    A->>C: welcome\n    create actor D as Donald\n    C->>D: yo",
+                &mut db,
+            )
+            .unwrap();
+        assert_eq!(db.participant_count(), 4);
+        let creates: Vec<_> = db
+            .items()
+            .iter()
+            .filter_map(|i| match i {
+                SequenceItem::Create(id) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(creates, vec!["C", "D"]);
+        assert_eq!(db.participants()[3].label, "Donald");
+        assert_eq!(db.participants()[3].kind, ParticipantKind::Actor);
+    }
+
+    #[test]
+    fn test_destroy_emits_item() {
+        let parser = SequenceParser::new();
+        let mut db = SequenceDatabase::new();
+        parser
+            .parse(
+                "sequenceDiagram\n    A->>B: hi\n    destroy B\n    A-xB: bye",
+                &mut db,
+            )
+            .unwrap();
+        assert!(db
+            .items()
+            .iter()
+            .any(|i| matches!(i, SequenceItem::Destroy(id) if id == "B")));
+        // destroy must not add a new participant
+        assert_eq!(db.participant_count(), 2);
+    }
+
+    #[test]
+    fn test_named_entities_decoded() {
+        let parser = SequenceParser::new();
+        let mut db = SequenceDatabase::new();
+        parser
+            .parse(
+                "sequenceDiagram\n    A->>B: x #lt; y #amp; y #gt; z #infin;",
+                &mut db,
+            )
+            .unwrap();
+        assert_eq!(db.messages().next().unwrap().label, "x < y & y > z ∞");
+    }
+
+    #[test]
+    fn test_unknown_named_entity_verbatim() {
+        assert_eq!(
+            SequenceParser::decode_entities("keep #bogusname; intact"),
+            "keep #bogusname; intact"
+        );
     }
 
     #[test]

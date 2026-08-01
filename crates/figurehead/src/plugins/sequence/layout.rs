@@ -19,6 +19,11 @@ pub struct PositionedParticipant {
     pub x: usize,     // Center x position
     pub width: usize, // Width of the participant box
     pub kind: ParticipantKind,
+    /// `create` lifecycle: top row of the mid-diagram header box.
+    /// None for participants present from the start.
+    pub created_y: Option<usize>,
+    /// `destroy` lifecycle: row where the lifeline ends with an ✕
+    pub destroyed_y: Option<usize>,
 }
 
 /// Positioned message for rendering
@@ -122,9 +127,16 @@ impl SequenceLayoutAlgorithm {
     }
 
     /// Calculate the width needed for a participant
+    ///
+    /// Actors reserve two extra columns for the "☺ " glyph prefix drawn
+    /// in unicode mode.
     fn participant_width(&self, participant: &Participant) -> usize {
         let label_width = UnicodeWidthStr::width(participant.label.as_str());
-        label_width + self.participant_padding * 2
+        let actor_extra = match participant.kind {
+            ParticipantKind::Actor => 2,
+            ParticipantKind::Participant => 0,
+        };
+        label_width + actor_extra + self.participant_padding * 2
     }
 
     /// Split a label into display lines and apply the autonumber prefix
@@ -228,8 +240,13 @@ impl SequenceLayoutAlgorithm {
         let mut left_reach = widths[0] / 2; // distance content extends left of x0
         let mut right_reach = widths[last] - widths[last] / 2; // right of x_last
 
+        let mut constraint_pending_creates: std::collections::HashSet<&str> =
+            std::collections::HashSet::new();
         for item in database.items() {
             match item {
+                SequenceItem::Create(id) => {
+                    constraint_pending_creates.insert(id.as_str());
+                }
                 SequenceItem::Message(msg) => {
                     let (Some(from_idx), Some(to_idx)) = (
                         database.participant_index(&msg.from),
@@ -238,7 +255,12 @@ impl SequenceLayoutAlgorithm {
                         continue;
                     };
                     let lines = Self::label_lines(msg);
-                    let label_width = Self::max_line_width(&lines);
+                    let mut label_width = Self::max_line_width(&lines);
+                    // A creating message stops at the new participant's box
+                    // edge, so its label needs extra room before the center
+                    if constraint_pending_creates.remove(msg.to.as_str()) && from_idx != to_idx {
+                        label_width += widths[to_idx] / 2 + 2;
+                    }
                     if from_idx == to_idx {
                         // Self message: loop shape + label to the right
                         let reach = 4 + label_width + 1;
@@ -383,6 +405,8 @@ impl SequenceLayoutAlgorithm {
                 x: center_x,
                 width,
                 kind: participant.kind,
+                created_y: None,
+                destroyed_y: None,
             });
 
             x += width + if i < last { adjusted_spacing[i] } else { 0 };
@@ -415,6 +439,15 @@ impl SequenceLayoutAlgorithm {
         let mut last_message_y: Option<usize> = None;
         // Minimum total width required by frame labels
         let mut frame_width_req = 0usize;
+        // create/destroy lifecycle bookkeeping
+        let mut pending_creates: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let mut pending_destroys: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let mut created_rows: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        let mut destroyed_rows: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
 
         for item in database.items() {
             match item {
@@ -426,9 +459,29 @@ impl SequenceLayoutAlgorithm {
                         continue;
                     };
                     let from_x = positioned_participants[from_idx].x;
-                    let to_x = positioned_participants[to_idx].x;
+                    let mut to_x = positioned_participants[to_idx].x;
                     let lines = Self::label_lines(msg);
                     let line_count = lines.iter().filter(|l| !l.is_empty()).count().max(1);
+
+                    // Creating message: place the new participant's header
+                    // box around this row and stop the arrow at its edge
+                    let creating = pending_creates.remove(&msg.to);
+                    if creating {
+                        // Keep a blank row above the box (protects frame
+                        // borders and previous content)
+                        y += 1;
+                        created_rows.insert(msg.to.clone(), y - 1);
+                        if from_idx != to_idx {
+                            let center = positioned_participants[to_idx].x;
+                            let w = positioned_participants[to_idx].width;
+                            let box_left = center.saturating_sub(w / 2);
+                            to_x = if from_x < center {
+                                box_left.saturating_sub(1)
+                            } else {
+                                box_left + w
+                            };
+                        }
+                    }
 
                     if msg.activate_target {
                         activation_stacks.entry(msg.to.clone()).or_default().push(y);
@@ -443,12 +496,23 @@ impl SequenceLayoutAlgorithm {
                     });
                     last_message_y = Some(y);
 
-                    let rows = if from_idx == to_idx {
+                    // Destroying message: the lifeline ends here
+                    for id in [&msg.from, &msg.to] {
+                        if pending_destroys.remove(id.as_str()) {
+                            destroyed_rows.insert(id.to_string(), y);
+                        }
+                    }
+
+                    let mut rows = if from_idx == to_idx {
                         // Self-loop occupies 3 rows minimum
                         (line_count + 2).max(3)
                     } else {
                         line_count
                     };
+                    if creating {
+                        // Cover the mid-diagram box's bottom border row
+                        rows = rows.max(2);
+                    }
 
                     if msg.deactivate_source {
                         if let Some(start) =
@@ -570,6 +634,16 @@ impl SequenceLayoutAlgorithm {
                         }
                     }
                 }
+                SequenceItem::Create(id) => {
+                    if database.participant_index(id).is_some() {
+                        pending_creates.insert(id.clone());
+                    }
+                }
+                SequenceItem::Destroy(id) => {
+                    if database.participant_index(id).is_some() {
+                        pending_destroys.insert(id.clone());
+                    }
+                }
             }
         }
 
@@ -579,6 +653,13 @@ impl SequenceLayoutAlgorithm {
             y = frame.y2 + 2;
             finished_frames.push(frame);
             frame_depths.push(depth);
+        }
+
+        // Apply create/destroy lifecycle rows (creates without a following
+        // message fall back to a normal top header — lenient)
+        for p in &mut positioned_participants {
+            p.created_y = created_rows.get(&p.id).copied();
+            p.destroyed_y = destroyed_rows.get(&p.id).copied();
         }
 
         let total_height = y + 1;
@@ -745,6 +826,69 @@ mod tests {
         assert!(result.messages[0].is_self_message());
         // Self message takes 3 rows + blank before the next message
         assert!(result.messages[1].y >= result.messages[0].y + 4);
+    }
+
+    #[test]
+    fn test_create_lifecycle_positions() {
+        let mut db = SequenceDatabase::new();
+        db.add_message(Message::new("A", "B", "hi")).unwrap();
+        db.add_participant(Participant::new("C")).unwrap();
+        db.add_item(SequenceItem::Create("C".into()));
+        db.add_message(Message::new("A", "C", "welcome")).unwrap();
+
+        let layout = SequenceLayoutAlgorithm::new();
+        let result = layout.layout(&db).unwrap();
+
+        let c = result.participants.iter().find(|p| p.id == "C").unwrap();
+        let created_y = c.created_y.expect("C must have a creation row");
+        // Box label row is the creating message row
+        assert_eq!(created_y + 1, result.messages[1].y);
+        // The creating arrow stops at the box edge, not the center
+        let box_left = c.x - c.width / 2;
+        assert_eq!(result.messages[1].to_x, box_left - 1);
+        // Other participants have no lifecycle rows
+        assert!(result.participants[0].created_y.is_none());
+        assert!(result.participants[0].destroyed_y.is_none());
+    }
+
+    #[test]
+    fn test_destroy_lifecycle_positions() {
+        let mut db = SequenceDatabase::new();
+        db.add_message(Message::new("A", "B", "hi")).unwrap();
+        db.add_item(SequenceItem::Destroy("B".into()));
+        db.add_message(Message::new("A", "B", "bye")).unwrap();
+
+        let layout = SequenceLayoutAlgorithm::new();
+        let result = layout.layout(&db).unwrap();
+
+        let b = result.participants.iter().find(|p| p.id == "B").unwrap();
+        assert_eq!(b.destroyed_y, Some(result.messages[1].y));
+    }
+
+    #[test]
+    fn test_destroy_unknown_participant_ignored() {
+        let mut db = SequenceDatabase::new();
+        db.add_message(Message::new("A", "B", "hi")).unwrap();
+        db.add_item(SequenceItem::Destroy("Ghost".into()));
+
+        let layout = SequenceLayoutAlgorithm::new();
+        let result = layout.layout(&db).unwrap();
+        assert!(result.participants.iter().all(|p| p.destroyed_y.is_none()));
+    }
+
+    #[test]
+    fn test_actor_reserves_glyph_width() {
+        let mut db = SequenceDatabase::new();
+        db.add_participant(Participant::new("Ann").with_kind(ParticipantKind::Actor))
+            .unwrap();
+        db.add_participant(Participant::new("Bob")).unwrap();
+
+        let layout = SequenceLayoutAlgorithm::new();
+        let result = layout.layout(&db).unwrap();
+        assert_eq!(
+            result.participants[0].width,
+            result.participants[1].width + 2
+        );
     }
 
     #[test]
