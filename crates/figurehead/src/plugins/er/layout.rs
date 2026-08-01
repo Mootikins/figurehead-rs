@@ -106,6 +106,18 @@ fn format_attr_rows(attrs: &[Attribute]) -> Vec<String> {
         .collect()
 }
 
+/// X position for a width-`tw` text centered on the run `lo..=hi`, shifted
+/// so it never covers the connector corner cells at `lo` and `hi` whenever
+/// the text fits strictly between them.
+fn centered_label_x(lo: usize, hi: usize, tw: usize) -> usize {
+    let lx = ((lo + hi) / 2).saturating_sub(tw / 2);
+    if hi - lo + 1 >= tw + 2 {
+        lx.clamp(lo + 1, hi - tw)
+    } else {
+        lx
+    }
+}
+
 /// Place a label on a horizontal edge run between x positions `sx` and `tx`
 /// at row `hrow`. If the run is wide enough the padded label is centered on
 /// the line; otherwise it is placed beside the run to avoid clobbering the
@@ -113,12 +125,11 @@ fn format_attr_rows(attrs: &[Attribute]) -> Vec<String> {
 fn horizontal_run_label(label: &str, sx: usize, tx: usize, hrow: usize) -> (String, usize, usize) {
     let text = format!(" {} ", label);
     let tw = UnicodeWidthStr::width(text.as_str());
-    let run = sx.abs_diff(tx) + 1;
-    if run >= tw + 2 {
-        let mid = (sx.min(tx) + sx.max(tx)) / 2;
-        (text, mid.saturating_sub(tw / 2), hrow)
+    let (lo, hi) = (sx.min(tx), sx.max(tx));
+    if hi - lo + 1 >= tw + 2 {
+        (text, centered_label_x(lo, hi, tw), hrow)
     } else {
-        (label.to_string(), sx.max(tx) + 2, hrow)
+        (label.to_string(), hi + 2, hrow)
     }
 }
 
@@ -460,9 +471,8 @@ impl ErLayoutAlgorithm {
                     texts.push((e.lower_card.marker().to_string(), tx + 2, lb.y - 1));
                     if let Some(label) = &e.label {
                         let text = format!(" {} ", label);
-                        let mid = (sx + chx) / 2;
-                        let lx = mid.saturating_sub(UnicodeWidthStr::width(text.as_str()) / 2);
-                        texts.push((text, lx, hrow1));
+                        let tw = UnicodeWidthStr::width(text.as_str());
+                        texts.push((text, centered_label_x(sx, chx, tw), hrow1));
                     }
                 }
             }
@@ -722,8 +732,8 @@ impl ErLayoutAlgorithm {
                     if let Some(label) = &e.label {
                         let text = format!(" {} ", label);
                         let tw = UnicodeWidthStr::width(text.as_str());
-                        let mid = (vcol1.min(vcol2) + vcol1.max(vcol2)) / 2;
-                        texts.push((text, mid.saturating_sub(tw / 2), ch_y));
+                        let (lo, hi) = (vcol1.min(vcol2), vcol1.max(vcol2));
+                        texts.push((text, centered_label_x(lo, hi, tw), ch_y));
                     }
                 }
             }
@@ -914,6 +924,21 @@ mod tests {
         let rows = format_attr_rows(&attrs);
         assert_eq!(rows[0], "string x");
         assert_eq!(rows[1], "int    yy PK,FK \"note\"");
+    }
+
+    #[test]
+    fn test_horizontal_run_label_avoids_corner_cells() {
+        // Tightest fitting run (run == text width + 2) with an even-width
+        // padded label used to start exactly on the left corner cell.
+        let (text, lx, _) = horizontal_run_label("xx", 2, 7, 0);
+        let tw = UnicodeWidthStr::width(text.as_str());
+        assert!(lx > 2, "label must not cover the corner at x=2 (lx={})", lx);
+        assert!(
+            lx + tw - 1 < 7,
+            "label must not cover the corner at x=7 (lx={}, tw={})",
+            lx,
+            tw
+        );
     }
 
     #[test]
