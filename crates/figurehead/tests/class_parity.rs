@@ -541,3 +541,73 @@ fn test_combined_features() {
     assert!(output.contains("inherits"));
     assert!(output.contains('◁'));
 }
+
+// =============================================================================
+// Edge routing around occupied cells (regression: edges through class boxes)
+// =============================================================================
+
+#[test]
+fn test_same_row_edge_routes_around_intermediate_class() {
+    // Animal <|-- Cat used to be drawn as a straight horizontal line straight
+    // through Dog's box, showing up as a bogus Dog──Cat connector.
+    let input = r#"classDiagram
+  Animal <|-- Dog
+  Animal <|-- Cat
+  Animal <|-- Bird
+  Dog : +bark()
+  Cat : +meow()
+  Bird : +fly()"#;
+
+    let output = render(input).unwrap();
+    let name_row = output
+        .lines()
+        .find(|l| l.contains("Dog") && l.contains("Cat"))
+        .expect("name row with Dog and Cat");
+    let between = &name_row[name_row.find("Dog").unwrap()..name_row.find("Cat").unwrap()];
+    assert!(
+        !between.contains('─'),
+        "Animal→Cat edge must not run between Dog and Cat boxes:\n{}",
+        output
+    );
+    // Both routed/vertical inheritance edges still reach Animal (triangle
+    // heads pointing up at Animal), plus the horizontal one at Dog.
+    assert_eq!(
+        output.matches('△').count(),
+        2,
+        "expected two upward triangle heads at Animal:\n{}",
+        output
+    );
+    assert!(output.contains('◁'), "Dog head kept:\n{}", output);
+}
+
+#[test]
+fn test_vertical_edge_lands_on_target_class() {
+    // Car *-- Engine with Engine on the next row used to drop a vertical
+    // line from Car's center straight onto University's top border.
+    let input = r#"classDiagram
+    Animal <|-- Dog
+    Car *-- Engine
+    University o-- Student
+    Customer --> Order"#;
+
+    let output = render(input).unwrap();
+    let lines: Vec<&str> = output.lines().collect();
+    // Find Engine's box: the edge must touch the columns of Engine's box,
+    // not University's.
+    let engine_row = lines.iter().position(|l| l.contains("Engine")).unwrap();
+    let engine_col = lines[engine_row].find("Engine").unwrap();
+    // The row above Engine's top border must carry the connector within
+    // Engine's column span.
+    let above = lines[engine_row - 2];
+    let span: String = above
+        .chars()
+        .skip(engine_col.saturating_sub(6))
+        .take("Engine".len() + 10)
+        .collect();
+    assert!(
+        span.contains('│') || span.contains('┌') || span.contains('└') || span.contains('▼'),
+        "Car *-- Engine edge must reach Engine's box, got row above Engine: {:?}\n{}",
+        above,
+        output
+    );
+}

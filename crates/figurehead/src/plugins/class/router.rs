@@ -1,0 +1,402 @@
+//! Obstacle-avoiding orthogonal edge router
+//!
+//! Shared by box-and-edge renderers (class diagrams, C4) to route
+//! relationship lines around occupied cells instead of straight through
+//! them. The router runs Dijkstra over `(cell, direction)` states with a
+//! turn penalty, so it prefers straight lines with few corners, and lets
+//! the caller decide per cell whether the route may draw there, pass
+//! straight through (e.g. crossing a perpendicular line or a boundary
+//! frame border), or must avoid the cell entirely.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
+/// Cost added for every 90 degree turn in a route
+pub const TURN_COST: u32 = 5;
+
+/// Travel direction on the grid
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Dir {
+    pub const ALL: [Dir; 4] = [Dir::Up, Dir::Down, Dir::Left, Dir::Right];
+
+    /// True for `Left`/`Right`
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Dir::Left | Dir::Right)
+    }
+
+    /// Opposite direction
+    pub fn opposite(self) -> Dir {
+        match self {
+            Dir::Up => Dir::Down,
+            Dir::Down => Dir::Up,
+            Dir::Left => Dir::Right,
+            Dir::Right => Dir::Left,
+        }
+    }
+
+    /// One step in this direction; `None` when it would leave the grid
+    fn step(self, x: usize, y: usize) -> Option<(usize, usize)> {
+        match self {
+            Dir::Up => y.checked_sub(1).map(|y| (x, y)),
+            Dir::Down => Some((x, y + 1)),
+            Dir::Left => x.checked_sub(1).map(|x| (x, y)),
+            Dir::Right => Some((x + 1, y)),
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Dir::Up => 0,
+            Dir::Down => 1,
+            Dir::Left => 2,
+            Dir::Right => 3,
+        }
+    }
+}
+
+/// What the router may do with a cell when traveling in a given direction
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pass {
+    /// Blank cell: the route may draw a line char or turn here
+    Free,
+    /// Occupied cell the route may cross in a straight line without
+    /// drawing (extra cost); no turns allowed here
+    Cross(u32),
+    /// The route must not enter this cell
+    Blocked,
+}
+
+/// A candidate route endpoint.
+///
+/// For starts, `dir` is the outgoing travel direction (away from the box).
+/// For goals, `dir` is the required arrival direction (into the box).
+/// `cost` biases the search toward preferred attach points (e.g. side
+/// midpoints).
+#[derive(Debug, Clone, Copy)]
+pub struct Endpoint {
+    pub x: usize,
+    pub y: usize,
+    pub dir: Dir,
+    pub cost: u32,
+}
+
+/// Find the cheapest orthogonal route between any start and any goal.
+///
+/// Returns the full cell sequence from start to goal (inclusive), or
+/// `None` when no route exists within the `width` x `height` grid. Both
+/// the start and goal cells must be `Pass::Free` for their directions.
+pub fn route(
+    width: usize,
+    height: usize,
+    starts: &[Endpoint],
+    goals: &[Endpoint],
+    passable: &dyn Fn(usize, usize, Dir) -> Pass,
+) -> Option<Vec<(usize, usize)>> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let state = |x: usize, y: usize, d: Dir| (y * width + x) * 4 + d.index();
+
+    let mut goal_set: HashMap<usize, ()> = HashMap::new();
+    for g in goals {
+        if g.x < width && g.y < height && passable(g.x, g.y, g.dir) == Pass::Free {
+            goal_set.insert(state(g.x, g.y, g.dir), ());
+        }
+    }
+    if goal_set.is_empty() {
+        return None;
+    }
+
+    let mut dist: HashMap<usize, u32> = HashMap::new();
+    let mut prev: HashMap<usize, usize> = HashMap::new();
+    let mut heap: BinaryHeap<Reverse<(u32, usize)>> = BinaryHeap::new();
+
+    for s in starts {
+        if s.x >= width || s.y >= height || passable(s.x, s.y, s.dir) != Pass::Free {
+            continue;
+        }
+        let id = state(s.x, s.y, s.dir);
+        if s.cost < *dist.get(&id).unwrap_or(&u32::MAX) {
+            dist.insert(id, s.cost);
+            heap.push(Reverse((s.cost, id)));
+        }
+    }
+
+    let mut found: Option<usize> = None;
+    while let Some(Reverse((cost, id))) = heap.pop() {
+        if cost > *dist.get(&id).unwrap_or(&u32::MAX) {
+            continue;
+        }
+        if goal_set.contains_key(&id) {
+            found = Some(id);
+            break;
+        }
+        let d = Dir::ALL[id % 4];
+        let (x, y) = ((id / 4) % width, id / 4 / width);
+
+        // Straight step
+        if let Some((nx, ny)) = d.step(x, y) {
+            if nx < width && ny < height {
+                let step_cost = match passable(nx, ny, d) {
+                    Pass::Free => Some(1),
+                    Pass::Cross(k) => Some(1 + k),
+                    Pass::Blocked => None,
+                };
+                if let Some(k) = step_cost {
+                    let nid = state(nx, ny, d);
+                    let nc = cost + k;
+                    if nc < *dist.get(&nid).unwrap_or(&u32::MAX) {
+                        dist.insert(nid, nc);
+                        prev.insert(nid, id);
+                        heap.push(Reverse((nc, nid)));
+                    }
+                }
+            }
+        }
+
+        // Turn in place (only on cells free in both orientations)
+        if passable(x, y, d) == Pass::Free {
+            for nd in Dir::ALL {
+                if nd.is_horizontal() == d.is_horizontal() {
+                    continue;
+                }
+                if passable(x, y, nd) != Pass::Free {
+                    continue;
+                }
+                let nid = state(x, y, nd);
+                // Goals must be reached by movement, not by rotating in
+                // place on the goal cell (the line must visibly enter it)
+                if goal_set.contains_key(&nid) {
+                    continue;
+                }
+                let nc = cost + TURN_COST;
+                if nc < *dist.get(&nid).unwrap_or(&u32::MAX) {
+                    dist.insert(nid, nc);
+                    prev.insert(nid, id);
+                    heap.push(Reverse((nc, nid)));
+                }
+            }
+        }
+    }
+
+    let mut id = found?;
+    let mut cells: Vec<(usize, usize)> = Vec::new();
+    loop {
+        let (x, y) = ((id / 4) % width, id / 4 / width);
+        if cells.last() != Some(&(x, y)) {
+            cells.push((x, y));
+        }
+        match prev.get(&id) {
+            Some(&p) => id = p,
+            None => break,
+        }
+    }
+    cells.reverse();
+    Some(cells)
+}
+
+/// Candidate attach cells around a box's perimeter.
+///
+/// Returns endpoints one cell outside each side, skipping corners, with
+/// cost increasing with the distance from each side's midpoint. When
+/// `outward` is true directions point away from the box (route starts);
+/// otherwise they point into the box (route goals / arrowheads).
+pub fn perimeter(x: usize, y: usize, w: usize, h: usize, outward: bool) -> Vec<Endpoint> {
+    let mut out = Vec::new();
+    if w < 3 || h == 0 {
+        return out;
+    }
+    let xs = x + 1..x + w - 1;
+    let mid_x = x + w / 2;
+    // Top side
+    if let Some(ty) = y.checked_sub(1) {
+        for cx in xs.clone() {
+            out.push(Endpoint {
+                x: cx,
+                y: ty,
+                dir: if outward { Dir::Up } else { Dir::Down },
+                cost: cx.abs_diff(mid_x) as u32,
+            });
+        }
+    }
+    // Bottom side
+    for cx in xs {
+        out.push(Endpoint {
+            x: cx,
+            y: y + h,
+            dir: if outward { Dir::Down } else { Dir::Up },
+            cost: cx.abs_diff(mid_x) as u32,
+        });
+    }
+    if h >= 3 {
+        let ys = y + 1..y + h - 1;
+        let mid_y = y + h / 2;
+        // Left side
+        if let Some(lx) = x.checked_sub(1) {
+            for cy in ys.clone() {
+                out.push(Endpoint {
+                    x: lx,
+                    y: cy,
+                    dir: if outward { Dir::Left } else { Dir::Right },
+                    cost: cy.abs_diff(mid_y) as u32,
+                });
+            }
+        }
+        // Right side
+        for cy in ys {
+            out.push(Endpoint {
+                x: x + w,
+                y: cy,
+                dir: if outward { Dir::Right } else { Dir::Left },
+                cost: cy.abs_diff(mid_y) as u32,
+            });
+        }
+    }
+    out
+}
+
+/// Direction of travel between two adjacent cells
+pub fn dir_between(from: (usize, usize), to: (usize, usize)) -> Dir {
+    if to.0 > from.0 {
+        Dir::Right
+    } else if to.0 < from.0 {
+        Dir::Left
+    } else if to.1 > from.1 {
+        Dir::Down
+    } else {
+        Dir::Up
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn free_grid(_: usize, _: usize, _: Dir) -> Pass {
+        Pass::Free
+    }
+
+    #[test]
+    fn straight_route_preferred() {
+        let starts = [Endpoint {
+            x: 2,
+            y: 5,
+            dir: Dir::Right,
+            cost: 0,
+        }];
+        let goals = [Endpoint {
+            x: 8,
+            y: 5,
+            dir: Dir::Right,
+            cost: 0,
+        }];
+        let path = route(20, 10, &starts, &goals, &free_grid).unwrap();
+        assert_eq!(path.first(), Some(&(2, 5)));
+        assert_eq!(path.last(), Some(&(8, 5)));
+        assert!(path.iter().all(|&(_, y)| y == 5), "no detour: {:?}", path);
+    }
+
+    #[test]
+    fn routes_around_obstacle() {
+        // Wall at x=5, y=0..8 with a gap at y=9
+        let passable = |x: usize, y: usize, _: Dir| {
+            if x == 5 && y < 9 {
+                Pass::Blocked
+            } else {
+                Pass::Free
+            }
+        };
+        let starts = [Endpoint {
+            x: 2,
+            y: 2,
+            dir: Dir::Right,
+            cost: 0,
+        }];
+        let goals = [Endpoint {
+            x: 8,
+            y: 2,
+            dir: Dir::Right,
+            cost: 0,
+        }];
+        let path = route(20, 12, &starts, &goals, &passable).unwrap();
+        assert!(
+            path.contains(&(4, 9)) || path.contains(&(5, 9)),
+            "{:?}",
+            path
+        );
+        assert!(!path.iter().any(|&(x, y)| x == 5 && y < 9));
+    }
+
+    #[test]
+    fn crossing_allowed_but_no_turn() {
+        // A crossable column at x=5
+        let passable = |x: usize, _: usize, d: Dir| {
+            if x == 5 {
+                if d.is_horizontal() {
+                    Pass::Cross(2)
+                } else {
+                    Pass::Blocked
+                }
+            } else {
+                Pass::Free
+            }
+        };
+        let starts = [Endpoint {
+            x: 2,
+            y: 2,
+            dir: Dir::Right,
+            cost: 0,
+        }];
+        let goals = [Endpoint {
+            x: 8,
+            y: 2,
+            dir: Dir::Right,
+            cost: 0,
+        }];
+        let path = route(20, 10, &starts, &goals, &passable).unwrap();
+        assert!(path.iter().all(|&(_, y)| y == 2), "straight: {:?}", path);
+    }
+
+    #[test]
+    fn no_route_when_fully_walled() {
+        let passable = |x: usize, _: usize, _: Dir| {
+            if x == 5 {
+                Pass::Blocked
+            } else {
+                Pass::Free
+            }
+        };
+        let starts = [Endpoint {
+            x: 2,
+            y: 2,
+            dir: Dir::Right,
+            cost: 0,
+        }];
+        let goals = [Endpoint {
+            x: 8,
+            y: 2,
+            dir: Dir::Right,
+            cost: 0,
+        }];
+        assert!(route(20, 10, &starts, &goals, &passable).is_none());
+    }
+
+    #[test]
+    fn perimeter_prefers_midpoints() {
+        let pts = perimeter(0, 0, 10, 3, true);
+        let mid = pts
+            .iter()
+            .find(|p| p.x == 5 && p.y == 3 && p.dir == Dir::Down)
+            .unwrap();
+        assert_eq!(mid.cost, 0);
+        // No top-side endpoints when the box touches the grid edge
+        assert!(pts.iter().all(|p| p.dir != Dir::Up));
+    }
+}

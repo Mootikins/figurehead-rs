@@ -9,6 +9,7 @@
 use super::database::{C4Boundary, C4Diagram, C4Element, C4Item, C4Rel, C4Type};
 use super::layout::{self, Block, Rect};
 use crate::core::{wrap_label, AsciiCanvas, BoxChars, LineChars, RenderConfig};
+use crate::plugins::class::router::{self, Dir, Pass};
 use std::collections::HashMap;
 use tracing::{debug, info, span, warn, Level};
 
@@ -191,17 +192,190 @@ impl C4Renderer {
             };
             if x_overlap {
                 let y_span = (top.bottom(), bottom.y.saturating_sub(1));
-                let x = pick_free_column(canvas, &blocked, &chars, x_lo, x_hi, y_span.0, y_span.1);
-                self.draw_vertical_rel(canvas, &blocked, x, top, bottom, down, rel, &chars, &label);
-            } else {
+                match pick_clear_column(canvas, &blocked, &chars, x_lo, x_hi, y_span.0, y_span.1) {
+                    Some(x) => {
+                        self.draw_vertical_rel(
+                            canvas, &blocked, x, top, bottom, down, rel, &chars, &label,
+                        );
+                    }
+                    None => {
+                        // Straight column would cut through boxes: detour
+                        if !self.route_rel(canvas, &blocked, a, b, rel, &chars, corner, &label) {
+                            let x = pick_free_column(
+                                canvas, &blocked, &chars, x_lo, x_hi, y_span.0, y_span.1,
+                            );
+                            self.draw_vertical_rel(
+                                canvas, &blocked, x, top, bottom, down, rel, &chars, &label,
+                            );
+                        }
+                    }
+                }
+            } else if l_rel_is_clear(&blocked, a, b) {
+                self.draw_l_rel(canvas, &blocked, a, b, rel, &chars, corner, &label);
+            } else if !self.route_rel(canvas, &blocked, a, b, rel, &chars, corner, &label) {
                 self.draw_l_rel(canvas, &blocked, a, b, rel, &chars, corner, &label);
             }
         } else if !x_overlap && y_overlap {
-            let y = pick_free_row(canvas, &blocked, &chars, y_lo, y_hi, a, b);
-            self.draw_horizontal_rel(canvas, &blocked, y, a, b, rel, &chars, &label);
+            match pick_clear_row(canvas, &blocked, &chars, y_lo, y_hi, a, b) {
+                Some(y) => self.draw_horizontal_rel(canvas, &blocked, y, a, b, rel, &chars, &label),
+                None => {
+                    if !self.route_rel(canvas, &blocked, a, b, rel, &chars, corner, &label) {
+                        let y = pick_free_row(canvas, &blocked, &chars, y_lo, y_hi, a, b);
+                        self.draw_horizontal_rel(canvas, &blocked, y, a, b, rel, &chars, &label);
+                    }
+                }
+            }
         } else {
             debug!(from = %rel.from, to = %rel.to, "skipping overlapping relationship");
         }
+    }
+
+    /// Route a relationship around blocked boxes with an orthogonal
+    /// detour. Returns false when no route exists (caller falls back to
+    /// the straight drawing).
+    #[allow(clippy::too_many_arguments)]
+    fn route_rel(
+        &self,
+        canvas: &mut AsciiCanvas,
+        blocked: &[Rect],
+        a: Rect,
+        b: Rect,
+        rel: &C4Rel,
+        chars: &LineChars,
+        corner: char,
+        label: &str,
+    ) -> bool {
+        let starts = router::perimeter(a.x, a.y, a.w, a.h, true);
+        let goals = router::perimeter(b.x, b.y, b.w, b.h, false);
+        let width = canvas.width + 6;
+        let height = canvas.height + 4;
+
+        let is_h_char = |c: char| matches!(c, '─' | '═' | '╌' | '-' | '=');
+        let is_v_char = |c: char| matches!(c, '│' | '║' | '┆' | '|' | '#');
+        let passable = |x: usize, y: usize, d: Dir| -> Pass {
+            if in_blocked(blocked, x, y) {
+                return Pass::Blocked;
+            }
+            let c = canvas.get_char(x, y);
+            if c == ' ' {
+                // A blank cell inside caption text may be crossed
+                // vertically but not drawn on (would split the text)
+                if !d.is_horizontal() && splits_text(canvas, x, y) {
+                    return Pass::Cross(8);
+                }
+                return Pass::Free;
+            }
+            if is_h_char(c) {
+                return if d.is_horizontal() {
+                    Pass::Blocked
+                } else {
+                    Pass::Cross(if c == '═' || c == '=' { 10 } else { 2 })
+                };
+            }
+            if is_v_char(c) {
+                return if d.is_horizontal() {
+                    Pass::Cross(if c == '║' || c == '#' { 10 } else { 2 })
+                } else {
+                    Pass::Blocked
+                };
+            }
+            // Caption/label text may be crossed vertically at a steep
+            // price; arrowheads and corners of other connectors are hard
+            // obstacles so edges never appear to merge.
+            if !d.is_horizontal() && (c.is_alphanumeric() || matches!(c, '[' | ']' | ',')) {
+                Pass::Cross(12)
+            } else {
+                Pass::Blocked
+            }
+        };
+
+        let Some(path) = router::route(width, height, &starts, &goals, &passable) else {
+            debug!(from = %rel.from, to = %rel.to, "no detour route found");
+            return false;
+        };
+
+        // Direction from an attach cell toward the box it touches
+        let toward = |cell: (usize, usize), r: Rect, fallback: Dir| {
+            if cell.1 + 1 == r.y {
+                Dir::Down
+            } else if cell.1 == r.bottom() {
+                Dir::Up
+            } else if cell.0 + 1 == r.x {
+                Dir::Right
+            } else if cell.0 == r.right() {
+                Dir::Left
+            } else {
+                fallback
+            }
+        };
+
+        let n = path.len();
+        for i in 0..n {
+            let (x, y) = path[i];
+            if canvas.get_char(x, y) != ' ' {
+                continue; // crossing existing art: leave it intact
+            }
+            let first_move = if n > 1 {
+                router::dir_between(path[0], path[1])
+            } else {
+                Dir::Down
+            };
+            let in_dir = if i == 0 {
+                // Pretend the line comes out of the source box so the
+                // first cell connects to it (corner when it turns away)
+                toward(path[0], a, first_move.opposite()).opposite()
+            } else {
+                router::dir_between(path[i - 1], path[i])
+            };
+            let out_dir = if i + 1 < n {
+                router::dir_between(path[i], path[i + 1])
+            } else {
+                in_dir
+            };
+            if !in_dir.is_horizontal() && splits_text(canvas, x, y) {
+                continue; // pass through caption text without drawing
+            }
+            let c = if i == n - 1 {
+                arrow_for(chars, in_dir)
+            } else if i == 0 && rel.bidirectional {
+                arrow_for(chars, toward(path[0], a, out_dir.opposite()))
+            } else if in_dir == out_dir {
+                if in_dir.is_horizontal() {
+                    chars.horizontal
+                } else {
+                    chars.vertical
+                }
+            } else {
+                corner
+            };
+            canvas.set_char(x, y, c);
+        }
+
+        self.place_label_along_path(canvas, blocked, &path, label);
+        true
+    }
+
+    /// Place a label near the middle of a routed path, sliding along the
+    /// path until a free spot is found.
+    fn place_label_along_path(
+        &self,
+        canvas: &mut AsciiCanvas,
+        blocked: &[Rect],
+        path: &[(usize, usize)],
+        label: &str,
+    ) {
+        if label.is_empty() || path.is_empty() {
+            return;
+        }
+        let n = path.len();
+        let anchors = [n / 2, n / 3, 2 * n / 3, n / 4, 3 * n / 4, 0, n - 1];
+        for idx in anchors {
+            let (x, y) = path[idx.min(n - 1)];
+            if self.try_place_label_near_point(canvas, blocked, x, y, label) {
+                return;
+            }
+        }
+        warn!(label = %label, "no room to place relationship label");
     }
 
     /// Straight vertical connector between a box above and a box below.
@@ -381,18 +555,16 @@ impl C4Renderer {
         }
     }
 
-    /// Try to place a label above/below a point; falls back to overwriting.
-    fn place_label_near_point(
+    /// Try to place a label above/below a point; false when no free spot
+    /// was found.
+    fn try_place_label_near_point(
         &self,
         canvas: &mut AsciiCanvas,
         blocked: &[Rect],
         x: usize,
         y: usize,
         label: &str,
-    ) {
-        if label.is_empty() {
-            return;
-        }
+    ) -> bool {
         let len = label.chars().count();
         let start_x = x.saturating_sub(len / 2);
         // Ring search around the point: nearby rows first, sliding the label
@@ -410,12 +582,40 @@ impl C4Renderer {
                     }
                     if region_is_free(canvas, blocked, sx as usize, cy, len) {
                         canvas.draw_text(sx as usize, cy, label);
-                        return;
+                        return true;
                     }
                 }
             }
         }
-        warn!(label = %label, "no room to place relationship label");
+        false
+    }
+
+    /// Try to place a label above/below a point; warns when there is no
+    /// room anywhere nearby.
+    fn place_label_near_point(
+        &self,
+        canvas: &mut AsciiCanvas,
+        blocked: &[Rect],
+        x: usize,
+        y: usize,
+        label: &str,
+    ) {
+        if label.is_empty() {
+            return;
+        }
+        if !self.try_place_label_near_point(canvas, blocked, x, y, label) {
+            warn!(label = %label, "no room to place relationship label");
+        }
+    }
+}
+
+/// Arrow glyph pointing in a travel direction
+fn arrow_for(chars: &LineChars, d: Dir) -> char {
+    match d {
+        Dir::Up => chars.arrow_up,
+        Dir::Down => chars.arrow_down,
+        Dir::Left => chars.arrow_left,
+        Dir::Right => chars.arrow_right,
     }
 }
 
@@ -545,6 +745,117 @@ fn place_arrow_on_row(
         }
     }
     canvas.set_char(x, y, arrow);
+}
+
+/// Like [`pick_free_column`], but only returns columns whose whole span
+/// stays outside every blocked box; `None` when the straight connector
+/// would inevitably pass through a box and must be routed instead.
+fn pick_clear_column(
+    canvas: &AsciiCanvas,
+    blocked: &[Rect],
+    chars: &LineChars,
+    x_lo: usize,
+    x_hi: usize,
+    y_start: usize,
+    y_end: usize,
+) -> Option<usize> {
+    let mid = (x_lo + x_hi) / 2;
+    let conflict = |x: usize, y: usize| {
+        let c = canvas.get_char(x, y);
+        !in_blocked(blocked, x, y)
+            && (c == chars.vertical
+                || c == chars.arrow_up
+                || c == chars.arrow_down
+                || c == chars.horizontal)
+    };
+    let clear = |x: usize| (y_start..=y_end.max(y_start)).all(|y| !in_blocked(blocked, x, y));
+    let mut first_clear = None;
+    for dx in offsets(x_hi.saturating_sub(x_lo)) {
+        let x = mid as i64 + dx;
+        if x < x_lo as i64 || x > x_hi as i64 {
+            continue;
+        }
+        let x = x as usize;
+        if !clear(x) {
+            continue;
+        }
+        if first_clear.is_none() {
+            first_clear = Some(x);
+        }
+        let ok = (y_start..=y_end.max(y_start))
+            .all(|y| !conflict(x, y) && !conflict(x + 1, y) && !conflict(x.saturating_sub(1), y));
+        if ok {
+            return Some(x);
+        }
+    }
+    first_clear
+}
+
+/// Row counterpart of [`pick_clear_column`] for horizontal connectors.
+fn pick_clear_row(
+    canvas: &AsciiCanvas,
+    blocked: &[Rect],
+    chars: &LineChars,
+    y_lo: usize,
+    y_hi: usize,
+    a: Rect,
+    b: Rect,
+) -> Option<usize> {
+    let (left, right) = if a.right() <= b.x { (a, b) } else { (b, a) };
+    let x_start = left.right();
+    let x_end = right.x.saturating_sub(1);
+    let mid = (y_lo + y_hi) / 2;
+    let conflict = |x: usize, y: usize| {
+        let c = canvas.get_char(x, y);
+        !in_blocked(blocked, x, y)
+            && (c == chars.horizontal
+                || c == chars.arrow_left
+                || c == chars.arrow_right
+                || c == chars.vertical)
+    };
+    let clear = |y: usize| (x_start..=x_end.max(x_start)).all(|x| !in_blocked(blocked, x, y));
+    let mut first_clear = None;
+    for dy in offsets(y_hi.saturating_sub(y_lo)) {
+        let y = mid as i64 + dy;
+        if y < y_lo as i64 || y > y_hi as i64 {
+            continue;
+        }
+        let y = y as usize;
+        if !clear(y) {
+            continue;
+        }
+        if first_clear.is_none() {
+            first_clear = Some(y);
+        }
+        let ok = (x_start..=x_end.max(x_start))
+            .all(|x| !conflict(x, y) && !conflict(x, y + 1) && !conflict(x, y.saturating_sub(1)));
+        if ok {
+            return Some(y);
+        }
+    }
+    first_clear
+}
+
+/// True when the L-shaped connector between `a` and `b` stays outside all
+/// blocked boxes.
+fn l_rel_is_clear(blocked: &[Rect], a: Rect, b: Rect) -> bool {
+    let x = a.cx();
+    let y = b.cy();
+    let below = b.cy() > a.cy();
+    let (y_start, y_exit) = if below {
+        (a.bottom(), y)
+    } else {
+        (y, a.y.saturating_sub(1))
+    };
+    let v_ok = (y_start.min(y_exit)..=y_start.max(y_exit)).all(|yy| !in_blocked(blocked, x, yy));
+    let rightward = b.cx() > a.cx();
+    let (x_from, x_to) = if rightward {
+        (x + 1, b.x.saturating_sub(1))
+    } else {
+        (b.right(), x.saturating_sub(1))
+    };
+    let h_ok = (x_from..=x_to.max(x_from)).all(|xx| !in_blocked(blocked, xx, y));
+    v_ok && h_ok
 }
 
 /// Choose a column for a vertical connector within `[x_lo, x_hi]`,
