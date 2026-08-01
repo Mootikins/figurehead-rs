@@ -11,11 +11,13 @@ mod renderer;
 
 pub use chumsky_parser::ChumskyClassParser;
 pub use database::{
-    Class, ClassDatabase, Classifier, Member, Relationship, RelationshipKind, Visibility,
+    Class, ClassDatabase, ClassDirection, Classifier, HeadKind, LineStyle, Member, Namespace, Note,
+    Relationship, RelationshipKind, Visibility,
 };
 pub use detector::ClassDetector;
 pub use layout::{
-    ClassLayoutAlgorithm, ClassLayoutResult, PositionedClass, PositionedRelationship,
+    translate_generics, ClassLayoutAlgorithm, ClassLayoutResult, PositionedClass,
+    PositionedNamespace, PositionedNote, PositionedRelationship,
 };
 pub use parser::ClassParser;
 pub use renderer::ClassRenderer;

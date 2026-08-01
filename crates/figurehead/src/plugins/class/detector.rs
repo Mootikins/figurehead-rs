@@ -26,21 +26,24 @@ impl Detector for ClassDetector {
 
     fn confidence(&self, input: &str) -> f64 {
         let input_lower = input.to_lowercase();
-        let trimmed = input_lower.trim();
 
-        // Must start with "classdiagram"
-        if trimmed.starts_with("classdiagram") {
+        // A line starting with "classdiagram" (also covers classDiagram-v2,
+        // and headers preceded by frontmatter or comments)
+        if input_lower
+            .lines()
+            .any(|line| line.trim().starts_with("classdiagram"))
+        {
             return 1.0;
         }
 
         // Check for class-specific patterns
         let has_class_def = input.contains("class ") && input.contains('{');
-        let has_inheritance = input.contains("<|--");
+        let has_inheritance = input.contains("<|--") || input.contains("--|>");
         let has_composition = input.contains("*--");
         let has_aggregation = input.contains("o--");
         let has_association = input.contains("-->");
-        let has_dependency = input.contains("..>");
-        let has_realization = input.contains("..|>");
+        let has_dependency = input.contains("..>") || input.contains("<..");
+        let has_realization = input.contains("..|>") || input.contains("<|..");
 
         let has_relationship = has_inheritance
             || has_composition

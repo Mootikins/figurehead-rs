@@ -64,6 +64,8 @@ impl Classifier {
 pub struct Member {
     pub visibility: Option<Visibility>,
     pub name: String,
+    /// Parameter list text for methods (None for attributes)
+    pub params: Option<String>,
     pub member_type: Option<String>,
     pub classifier: Option<Classifier>,
     pub is_method: bool,
@@ -74,6 +76,7 @@ impl Member {
         Self {
             visibility: None,
             name: name.into(),
+            params: None,
             member_type: None,
             classifier: None,
             is_method: false,
@@ -88,6 +91,7 @@ impl Member {
         Self {
             visibility: None,
             name: name.into(),
+            params: None,
             member_type: None,
             classifier: None,
             is_method: true,
@@ -104,6 +108,11 @@ impl Member {
         self
     }
 
+    pub fn with_params(mut self, p: impl Into<String>) -> Self {
+        self.params = Some(p.into());
+        self
+    }
+
     pub fn with_classifier(mut self, c: Classifier) -> Self {
         self.classifier = Some(c);
         self
@@ -114,6 +123,8 @@ impl Member {
 #[derive(Debug, Clone)]
 pub struct Class {
     pub name: String,
+    /// Optional display label (from `class Foo["Display"]` or generics)
+    pub label: Option<String>,
     pub attributes: Vec<Member>,
     pub methods: Vec<Member>,
     pub annotation: Option<String>,
@@ -123,6 +134,7 @@ impl Class {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
+            label: None,
             attributes: Vec::new(),
             methods: Vec::new(),
             annotation: None,
@@ -134,6 +146,11 @@ impl Class {
         self
     }
 
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
     pub fn add_attribute(&mut self, member: Member) {
         self.attributes.push(member);
     }
@@ -141,19 +158,73 @@ impl Class {
     pub fn add_method(&mut self, member: Member) {
         self.methods.push(member);
     }
+
+    /// Display name for rendering (label wins over id)
+    pub fn display_name(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
 }
 
-/// Relationship type between classes
+/// Arrowhead kind on one end of a relationship
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RelationshipKind {
-    Inheritance, // <|--
-    Composition, // *--
-    Aggregation, // o--
-    Association, // -->
-    Dependency,  // ..>
-    Realization, // ..|>
-    Link,        // --
-    DashedLink,  // ..
+pub enum HeadKind {
+    None,
+    /// Plain arrow: `<` / `>`
+    Arrow,
+    /// Hollow triangle: `<|` / `|>`
+    Triangle,
+    /// Filled diamond: `*`
+    FilledDiamond,
+    /// Open diamond: `o`
+    OpenDiamond,
+    /// Lollipop interface: `()`
+    Lollipop,
+}
+
+/// Line style of a relationship
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineStyle {
+    Solid,  // --
+    Dashed, // ..
+}
+
+/// Relationship type between classes, modeled after mermaid's
+/// `[relationType] lineType [relationType]` grammar: an optional head on
+/// either end plus a line style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RelationshipKind {
+    pub from_head: HeadKind,
+    pub to_head: HeadKind,
+    pub line: LineStyle,
+}
+
+impl RelationshipKind {
+    pub const fn new(from_head: HeadKind, to_head: HeadKind, line: LineStyle) -> Self {
+        Self {
+            from_head,
+            to_head,
+            line,
+        }
+    }
+
+    /// `A <|-- B` (B inherits from A; triangle at A)
+    pub const INHERITANCE: Self = Self::new(HeadKind::Triangle, HeadKind::None, LineStyle::Solid);
+    /// `A *-- B` (filled diamond at A)
+    pub const COMPOSITION: Self =
+        Self::new(HeadKind::FilledDiamond, HeadKind::None, LineStyle::Solid);
+    /// `A o-- B` (open diamond at A)
+    pub const AGGREGATION: Self =
+        Self::new(HeadKind::OpenDiamond, HeadKind::None, LineStyle::Solid);
+    /// `A --> B` (arrow at B)
+    pub const ASSOCIATION: Self = Self::new(HeadKind::None, HeadKind::Arrow, LineStyle::Solid);
+    /// `A ..> B` (dashed, arrow at B)
+    pub const DEPENDENCY: Self = Self::new(HeadKind::None, HeadKind::Arrow, LineStyle::Dashed);
+    /// `A ..|> B` (dashed, triangle at B)
+    pub const REALIZATION: Self = Self::new(HeadKind::None, HeadKind::Triangle, LineStyle::Dashed);
+    /// `A -- B`
+    pub const LINK: Self = Self::new(HeadKind::None, HeadKind::None, LineStyle::Solid);
+    /// `A .. B`
+    pub const DASHED_LINK: Self = Self::new(HeadKind::None, HeadKind::None, LineStyle::Dashed);
 }
 
 /// A relationship between classes
@@ -183,12 +254,62 @@ impl Relationship {
         self.label = Some(label.into());
         self
     }
+
+    pub fn with_from_cardinality(mut self, card: impl Into<String>) -> Self {
+        self.from_cardinality = Some(card.into());
+        self
+    }
+
+    pub fn with_to_cardinality(mut self, card: impl Into<String>) -> Self {
+        self.to_cardinality = Some(card.into());
+        self
+    }
+}
+
+/// A note attached to the diagram or to a specific class
+#[derive(Debug, Clone)]
+pub struct Note {
+    /// Note text, already split into lines (on `<br>` variants)
+    pub lines: Vec<String>,
+    /// Class this note is attached to (None = free-standing note)
+    pub for_class: Option<String>,
+}
+
+/// A namespace grouping of classes
+#[derive(Debug, Clone)]
+pub struct Namespace {
+    pub name: String,
+    pub classes: Vec<String>,
+}
+
+/// Layout direction for the diagram
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClassDirection {
+    TB,
+    BT,
+    LR,
+    RL,
+}
+
+impl ClassDirection {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_uppercase().as_str() {
+            "TB" | "TD" => Some(ClassDirection::TB),
+            "BT" => Some(ClassDirection::BT),
+            "LR" => Some(ClassDirection::LR),
+            "RL" => Some(ClassDirection::RL),
+            _ => None,
+        }
+    }
 }
 
 /// Class diagram database
 pub struct ClassDatabase {
     classes: Vec<Class>,
     relationships: Vec<Relationship>,
+    notes: Vec<Note>,
+    namespaces: Vec<Namespace>,
+    direction: Option<ClassDirection>,
 }
 
 impl ClassDatabase {
@@ -196,6 +317,9 @@ impl ClassDatabase {
         Self {
             classes: Vec::new(),
             relationships: Vec::new(),
+            notes: Vec::new(),
+            namespaces: Vec::new(),
+            direction: None,
         }
     }
 
@@ -209,12 +333,54 @@ impl ClassDatabase {
         Ok(())
     }
 
+    pub fn add_note(&mut self, note: Note) {
+        self.notes.push(note);
+    }
+
+    pub fn set_direction(&mut self, direction: ClassDirection) {
+        self.direction = Some(direction);
+    }
+
+    pub fn direction(&self) -> Option<ClassDirection> {
+        self.direction
+    }
+
+    /// Get or create a namespace by name, returning its index
+    pub fn ensure_namespace(&mut self, name: &str) -> usize {
+        if let Some(idx) = self.namespaces.iter().position(|n| n.name == name) {
+            idx
+        } else {
+            self.namespaces.push(Namespace {
+                name: name.to_string(),
+                classes: Vec::new(),
+            });
+            self.namespaces.len() - 1
+        }
+    }
+
+    /// Record class membership in a namespace
+    pub fn add_class_to_namespace(&mut self, namespace: &str, class: &str) {
+        let idx = self.ensure_namespace(namespace);
+        let ns = &mut self.namespaces[idx];
+        if !ns.classes.iter().any(|c| c == class) {
+            ns.classes.push(class.to_string());
+        }
+    }
+
     pub fn classes(&self) -> &[Class] {
         &self.classes
     }
 
     pub fn relationships(&self) -> &[Relationship] {
         &self.relationships
+    }
+
+    pub fn notes(&self) -> &[Note] {
+        &self.notes
+    }
+
+    pub fn namespaces(&self) -> &[Namespace] {
+        &self.namespaces
     }
 
     pub fn class_count(&self) -> usize {
@@ -275,6 +441,9 @@ impl Database for ClassDatabase {
     fn clear(&mut self) {
         self.classes.clear();
         self.relationships.clear();
+        self.notes.clear();
+        self.namespaces.clear();
+        self.direction = None;
     }
 
     fn node_count(&self) -> usize {
@@ -297,6 +466,7 @@ mod tests {
         assert!(class.attributes.is_empty());
         assert!(class.methods.is_empty());
         assert!(class.annotation.is_none());
+        assert!(class.label.is_none());
     }
 
     #[test]
@@ -353,7 +523,7 @@ mod tests {
         db.add_relationship(Relationship::new(
             "Animal",
             "Dog",
-            RelationshipKind::Inheritance,
+            RelationshipKind::INHERITANCE,
         ))
         .unwrap();
 
@@ -401,5 +571,32 @@ mod tests {
         // Second call retrieves existing
         db.get_or_create_class("Animal");
         assert_eq!(db.class_count(), 1);
+    }
+
+    #[test]
+    fn test_relationship_kind_consts() {
+        assert_eq!(RelationshipKind::INHERITANCE.from_head, HeadKind::Triangle);
+        assert_eq!(RelationshipKind::INHERITANCE.line, LineStyle::Solid);
+        assert_eq!(RelationshipKind::REALIZATION.to_head, HeadKind::Triangle);
+        assert_eq!(RelationshipKind::REALIZATION.line, LineStyle::Dashed);
+        assert_eq!(RelationshipKind::DEPENDENCY.to_head, HeadKind::Arrow);
+    }
+
+    #[test]
+    fn test_namespace_membership() {
+        let mut db = ClassDatabase::new();
+        db.add_class_to_namespace("Shapes", "Triangle");
+        db.add_class_to_namespace("Shapes", "Rectangle");
+        db.add_class_to_namespace("Shapes", "Triangle"); // duplicate ignored
+
+        assert_eq!(db.namespaces().len(), 1);
+        assert_eq!(db.namespaces()[0].classes.len(), 2);
+    }
+
+    #[test]
+    fn test_direction_parse() {
+        assert_eq!(ClassDirection::parse("LR"), Some(ClassDirection::LR));
+        assert_eq!(ClassDirection::parse("td"), Some(ClassDirection::TB));
+        assert_eq!(ClassDirection::parse("XX"), None);
     }
 }
