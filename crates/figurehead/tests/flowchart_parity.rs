@@ -1,0 +1,688 @@
+//! Mermaid parity integration tests for the flowchart plugin.
+//!
+//! Every example here is taken from (or closely modeled on) the mermaid.js
+//! flowchart documentation (`packages/mermaid/src/docs/syntax/flowchart.md`).
+
+use figurehead::core::{Database, Direction, EdgeType, NodeShape, Parser, Renderer};
+use figurehead::plugins::flowchart::{FlowchartDatabase, FlowchartParser, FlowchartRenderer};
+
+fn parse(input: &str) -> FlowchartDatabase {
+    let parser = FlowchartParser::new();
+    let mut db = FlowchartDatabase::new();
+    parser
+        .parse(input, &mut db)
+        .unwrap_or_else(|e| panic!("parse failed for input:\n{}\nerror: {}", input, e));
+    db
+}
+
+fn render(db: &FlowchartDatabase) -> String {
+    FlowchartRenderer::new().render(db).unwrap()
+}
+
+// =========================================================================
+// Quoted labels
+// =========================================================================
+
+#[test]
+fn quoted_node_label_with_parens() {
+    // From mermaid docs: id1["This is the (text) in the box"]
+    let db = parse("flowchart LR\n    id1[\"This is the (text) in the box\"]");
+    assert_eq!(
+        db.get_node("id1").unwrap().label,
+        "This is the (text) in the box"
+    );
+}
+
+#[test]
+fn quoted_edge_label() {
+    let db = parse("flowchart LR\n    A -->|\"quoted (label)\"| B");
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].label, Some("quoted (label)".to_string()));
+}
+
+#[test]
+fn quoted_label_with_semicolon_and_comma() {
+    let db = parse("flowchart LR\n    A[\"a;b,c\"] --> B");
+    assert_eq!(db.get_node("A").unwrap().label, "a;b,c");
+}
+
+#[test]
+fn entity_codes_decoded() {
+    // From mermaid docs: A["A double quote:#quot;"] --> B["A dec char:#9829;"]
+    let db = parse("flowchart LR\n    A[\"A double quote:#quot;\"] --> B[\"A dec char:#9829;\"]");
+    assert_eq!(db.get_node("A").unwrap().label, "A double quote:\"");
+    assert_eq!(db.get_node("B").unwrap().label, "A dec char:\u{2665}");
+}
+
+// =========================================================================
+// Shapes
+// =========================================================================
+
+#[test]
+fn stadium_shape() {
+    // From mermaid docs: id1([This is the text in the box])
+    let db = parse("flowchart LR\n    id1([This is the text in the box])");
+    assert_eq!(db.get_node("id1").unwrap().shape, NodeShape::Stadium);
+}
+
+#[test]
+fn double_circle_shape() {
+    // From mermaid docs: id1(((This is the text in the circle)))
+    let db = parse("flowchart TD\n    id1(((This is the text in the circle)))");
+    assert_eq!(db.get_node("id1").unwrap().shape, NodeShape::DoubleCircle);
+}
+
+#[test]
+fn parallelogram_alt_and_trapezoid_alt() {
+    // From mermaid docs lean-left / trapezoid-alt examples
+    let db = parse("flowchart TD\n    A[\\Go shopping\\]\n    B[\\Go shopping/]");
+    assert_eq!(db.get_node("A").unwrap().shape, NodeShape::ParallelogramAlt);
+    assert_eq!(db.get_node("A").unwrap().label, "Go shopping");
+    assert_eq!(db.get_node("B").unwrap().shape, NodeShape::TrapezoidAlt);
+}
+
+#[test]
+fn all_classic_shapes_still_work() {
+    let db = parse(
+        "graph TD\n A[rect]\n B(round)\n C{diam}\n D((circ))\n E[[sub]]\n F{{hex}}\n G[(cyl)]\n H[/para/]\n I[/trap\\]\n J>asym]",
+    );
+    assert_eq!(db.node_count(), 10);
+    assert_eq!(db.get_node("C").unwrap().shape, NodeShape::Diamond);
+    assert_eq!(db.get_node("G").unwrap().shape, NodeShape::Cylinder);
+}
+
+#[test]
+fn stadium_renders_distinctly() {
+    let db = parse("flowchart LR\n    id1([Start])");
+    let output = render(&db);
+    assert!(output.contains("Start"));
+    assert!(
+        output.contains('(') && output.contains(')'),
+        "stadium should use parenthesis walls:\n{}",
+        output
+    );
+}
+
+// =========================================================================
+// Node ids (NODE_STRING)
+// =========================================================================
+
+#[test]
+fn digit_first_node_id() {
+    let db = parse("flowchart LR\n    1a[One] --> b");
+    assert!(db.has_node("1a"));
+    assert_eq!(db.get_node("1a").unwrap().label, "One");
+}
+
+#[test]
+fn kebab_case_node_id() {
+    let db = parse("flowchart LR\n    my-node[Test] --> other-node");
+    assert!(db.has_node("my-node"));
+    assert!(db.has_node("other-node"));
+    assert_eq!(db.edge_count(), 1);
+}
+
+#[test]
+fn dotted_node_id() {
+    let db = parse("flowchart LR\n    a.b --> c.d");
+    assert!(db.has_node("a.b"));
+    assert!(db.has_node("c.d"));
+}
+
+#[test]
+fn uppercase_end_is_valid_node() {
+    let db = parse("graph TD\n    Start --> End");
+    assert!(db.has_node("End"));
+}
+
+// =========================================================================
+// Edges
+// =========================================================================
+
+#[test]
+fn ampersand_multi_node_edges() {
+    // From mermaid docs: a --> b & c--> d
+    let db = parse("flowchart TB\n    a --> b & c--> d");
+    assert_eq!(db.node_count(), 4);
+    assert_eq!(db.edge_count(), 4); // a->b, a->c, b->d, c->d
+    assert_eq!(db.edges_between("a", "b").len(), 1);
+    assert_eq!(db.edges_between("a", "c").len(), 1);
+    assert_eq!(db.edges_between("b", "d").len(), 1);
+    assert_eq!(db.edges_between("c", "d").len(), 1);
+}
+
+#[test]
+fn ampersand_both_sides() {
+    // From mermaid docs: A & B--> C & D
+    let db = parse("flowchart TB\n    A & B--> C & D");
+    assert_eq!(db.edge_count(), 4);
+    assert_eq!(db.edges_between("A", "C").len(), 1);
+    assert_eq!(db.edges_between("B", "D").len(), 1);
+}
+
+#[test]
+fn mid_link_text() {
+    // From mermaid docs: A-- This is the text! ---B
+    let db = parse("flowchart LR\n    A-- This is the text! ---B");
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].label, Some("This is the text!".to_string()));
+    assert_eq!(edges[0].edge_type, EdgeType::Line);
+}
+
+#[test]
+fn mid_link_text_arrow() {
+    // From mermaid docs: A-- text -->B
+    let db = parse("flowchart LR\n    A-- text -->B");
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].label, Some("text".to_string()));
+    assert_eq!(edges[0].edge_type, EdgeType::Arrow);
+}
+
+#[test]
+fn mid_link_text_dotted() {
+    // From mermaid docs: A-. text .-> B
+    let db = parse("flowchart LR\n    A-. text .-> B");
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].label, Some("text".to_string()));
+    assert_eq!(edges[0].edge_type, EdgeType::DottedArrow);
+}
+
+#[test]
+fn mid_link_text_thick() {
+    // From mermaid docs: A== text ==>B
+    let db = parse("flowchart LR\n    A== text ==>B");
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].label, Some("text".to_string()));
+    assert_eq!(edges[0].edge_type, EdgeType::ThickArrow);
+}
+
+#[test]
+fn extended_length_links() {
+    // From mermaid docs: B ---->|No| E[End]  /  A -----> B
+    let db = parse("flowchart TD\n    B ---->|No| E[End2]\n    A -----> B");
+    assert_eq!(db.edge_count(), 2);
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].edge_type, EdgeType::Arrow);
+    assert_eq!(edges[0].label, Some("No".to_string()));
+    assert_eq!(edges[1].edge_type, EdgeType::Arrow);
+}
+
+#[test]
+fn extended_dotted_and_thick_links() {
+    let db = parse("flowchart TD\n    A -..- B\n    C ====> D\n    E ---- F");
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].edge_type, EdgeType::DottedLine);
+    assert_eq!(edges[1].edge_type, EdgeType::ThickArrow);
+    assert_eq!(edges[2].edge_type, EdgeType::Line);
+}
+
+#[test]
+fn bidirectional_arrows() {
+    // From mermaid docs: A <--> B  /  B o--o C  /  C x--x D
+    let db = parse("flowchart LR\n    A <--> B\n    B o--o C\n    C x--x D");
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].edge_type, EdgeType::BiArrow);
+    assert_eq!(edges[1].edge_type, EdgeType::BiOpenArrow);
+    assert_eq!(edges[2].edge_type, EdgeType::BiCrossArrow);
+}
+
+#[test]
+fn bidirectional_dotted_and_thick() {
+    let db = parse("flowchart LR\n    A <-.-> B\n    C <==> D");
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].edge_type, EdgeType::BiDottedArrow);
+    assert_eq!(edges[1].edge_type, EdgeType::BiThickArrow);
+}
+
+#[test]
+fn left_headed_arrow_reverses_edge() {
+    // `A <-- B` means the arrow points at A, i.e. an edge B -> A
+    let db = parse("flowchart LR\n    A <-- B");
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].from, "B");
+    assert_eq!(edges[0].to, "A");
+    assert_eq!(edges[0].edge_type, EdgeType::Arrow);
+}
+
+#[test]
+fn open_and_cross_heads_render_distinctly() {
+    let db = parse("flowchart LR\n    A --o B");
+    let output = render(&db);
+    assert!(output.contains('o'), "expected o head in:\n{}", output);
+
+    let db = parse("flowchart LR\n    A --x B");
+    let output = render(&db);
+    assert!(output.contains('x'), "expected x head in:\n{}", output);
+}
+
+#[test]
+fn bidirectional_renders_both_heads() {
+    let db = parse("flowchart LR\n    A <--> B");
+    let output = render(&db);
+    // Unicode arrows at both ends
+    assert!(
+        output.contains('◀') && output.contains('▶'),
+        "expected both arrow heads in:\n{}",
+        output
+    );
+}
+
+#[test]
+fn edge_id_prefix() {
+    // From mermaid docs: A e1@--> B
+    let db = parse("flowchart LR\n    A e1@--> B");
+    assert_eq!(db.edge_count(), 1);
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].from, "A");
+    assert_eq!(edges[0].to, "B");
+}
+
+#[test]
+fn edge_property_statement_ignored() {
+    // From mermaid docs:
+    //   A e1@--> B
+    //   e1@{ animate: true }
+    let db = parse("flowchart LR\n    A e1@--> B\n    e1@{ animate: true }");
+    assert_eq!(db.edge_count(), 1);
+    assert!(
+        !db.has_node("e1"),
+        "edge property target must not be a node"
+    );
+}
+
+// =========================================================================
+// Bare nodes and chains
+// =========================================================================
+
+#[test]
+fn bare_node_statement() {
+    // From mermaid docs: flowchart LR\n id
+    let db = parse("flowchart LR\n    id1");
+    assert_eq!(db.node_count(), 1);
+    assert_eq!(db.get_node("id1").unwrap().label, "id1");
+}
+
+#[test]
+fn chain_with_labels() {
+    // From mermaid docs: A -- text --> B -- text2 --> C
+    let db = parse("flowchart LR\n    A -- text --> B -- text2 --> C");
+    assert_eq!(db.edge_count(), 2);
+    let edges: Vec<_> = db.edges().collect();
+    assert_eq!(edges[0].label, Some("text".to_string()));
+    assert_eq!(edges[1].label, Some("text2".to_string()));
+}
+
+#[test]
+fn multi_chain_with_ampersand() {
+    // From mermaid docs: A --> B & C --> D chains through both
+    let db = parse("flowchart LR\n    a --> b & c --> d");
+    assert_eq!(db.edge_count(), 4);
+}
+
+// =========================================================================
+// <br> line breaks
+// =========================================================================
+
+#[test]
+fn br_line_breaks_in_labels() {
+    let db = parse("graph TD\n    A[Line1<br>Line2]");
+    assert_eq!(db.get_node("A").unwrap().label, "Line1\nLine2");
+
+    let output = render(&db);
+    assert!(
+        !output.contains("<br>"),
+        "literal <br> in output:\n{}",
+        output
+    );
+    assert!(output.contains("Line1"));
+    assert!(output.contains("Line2"));
+}
+
+#[test]
+fn br_variants() {
+    let db = parse("graph TD\n    A[a<br/>b] --> B[c<br />d]");
+    assert_eq!(db.get_node("A").unwrap().label, "a\nb");
+    assert_eq!(db.get_node("B").unwrap().label, "c\nd");
+}
+
+// =========================================================================
+// Subgraphs
+// =========================================================================
+
+#[test]
+fn subgraph_unquoted_title_canonical_docs_example() {
+    // The canonical docs example:
+    // flowchart TB
+    //     c1-->a2
+    //     subgraph one
+    //     a1-->a2
+    //     end
+    let input = "flowchart TB\n    c1-->a2\n    subgraph one\n    a1-->a2\n    end";
+    let db = parse(input);
+    assert_eq!(db.subgraph_count(), 1);
+    let sg = db.get_subgraph("subgraph_0").unwrap();
+    assert_eq!(sg.title, "one");
+    assert!(sg.members.contains(&"a1".to_string()));
+    assert_eq!(db.edge_count(), 2);
+}
+
+#[test]
+fn subgraph_multi_word_title() {
+    let db = parse("flowchart TB\n    subgraph My Working Group\n    a1-->a2\n    end");
+    assert_eq!(
+        db.get_subgraph("subgraph_0").unwrap().title,
+        "My Working Group"
+    );
+}
+
+#[test]
+fn subgraph_explicit_id() {
+    // From mermaid docs: subgraph ide1 [one]
+    let db = parse("flowchart TB\n    subgraph ide1 [one]\n    a1-->a2\n    end");
+    assert_eq!(db.subgraph_count(), 1);
+    assert_eq!(db.get_subgraph("subgraph_0").unwrap().title, "one");
+}
+
+#[test]
+fn subgraph_direction_statement() {
+    // From mermaid docs:
+    // flowchart LR
+    //   subgraph TOP
+    //     direction TB
+    //     subgraph B1
+    //         direction RL
+    //         i1 -->f1
+    //     end
+    //   end
+    let input = "flowchart LR\n  subgraph TOP\n    direction TB\n    subgraph B1\n        direction RL\n        i1 -->f1\n    end\n  end";
+    let db = parse(input);
+    assert!(db.has_node("i1"));
+    assert!(db.has_node("f1"));
+    assert_eq!(db.edge_count(), 1);
+}
+
+#[test]
+fn subgraph_full_title_visible() {
+    let db = parse("graph TD\n    subgraph \"My Group\"\n        A --> B\n    end");
+    let output = render(&db);
+    assert!(
+        output.contains("My Group"),
+        "full subgraph title should be visible:\n{}",
+        output
+    );
+}
+
+// =========================================================================
+// @{ shape: ... } metadata
+// =========================================================================
+
+#[test]
+fn shape_metadata_basic() {
+    // From mermaid docs: A@{ shape: rect }
+    let db = parse("flowchart RL\n    A@{ shape: rect }");
+    assert_eq!(db.get_node("A").unwrap().shape, NodeShape::Rectangle);
+}
+
+#[test]
+fn shape_metadata_with_label() {
+    // From mermaid docs: B@{ shape: rounded, label: "Stop" }
+    let db = parse("flowchart TD\n    B@{ shape: rounded, label: \"Stop\" }");
+    let node = db.get_node("B").unwrap();
+    assert_eq!(node.shape, NodeShape::RoundedRect);
+    assert_eq!(node.label, "Stop");
+}
+
+#[test]
+fn shape_metadata_aliases() {
+    let db = parse(
+        "flowchart TD\n    A@{ shape: cyl }\n    B@{ shape: diam }\n    C@{ shape: stadium }\n    D@{ shape: dbl-circ }",
+    );
+    assert_eq!(db.get_node("A").unwrap().shape, NodeShape::Cylinder);
+    assert_eq!(db.get_node("B").unwrap().shape, NodeShape::Diamond);
+    assert_eq!(db.get_node("C").unwrap().shape, NodeShape::Stadium);
+    assert_eq!(db.get_node("D").unwrap().shape, NodeShape::DoubleCircle);
+}
+
+#[test]
+fn shape_metadata_approximated_shape() {
+    // From mermaid docs: C@{ shape: manual-file, label: "File Handling" }
+    let db = parse("flowchart TD\n    C@{ shape: manual-file, label: \"File Handling\" }");
+    let node = db.get_node("C").unwrap();
+    assert_eq!(node.label, "File Handling");
+    // manual-file approximates to some renderable shape - just must not error
+}
+
+#[test]
+fn shape_metadata_in_edge() {
+    // From mermaid docs example: D@{shape: rounded} --> E
+    let db = parse("flowchart TD\n    D@{ shape: rounded } --> E");
+    assert_eq!(db.get_node("D").unwrap().shape, NodeShape::RoundedRect);
+    assert_eq!(db.edge_count(), 1);
+}
+
+#[test]
+fn icon_metadata_gracefully_ignored() {
+    // From mermaid docs: A@{ icon: "fa:user", form: "square", label: "icon", pos: "t", h: 60 }
+    let db = parse(
+        "flowchart TD\n    A@{ icon: \"fa:user\", form: \"square\", label: \"icon label\", pos: \"t\", h: 60 }",
+    );
+    let node = db.get_node("A").unwrap();
+    assert_eq!(node.label, "icon label");
+}
+
+// =========================================================================
+// Styling statements
+// =========================================================================
+
+#[test]
+fn classdef_default() {
+    let db = parse("graph LR\n    classDef default fill:#f9f,stroke:#333\n    A --> B");
+    let style = db.resolve_node_style("A").expect("default class applies");
+    assert!(style.fill.is_some());
+}
+
+#[test]
+fn classdef_multiple_names() {
+    let db = parse(
+        "graph LR\n    classDef firstClass,secondClass fill:#f00\n    A:::firstClass --> B:::secondClass",
+    );
+    assert!(db.has_class("firstClass"));
+    assert!(db.has_class("secondClass"));
+    assert!(db.resolve_node_style("B").is_some());
+}
+
+#[test]
+fn linkstyle_default() {
+    let db = parse("graph LR\n    A --> B\n    linkStyle default stroke:red");
+    let edges: Vec<_> = db.edges().collect();
+    assert!(edges[0].style.is_some());
+}
+
+#[test]
+fn linkstyle_interpolate_no_warning_fatal() {
+    // Curve config is meaningless in ASCII: parse and discard
+    let db = parse("graph LR\n    A --> B\n    linkStyle 0 interpolate basis");
+    assert_eq!(db.edge_count(), 1);
+}
+
+#[test]
+fn style_before_node_definition_creates_node() {
+    // mermaid's styleStatement calls addVertex - order independence
+    let db = parse("graph LR\n    style Z fill:#f00\n    A --> B");
+    assert!(db.has_node("Z"));
+    assert!(db.resolve_node_style("Z").is_some());
+}
+
+#[test]
+fn class_before_node_definition_creates_node() {
+    let db = parse("graph LR\n    classDef red fill:#f00\n    class Q red\n    A --> B");
+    assert!(db.has_node("Q"));
+    assert!(db
+        .get_node("Q")
+        .unwrap()
+        .classes
+        .contains(&"red".to_string()));
+}
+
+// =========================================================================
+// Graceful ignores
+// =========================================================================
+
+#[test]
+fn click_statements_ignored() {
+    let input = "graph LR\n    A --> B\n    click A callback \"Tooltip for a callback\"\n    click B href \"https://www.github.com\" \"This is a tooltip\" _blank";
+    let db = parse(input);
+    assert_eq!(db.node_count(), 2);
+    assert_eq!(db.edge_count(), 1);
+}
+
+#[test]
+fn accessibility_statements_ignored() {
+    let input = "graph LR\n    accTitle: Big Decisions\n    accDescr: Flow chart of the decisions\n    A --> B";
+    let db = parse(input);
+    assert_eq!(db.edge_count(), 1);
+}
+
+#[test]
+fn accdescr_multiline_block_ignored() {
+    let input = "graph LR\n    accDescr {\n        A multi line description\n    }\n    A --> B";
+    let db = parse(input);
+    assert_eq!(db.edge_count(), 1);
+}
+
+#[test]
+fn fontawesome_labels_parse() {
+    // From mermaid docs: B["fa:fa-twitter for peace"]
+    let db = parse("flowchart TD\n    B[\"fa:fa-twitter for peace\"]");
+    assert!(db.get_node("B").unwrap().label.contains("for peace"));
+}
+
+#[test]
+fn frontmatter_tolerated() {
+    let input = "---\ntitle: Node with text\nconfig:\n  flowchart:\n    htmlLabels: false\n---\nflowchart LR\n    id1[Hello]";
+    let db = parse(input);
+    assert!(db.has_node("id1"));
+}
+
+#[test]
+fn crlf_and_indentation_tolerated() {
+    let input = "flowchart LR\r\n    A --> B\r\n\r\n    B --> C\r\n";
+    let db = parse(input);
+    assert_eq!(db.edge_count(), 2);
+}
+
+#[test]
+fn init_directive_ignored() {
+    let input = "%%{init: {\"flowchart\": {\"htmlLabels\": false}} }%%\nflowchart LR\n    A --> B";
+    let db = parse(input);
+    assert_eq!(db.edge_count(), 1);
+}
+
+#[test]
+fn flowchart_elk_header() {
+    let db = parse("flowchart-elk TD\n    A --> B");
+    assert_eq!(db.direction(), Direction::TopDown);
+    assert_eq!(db.edge_count(), 1);
+}
+
+#[test]
+fn legacy_direction_tokens() {
+    let db = parse("graph >\n    A --> B");
+    assert_eq!(db.direction(), Direction::LeftRight);
+    let db = parse("graph v\n    A --> B");
+    assert_eq!(db.direction(), Direction::TopDown);
+}
+
+#[test]
+fn markdown_strings() {
+    // From mermaid docs: a("`The **cat** in the hat`") -- "`The **dog** in the hog`" --> b
+    let input = "flowchart LR\n    a(\"`The **cat** in the hat`\") -- \"`The **dog** in the hog`\" --> b{{\"`The **lion** in the town`\"}}";
+    let db = parse(input);
+    assert_eq!(db.get_node("a").unwrap().label, "The cat in the hat");
+    assert_eq!(db.get_node("b").unwrap().label, "The lion in the town");
+}
+
+#[test]
+fn vertex_with_properties() {
+    // Undocumented jison rule: A[|borders:no|text]
+    let db = parse("graph TD\n    A[|borders:no|text]");
+    assert_eq!(db.get_node("A").unwrap().label, "text");
+}
+
+#[test]
+fn ellipse_shape() {
+    // id1(-This is the text in the ellipse-)
+    let db = parse("flowchart LR\n    id1(-This is an ellipse-)");
+    assert_eq!(db.get_node("id1").unwrap().label, "This is an ellipse");
+}
+
+// =========================================================================
+// Full docs examples end-to-end
+// =========================================================================
+
+#[test]
+fn docs_example_full_flowchart() {
+    // The classic docs decision-flow example with quoted labels and stadium
+    let input = r#"flowchart TD
+    A[Start] --> B{Is it?}
+    B -->|Yes| C[OK]
+    C --> D[Rethink]
+    D --> B
+    B ---->|No| E[End]"#;
+    let db = parse(input);
+    assert_eq!(db.node_count(), 5);
+    assert_eq!(db.edge_count(), 5);
+    let output = render(&db);
+    assert!(output.contains("Start"));
+    assert!(output.contains("Rethink"));
+}
+
+#[test]
+fn docs_example_subgraphs() {
+    let input = r#"flowchart TB
+    c1-->a2
+    subgraph one
+    a1-->a2
+    end
+    subgraph two
+    b1-->b2
+    end
+    subgraph three
+    c1-->c2
+    end"#;
+    let db = parse(input);
+    assert_eq!(db.subgraph_count(), 3);
+    assert_eq!(db.edge_count(), 4);
+    let output = render(&db);
+    assert!(output.contains("one"));
+    assert!(output.contains("two"));
+    assert!(output.contains("three"));
+}
+
+#[test]
+fn docs_example_new_shapes_via_metadata() {
+    let input = r#"flowchart RL
+    A@{ shape: manual-file, label: "File Handling"}
+    B@{ shape: manual-input, label: "User Input"}
+    C@{ shape: docs, label: "Multiple Documents"}
+    D@{ shape: procs, label: "Process Automation"}
+    E@{ shape: paper-tape, label: "Paper Records"}"#;
+    let db = parse(input);
+    assert_eq!(db.node_count(), 5);
+    assert_eq!(db.get_node("B").unwrap().label, "User Input");
+    let output = render(&db);
+    assert!(output.contains("Paper Records"));
+}
+
+#[test]
+fn render_ascii_character_set_respected() {
+    use figurehead::core::CharacterSet;
+    let db = parse("flowchart LR\n    A([Start]) <--> B[End2]");
+    let renderer = FlowchartRenderer::with_style(CharacterSet::Ascii);
+    let output = renderer.render(&db).unwrap();
+    assert!(
+        !output.contains('─') && !output.contains('│') && !output.contains('╭'),
+        "ascii output must not contain unicode box chars:\n{}",
+        output
+    );
+}

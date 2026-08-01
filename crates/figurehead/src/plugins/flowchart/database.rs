@@ -426,6 +426,14 @@ impl FlowchartDatabase {
         }
     }
 
+    /// Apply a style to all edges (from `linkStyle default ...`)
+    pub fn apply_edge_style_all(&mut self, style: StyleDefinition) {
+        for edge in &mut self.edges {
+            edge.set_style(style.clone());
+        }
+        trace!("Applied default style to all edges");
+    }
+
     /// Resolve the effective style for a node
     ///
     /// Combines class definitions and inline styles. Inline styles take precedence.
@@ -433,6 +441,11 @@ impl FlowchartDatabase {
         let node = self.nodes.get(node_id)?;
 
         let mut style = StyleDefinition::default();
+
+        // The special `default` class applies to every node first
+        if let Some(default_style) = self.class_defs.get("default") {
+            style.merge(default_style);
+        }
 
         // Apply class styles in order
         for class_name in &node.classes {

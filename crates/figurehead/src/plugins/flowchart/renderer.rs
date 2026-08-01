@@ -5,10 +5,11 @@
 use anyhow::Result;
 use tracing::{debug, info, span, trace, Level};
 
+use super::layout::wrap_node_label;
 use super::{FlowchartDatabase, FlowchartLayoutAlgorithm, PositionedNode, PositionedSubgraph};
 use crate::core::{
-    wrap_label, AsciiCanvas, BoxChars, CharacterSet, Database, DiamondStyle, EdgeType,
-    LayoutAlgorithm, NodeShape, Renderer,
+    AsciiCanvas, BoxChars, CharacterSet, Database, DiamondStyle, EdgeType, LayoutAlgorithm,
+    NodeShape, Renderer,
 };
 
 /// Flowchart ASCII renderer
@@ -70,6 +71,9 @@ impl FlowchartRenderer {
         shape: NodeShape,
         label: &str,
     ) {
+        // Shapes that render the label on a single line can't show embedded
+        // newlines (from <br>); collapse them to spaces there.
+        let flat_label = label.replace('\n', " ");
         match shape {
             NodeShape::Rectangle => {
                 self.draw_rectangle(canvas, node, label, BoxChars::rectangle(self.style))
@@ -78,13 +82,17 @@ impl FlowchartRenderer {
             NodeShape::RoundedRect => {
                 self.draw_rectangle(canvas, node, label, BoxChars::rounded(self.style))
             }
-            NodeShape::Diamond => self.draw_diamond(canvas, node, label),
-            NodeShape::Circle | NodeShape::Terminal => self.draw_circle(canvas, node, label),
-            NodeShape::Hexagon => self.draw_hexagon(canvas, node, label),
+            NodeShape::Stadium => self.draw_stadium(canvas, node, label),
+            NodeShape::Diamond => self.draw_diamond(canvas, node, &flat_label),
+            NodeShape::Circle | NodeShape::Terminal => self.draw_circle(canvas, node, &flat_label),
+            NodeShape::DoubleCircle => self.draw_double_circle(canvas, node, &flat_label),
+            NodeShape::Hexagon => self.draw_hexagon(canvas, node, &flat_label),
             NodeShape::Asymmetric => self.draw_asymmetric(canvas, node, label),
-            NodeShape::Cylinder => self.draw_cylinder(canvas, node, label),
-            NodeShape::Parallelogram => self.draw_parallelogram(canvas, node, label),
-            NodeShape::Trapezoid => self.draw_trapezoid(canvas, node, label),
+            NodeShape::Cylinder => self.draw_cylinder(canvas, node, &flat_label),
+            NodeShape::Parallelogram => self.draw_parallelogram(canvas, node, &flat_label),
+            NodeShape::ParallelogramAlt => self.draw_parallelogram_alt(canvas, node, &flat_label),
+            NodeShape::Trapezoid => self.draw_trapezoid(canvas, node, &flat_label),
+            NodeShape::TrapezoidAlt => self.draw_trapezoid_alt(canvas, node, &flat_label),
         }
     }
 
@@ -243,7 +251,7 @@ impl FlowchartRenderer {
         }
 
         // Wrap and draw label(s) centered vertically and horizontally
-        let lines = wrap_label(label, MAX_LABEL_WIDTH);
+        let lines = wrap_node_label(label, MAX_LABEL_WIDTH);
         let total_lines = lines.len();
         let start_y = y + (h.saturating_sub(total_lines)) / 2;
 
@@ -712,6 +720,173 @@ impl FlowchartRenderer {
         }
     }
 
+    /// Stadium (pill) shape: rounded corners with parenthesis sides
+    fn draw_stadium(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str) {
+        use unicode_width::UnicodeWidthStr;
+
+        let x = node.x;
+        let y = node.y;
+        let w = node.width;
+        let h = node.height;
+
+        let horiz = if self.style.is_ascii() { '-' } else { '─' };
+        let top_left = if self.style.is_ascii() { '/' } else { '╭' };
+        let top_right = if self.style.is_ascii() { '\\' } else { '╮' };
+        let bottom_left = if self.style.is_ascii() { '\\' } else { '╰' };
+        let bottom_right = if self.style.is_ascii() { '/' } else { '╯' };
+
+        // Top border
+        canvas.set_char(x, y, top_left);
+        for i in 1..w - 1 {
+            canvas.set_char(x + i, y, horiz);
+        }
+        canvas.set_char(x + w - 1, y, top_right);
+
+        // Parenthesis sides
+        for row in 1..h - 1 {
+            canvas.set_char(x, y + row, '(');
+            canvas.set_char(x + w - 1, y + row, ')');
+        }
+
+        // Label lines centered
+        let lines = wrap_node_label(label, MAX_LABEL_WIDTH);
+        let start_y = y + (h.saturating_sub(lines.len())) / 2;
+        for (i, line) in lines.iter().enumerate() {
+            let line_width = UnicodeWidthStr::width(line.as_str());
+            let label_x = x + (w.saturating_sub(line_width)) / 2;
+            let label_y = start_y + i;
+            if label_y > y && label_y < y + h - 1 {
+                canvas.draw_text(label_x.max(x + 1), label_y, line);
+            }
+        }
+
+        // Bottom border
+        canvas.set_char(x, y + h - 1, bottom_left);
+        for i in 1..w - 1 {
+            canvas.set_char(x + i, y + h - 1, horiz);
+        }
+        canvas.set_char(x + w - 1, y + h - 1, bottom_right);
+    }
+
+    /// Double circle: like circle but with doubled parenthesis walls
+    fn draw_double_circle(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str) {
+        let x = node.x;
+        let y = node.y;
+        let w = node.width;
+        let h = node.height;
+
+        // Top
+        for i in 0..w {
+            let ch = match i {
+                0 => '(',
+                1 => '(',
+                _ if i == w - 1 => ')',
+                _ if i == w - 2 => ')',
+                _ => '-',
+            };
+            canvas.set_char(x + i, y, ch);
+        }
+
+        // Middle rows: double walls
+        for row in 1..h - 1 {
+            canvas.set_char(x, y + row, '(');
+            canvas.set_char(x + 1, y + row, '(');
+            canvas.set_char(x + w - 2, y + row, ')');
+            canvas.set_char(x + w - 1, y + row, ')');
+        }
+
+        // Label
+        let label_y = y + h / 2;
+        let label_x = x + (w.saturating_sub(label.len())) / 2;
+        canvas.draw_text(label_x.max(x + 2), label_y, label);
+
+        // Bottom
+        for i in 0..w {
+            let ch = match i {
+                0 => '(',
+                1 => '(',
+                _ if i == w - 1 => ')',
+                _ if i == w - 2 => ')',
+                _ => '-',
+            };
+            canvas.set_char(x + i, y + h - 1, ch);
+        }
+    }
+
+    /// Parallelogram-alt (lean-left): mirrored slant using backslashes
+    fn draw_parallelogram_alt(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str) {
+        let x = node.x;
+        let y = node.y;
+        let w = node.width;
+        let h = node.height;
+
+        for row in 0..h {
+            let row_y = y + row;
+            let offset = row % 2; // small zig to hint slant without exceeding width
+            let left_x = x + offset;
+            let right_x = x + w - 1 - offset;
+
+            if row == 0 || row == h - 1 {
+                canvas.set_char(left_x, row_y, '\\');
+                for i in left_x + 1..right_x {
+                    let line = if self.style.is_ascii() { '-' } else { '─' };
+                    canvas.set_char(i, row_y, line);
+                }
+                canvas.set_char(right_x, row_y, '\\');
+            } else {
+                canvas.set_char(left_x, row_y, '\\');
+                canvas.set_char(right_x, row_y, '\\');
+            }
+
+            if row == h / 2 {
+                let label_x = left_x + (w.saturating_sub(label.len())) / 2;
+                canvas.draw_text(label_x.max(left_x + 1), row_y, label);
+            }
+        }
+    }
+
+    /// Trapezoid-alt (inverted): wide top, narrow base
+    fn draw_trapezoid_alt(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str) {
+        let x = node.x;
+        let y = node.y;
+        let w = node.width;
+        let h = node.height;
+
+        let bottom_padding = w.min(4) / 2;
+        let span_char = if self.style.is_ascii() { '-' } else { '⠒' };
+
+        // Top edge full width
+        let top_left = if self.style.is_ascii() { '+' } else { '┌' };
+        let top_right = if self.style.is_ascii() { '+' } else { '┐' };
+        canvas.set_char(x, y, top_left);
+        for i in x + 1..x + w - 1 {
+            let line = if self.style.is_ascii() { '-' } else { '─' };
+            canvas.set_char(i, y, line);
+        }
+        canvas.set_char(x + w - 1, y, top_right);
+
+        // Sides converging inward
+        for row in 1..h - 1 {
+            let left_x = x + row.min(bottom_padding);
+            let right_x = x + w - 1 - row.min(bottom_padding);
+            canvas.set_char(left_x, y + row, '\\');
+            canvas.set_char(right_x, y + row, '/');
+            if row == h / 2 {
+                let label_x = left_x + (right_x.saturating_sub(left_x) + 1 - label.len()) / 2;
+                canvas.draw_text(label_x.max(left_x + 1), y + row, label);
+            }
+        }
+
+        // Narrow base
+        let base_left = x + bottom_padding;
+        let base_right = x + w - 1 - bottom_padding;
+        canvas.set_char(base_left, y + h - 1, '\\');
+        for i in base_left + 1..base_right {
+            canvas.set_char(i, y + h - 1, span_char);
+        }
+        canvas.set_char(base_right, y + h - 1, '/');
+    }
+
     fn draw_edge(
         &self,
         canvas: &mut AsciiCanvas,
@@ -732,8 +907,69 @@ impl FlowchartRenderer {
         // Handle multi-segment waypoints (for back-edges)
         if waypoints.len() > 2 {
             self.draw_multi_segment_edge(canvas, waypoints, &chars, has_arrow);
+            if edge_type.is_bidirectional() {
+                self.draw_start_head(canvas, waypoints, &chars);
+            }
             return;
         }
+
+        if edge_type.is_bidirectional() {
+            // Draw lines first, then overlay the start head below
+            self.draw_two_point_edge(canvas, waypoints, &chars, has_arrow);
+            self.draw_start_head(canvas, waypoints, &chars);
+            return;
+        }
+
+        self.draw_two_point_edge(canvas, waypoints, &chars, has_arrow);
+    }
+
+    /// Draw the source-end head glyph for bidirectional edges
+    fn draw_start_head(
+        &self,
+        canvas: &mut AsciiCanvas,
+        waypoints: &[(usize, usize)],
+        chars: &EdgeChars,
+    ) {
+        if waypoints.len() < 2 {
+            return;
+        }
+        let (x1, y1) = waypoints[0];
+        let (x2, y2) = waypoints[1];
+
+        let head = if y1 == y2 {
+            // Horizontal first segment
+            if x2 > x1 {
+                chars.arrow_left
+            } else {
+                chars.arrow_right
+            }
+        } else if x1 == x2 {
+            // Vertical first segment
+            if y2 > y1 {
+                chars.arrow_up
+            } else {
+                chars.arrow_down
+            }
+        } else if y2 > y1 {
+            // Orthogonal down-going edges route vertical-first
+            chars.arrow_up
+        } else if x2 > x1 {
+            // Up-going edges route horizontal-first
+            chars.arrow_left
+        } else {
+            chars.arrow_right
+        };
+        canvas.set_char(x1, y1, head);
+    }
+
+    fn draw_two_point_edge(
+        &self,
+        canvas: &mut AsciiCanvas,
+        waypoints: &[(usize, usize)],
+        chars: &EdgeChars,
+        has_arrow: bool,
+    ) {
+        let chars = chars.clone();
 
         let (x1, y1) = waypoints[0];
         let (x2, y2) = waypoints[waypoints.len() - 1];
@@ -1577,6 +1813,7 @@ impl FlowchartRenderer {
 }
 
 /// Edge drawing characters
+#[derive(Clone)]
 struct EdgeChars {
     horizontal: char,
     vertical: char,
@@ -1592,7 +1829,31 @@ impl EdgeChars {
         let ascii = matches!(style, CharacterSet::Ascii | CharacterSet::Compact);
         let dots = if ascii { '.' } else { '┄' };
         match edge_type {
-            EdgeType::Arrow | EdgeType::Line | EdgeType::OpenArrow | EdgeType::CrossArrow => {
+            EdgeType::OpenArrow | EdgeType::BiOpenArrow => {
+                // Circle heads: `--o` / `o--o`
+                Self {
+                    horizontal: if ascii { '-' } else { '─' },
+                    vertical: if ascii { '|' } else { '│' },
+                    arrow_right: 'o',
+                    arrow_left: 'o',
+                    arrow_down: 'o',
+                    arrow_up: 'o',
+                    invisible: false,
+                }
+            }
+            EdgeType::CrossArrow | EdgeType::BiCrossArrow => {
+                // Cross heads: `--x` / `x--x`
+                Self {
+                    horizontal: if ascii { '-' } else { '─' },
+                    vertical: if ascii { '|' } else { '│' },
+                    arrow_right: 'x',
+                    arrow_left: 'x',
+                    arrow_down: 'x',
+                    arrow_up: 'x',
+                    invisible: false,
+                }
+            }
+            EdgeType::Arrow | EdgeType::Line | EdgeType::BiArrow => {
                 if ascii {
                     Self {
                         horizontal: '-',
@@ -1615,7 +1876,7 @@ impl EdgeChars {
                     }
                 }
             }
-            EdgeType::DottedArrow | EdgeType::DottedLine => {
+            EdgeType::DottedArrow | EdgeType::DottedLine | EdgeType::BiDottedArrow => {
                 if ascii {
                     Self {
                         horizontal: dots,
@@ -1638,7 +1899,7 @@ impl EdgeChars {
                     }
                 }
             }
-            EdgeType::ThickArrow | EdgeType::ThickLine => {
+            EdgeType::ThickArrow | EdgeType::ThickLine | EdgeType::BiThickArrow => {
                 if ascii {
                     Self {
                         horizontal: '=',

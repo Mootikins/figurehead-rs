@@ -11,6 +11,15 @@ use unicode_width::UnicodeWidthStr;
 use super::FlowchartDatabase;
 use crate::core::{wrap_label, Database, Direction, LayoutAlgorithm, NodeShape};
 
+/// Wrap a node label into display lines: explicit `\n` breaks (from `<br>`
+/// tags) are honored first, then each segment is width-wrapped.
+pub(crate) fn wrap_node_label(label: &str, max_width: usize) -> Vec<String> {
+    label
+        .split('\n')
+        .flat_map(|segment| wrap_label(segment, max_width))
+        .collect()
+}
+
 /// Position data for a laid out node
 #[derive(Debug, Clone)]
 pub struct PositionedNode {
@@ -107,7 +116,7 @@ impl FlowchartLayoutAlgorithm {
 
     /// Wrap a label into multiple lines if it exceeds max_label_width
     fn wrap_label(&self, label: &str) -> Vec<String> {
-        wrap_label(label, self.config.max_label_width)
+        wrap_node_label(label, self.config.max_label_width)
     }
 
     /// Calculate node dimensions based on shape and label
@@ -121,7 +130,12 @@ impl FlowchartLayoutAlgorithm {
         let label_lines = wrapped_lines.len();
 
         let (extra_width, extra_height): (usize, i32) = match shape {
-            NodeShape::Rectangle | NodeShape::RoundedRect | NodeShape::Subroutine => (4, 0),
+            NodeShape::Rectangle
+            | NodeShape::RoundedRect
+            | NodeShape::Subroutine
+            | NodeShape::Stadium => (4, 0),
+            NodeShape::DoubleCircle => (8, 0),
+            NodeShape::ParallelogramAlt | NodeShape::TrapezoidAlt => (6, 0),
             NodeShape::Diamond => {
                 // Diamond height depends on the diamond style
                 use crate::core::DiamondStyle;
@@ -664,12 +678,17 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             let border_padding = 2; // padding around nodes inside subgraph
             let title_height = 1; // row for title
 
+            // Make sure the box is wide enough to show the full title
+            let title_min_width =
+                unicode_width::UnicodeWidthStr::width(subgraph.title.as_str()) + 4;
+            let width = ((max_x - min_x) + border_padding * 2).max(title_min_width);
+
             positioned_subgraphs.push(PositionedSubgraph {
                 id: subgraph.id.clone(),
                 title: subgraph.title.clone(),
                 x: min_x.saturating_sub(border_padding),
                 y: min_y.saturating_sub(border_padding + title_height),
-                width: (max_x - min_x) + border_padding * 2,
+                width,
                 height: (max_y - min_y) + border_padding * 2 + title_height,
             });
         }

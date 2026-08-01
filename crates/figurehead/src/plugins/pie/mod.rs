@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `pie` diagram type
 pub struct PiePipeline;
 
-const KEYWORDS: &[&str] = &["pie", ];
+const KEYWORDS: &[&str] = &["pie"];
 
 impl DiagramPipeline for PiePipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for PiePipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "pie diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("pie diagrams are not implemented yet"))
     }
 }

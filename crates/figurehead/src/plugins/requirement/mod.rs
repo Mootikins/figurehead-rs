@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `requirementDiagram` diagram type
 pub struct RequirementPipeline;
 
-const KEYWORDS: &[&str] = &["requirementDiagram", ];
+const KEYWORDS: &[&str] = &["requirementDiagram"];
 
 impl DiagramPipeline for RequirementPipeline {
     fn name(&self) -> &'static str {

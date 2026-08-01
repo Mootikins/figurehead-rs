@@ -3,12 +3,11 @@
 //! Parses flowchart diagram markup into structured data by delegating to the chumsky-based
 //! statement parser for each logical statement in the input.
 
-use super::chumsky_parser::{ChumskyFlowchartParser, NodeRef, Statement};
+use super::chumsky_parser::{ChumskyFlowchartParser, Edge, NodeRef, Statement};
 use super::FlowchartDatabase;
 use crate::core::{Database, EdgeData, NodeData, Parser};
 use anyhow::Result;
 use std::cell::RefCell;
-use std::cmp::Ordering;
 use tracing::{debug, error, info, span, trace, warn, Level};
 
 thread_local! {
@@ -58,6 +57,7 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
         trace!("Starting flowchart parsing");
 
         let chumsky = ChumskyFlowchartParser::new();
+        let input = strip_frontmatter(input);
 
         // First, try to extract the direction from the header
         let direction_span = span!(Level::DEBUG, "parse_direction");
@@ -73,8 +73,7 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
         drop(_direction_enter);
 
         let mut skipped_statements = Vec::new();
-        let mut node_count = 0;
-        let mut edge_count = 0;
+        let mut valid_count = 0;
 
         // Parse statements
         let statements_span = span!(Level::DEBUG, "parse_statements");
@@ -84,8 +83,10 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
                 Ok(statement) => {
                     trace!(statement = ?statement, "Parsing statement");
                     match &statement {
-                        Statement::Node(_) => node_count += 1,
-                        Statement::Edge(_) => edge_count += 1,
+                        Statement::Node(_)
+                        | Statement::Edge(_)
+                        | Statement::Edges(_)
+                        | Statement::Subgraph(_, _) => valid_count += 1,
                         _ => {}
                     }
                     if let Err(e) = apply_statement(&statement, database) {
@@ -111,7 +112,7 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
             );
 
             // If we have no valid nodes/edges but had statements to parse, that's an error
-            if node_count == 0 && edge_count == 0 {
+            if valid_count == 0 {
                 error!("No valid statements parsed");
                 return Err(anyhow::anyhow!(
                     "Parse error: no valid statements found. Invalid syntax: {}",
@@ -120,7 +121,11 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
             }
         }
 
-        info!(node_count, edge_count, "Parsing completed successfully");
+        info!(
+            node_count = database.node_count(),
+            edge_count = database.edge_count(),
+            "Parsing completed successfully"
+        );
 
         Ok(())
     }
@@ -138,100 +143,143 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
     }
 }
 
+/// Strip a YAML frontmatter block (delimited by `---` lines) from the start
+/// of the input. The content is tolerated but ignored.
+fn strip_frontmatter(input: &str) -> &str {
+    let mut rest = input;
+    // Skip leading blank lines
+    let mut offset = 0;
+    for line in input.lines() {
+        if line.trim().is_empty() {
+            offset += line.len() + 1;
+        } else {
+            break;
+        }
+    }
+    if offset <= input.len() {
+        rest = &input[offset..];
+    }
+
+    let trimmed = rest.trim_start_matches('\u{feff}');
+    let first_line = trimmed.lines().next().unwrap_or("");
+    if first_line.trim_end_matches('\r').trim() != "---" {
+        return input;
+    }
+
+    // Find the closing --- line
+    let mut consumed = first_line.len() + 1;
+    for line in trimmed.lines().skip(1) {
+        let line_len = line.len() + 1;
+        if line.trim_end_matches('\r').trim() == "---" {
+            let end = (consumed + line_len).min(trimmed.len());
+            return &trimmed[end..];
+        }
+        consumed += line_len;
+    }
+
+    // Unterminated frontmatter: give up and return the original input
+    input
+}
+
+/// Split input into lines, treating unquoted `;` as a statement separator.
+fn split_logical_lines(input: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+
+    for c in input.chars() {
+        match c {
+            '"' => {
+                in_quotes = !in_quotes;
+                current.push(c);
+            }
+            ';' if !in_quotes => {
+                lines.push(std::mem::take(&mut current));
+            }
+            '\n' => {
+                lines.push(std::mem::take(&mut current));
+                in_quotes = false;
+            }
+            '\r' => {}
+            _ => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+
+    lines
+}
+
 fn extract_statements(input: &str) -> Vec<String> {
     let mut statements = Vec::new();
     let mut current_subgraph: Vec<String> = Vec::new();
-    let mut in_subgraph = false;
+    let mut subgraph_depth = 0usize;
+    let mut in_acc_block = false;
 
     let normalized_input = normalize_inline_labels(input);
 
-    for line in normalized_input.lines() {
+    for line in split_logical_lines(&normalized_input) {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with("%%") {
             continue;
         }
 
-        if in_subgraph {
+        // accDescr { multi line } blocks: skip until closing brace
+        if in_acc_block {
+            if trimmed.contains('}') {
+                in_acc_block = false;
+            }
+            continue;
+        }
+        if (trimmed.starts_with("accDescr") || trimmed.starts_with("accTitle"))
+            && trimmed.contains('{')
+            && !trimmed.contains('}')
+        {
+            in_acc_block = true;
+            continue;
+        }
+
+        if subgraph_depth > 0 {
             current_subgraph.push(trimmed.to_string());
-            if trimmed.eq_ignore_ascii_case("end") {
-                statements.push(current_subgraph.join(" "));
-                current_subgraph.clear();
-                in_subgraph = false;
+            if trimmed == "end" {
+                subgraph_depth -= 1;
+                if subgraph_depth == 0 {
+                    statements.push(current_subgraph.join("\n"));
+                    current_subgraph.clear();
+                }
+            } else if is_subgraph_start(trimmed) {
+                subgraph_depth += 1;
             }
             continue;
         }
 
-        for segment in trimmed.split(';') {
-            let segment = segment.trim();
-            if segment.is_empty() {
-                continue;
-            }
-
-            if segment.to_lowercase().starts_with("subgraph") {
-                in_subgraph = true;
-                current_subgraph.push(segment.to_string());
-                break;
-            }
-
-            if is_graph_declaration(segment) {
-                continue;
-            }
-
-            statements.extend(split_chained_edges(segment));
+        if is_subgraph_start(trimmed) {
+            subgraph_depth = 1;
+            current_subgraph.push(trimmed.to_string());
+            continue;
         }
+
+        if is_graph_declaration(trimmed) {
+            continue;
+        }
+
+        statements.push(trimmed.to_string());
+    }
+
+    // Unterminated subgraph: pass through so the parser reports it
+    if !current_subgraph.is_empty() {
+        statements.push(current_subgraph.join("\n"));
     }
 
     statements
 }
 
-fn split_chained_edges(statement: &str) -> Vec<String> {
-    let trimmed = statement.trim();
-    let mut connectors = Vec::new();
-    let mut nodes = Vec::new();
-    let mut cursor = 0;
-
-    while cursor < trimmed.len() {
-        if let Some((pos, conn)) = find_next_connector(trimmed, cursor) {
-            let node = trimmed[cursor..pos].trim();
-            if !node.is_empty() {
-                nodes.push(node.to_string());
-            }
-            connectors.push(conn);
-            cursor = pos + conn.len();
-            continue;
-        }
-        break;
-    }
-
-    if cursor <= trimmed.len() {
-        let node = trimmed[cursor..].trim();
-        if !node.is_empty() {
-            nodes.push(node.to_string());
-        }
-    }
-
-    if connectors.is_empty() || nodes.len() <= 1 {
-        return vec![trimmed.to_string()];
-    }
-
-    let mut edges = Vec::new();
-    for (i, connector) in connectors.iter().enumerate() {
-        if let (Some(from), Some(to)) = (nodes.get(i), nodes.get(i + 1)) {
-            edges.push(format!("{}{}{}", from, connector, to));
-        }
-    }
-
-    edges
-}
-
-fn find_next_connector(statement: &str, start: usize) -> Option<(usize, &'static str)> {
-    CONNECTORS
-        .iter()
-        .filter_map(|&conn| statement[start..].find(conn).map(|pos| (start + pos, conn)))
-        .min_by(|a, b| match a.0.cmp(&b.0) {
-            Ordering::Equal => b.1.len().cmp(&a.1.len()),
-            other => other,
-        })
+fn is_subgraph_start(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    lower == "subgraph"
+        || (lower.starts_with("subgraph")
+            && matches!(line.as_bytes().get(8), Some(b' ') | Some(b'\t')))
 }
 
 fn normalize_inline_labels(input: &str) -> String {
@@ -287,27 +335,102 @@ fn normalize_inline_labels(input: &str) -> String {
     result
 }
 
+/// Normalize a display label: convert `<br>` variants to newlines, decode
+/// mermaid `#...;` entity codes and strip markdown-string markers.
+pub(crate) fn normalize_label(label: &str) -> String {
+    let mut text = label.trim().to_string();
+
+    // Markdown strings: "`text`" (the quotes are stripped by the parser)
+    if text.len() >= 2 && text.starts_with('`') && text.ends_with('`') {
+        text = text[1..text.len() - 1].to_string();
+        text = text.replace("**", "");
+        text = text.replace('*', "");
+    }
+
+    // <br> variants -> newline
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    loop {
+        let lower = rest.to_lowercase();
+        if let Some(pos) = lower.find("<br") {
+            // Check it's <br>, <br/> or <br /> (with optional spaces)
+            let after = &rest[pos + 3..];
+            let close = after.find('>').map(|p| &after[..p]);
+            match close {
+                Some(inner) if inner.trim().trim_end_matches('/').trim().is_empty() => {
+                    out.push_str(&rest[..pos]);
+                    out.push('\n');
+                    let skip = pos + 3 + after.find('>').unwrap() + 1;
+                    rest = &rest[skip..];
+                }
+                _ => {
+                    out.push_str(&rest[..pos + 3]);
+                    rest = &rest[pos + 3..];
+                }
+            }
+        } else {
+            out.push_str(rest);
+            break;
+        }
+    }
+
+    decode_entities(&out)
+}
+
+/// Decode mermaid `#NNN;` numeric and a few named HTML entity codes.
+fn decode_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find('#') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        if let Some(semi) = after.find(';') {
+            let name = &after[..semi];
+            let decoded = if !name.is_empty() && name.chars().all(|c| c.is_ascii_digit()) {
+                name.parse::<u32>().ok().and_then(char::from_u32)
+            } else {
+                match name {
+                    "quot" => Some('"'),
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "semi" => Some(';'),
+                    "hash" => Some('#'),
+                    _ => None,
+                }
+            };
+            if let Some(c) = decoded {
+                out.push(c);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('#');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> Result<()> {
     match statement {
         Statement::Node(node) => {
-            let mut node_data = NodeData::with_shape(&node.id, &node.label, node.shape);
+            if node.edge_properties {
+                // `e1@{ animate: true }` style edge property statement: ignore
+                return Ok(());
+            }
+            let mut node_data =
+                NodeData::with_shape(&node.id, normalize_label(&node.label), node.shape);
             if let Some(class) = &node.class {
                 node_data.add_class(class);
             }
             database.add_node(node_data)?;
         }
-        Statement::Edge(edge) => {
-            // Ensure both nodes exist with their shape info if available
-            ensure_node_from_ref(database, &edge.from_ref)?;
-            ensure_node_from_ref(database, &edge.to_ref)?;
-
-            // Add the edge with full metadata
-            let edge_data = if let Some(label) = &edge.label {
-                EdgeData::with_label(&edge.from, &edge.to, edge.edge_type, label)
-            } else {
-                EdgeData::with_type(&edge.from, &edge.to, edge.edge_type)
-            };
-            database.add_edge(edge_data)?;
+        Statement::Edge(edge) => apply_edge(edge, database)?,
+        Statement::Edges(edges) => {
+            for edge in edges {
+                apply_edge(edge, database)?;
+            }
         }
         Statement::Subgraph(title, children) => {
             // Collect node IDs from children before applying them
@@ -319,21 +442,26 @@ fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> R
             }
 
             // Register the subgraph with its members
-            database.add_subgraph(title.clone(), member_ids);
+            database.add_subgraph(normalize_label(title), member_ids);
         }
-        Statement::ClassDef(name, style) => {
-            // Define a CSS class
-            database.define_class(name, style.clone());
+        Statement::ClassDef(names, style) => {
+            // Define CSS classes
+            for name in names {
+                database.define_class(name, style.clone());
+            }
         }
         Statement::Style(node_ids, style) => {
-            // Apply inline style to nodes
+            // Apply inline style to nodes (creating them if needed, like
+            // mermaid's addVertex does)
             for node_id in node_ids {
+                database.ensure_node(node_id)?;
                 database.apply_node_style(node_id, style.clone());
             }
         }
         Statement::Class(node_ids, class_name) => {
-            // Apply a class to nodes
+            // Apply a class to nodes (creating them if needed)
             for node_id in node_ids {
+                database.ensure_node(node_id)?;
                 database.apply_class(node_id, class_name);
             }
         }
@@ -343,42 +471,66 @@ fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> R
                 database.apply_edge_style(index, style.clone());
             }
         }
+        Statement::LinkStyleDefault(style) => {
+            database.apply_edge_style_all(style.clone());
+        }
+        // Direction inside subgraphs is parsed but not honored yet;
+        // click/accessibility statements are meaningless in a terminal.
+        Statement::Direction(_) | Statement::Ignored => {}
     }
 
+    Ok(())
+}
+
+fn apply_edge(edge: &Edge, database: &mut FlowchartDatabase) -> Result<()> {
+    // Ensure both nodes exist with their shape info if available
+    ensure_node_from_ref(database, &edge.from_ref)?;
+    ensure_node_from_ref(database, &edge.to_ref)?;
+
+    // Add the edge with full metadata
+    let edge_data = if let Some(label) = &edge.label {
+        EdgeData::with_label(&edge.from, &edge.to, edge.edge_type, normalize_label(label))
+    } else {
+        EdgeData::with_type(&edge.from, &edge.to, edge.edge_type)
+    };
+    database.add_edge(edge_data)?;
     Ok(())
 }
 
 /// Collect all node IDs from a list of statements (for subgraph membership)
 fn collect_node_ids(statements: &[Statement]) -> Vec<String> {
     let mut ids = Vec::new();
+    let push_unique = |ids: &mut Vec<String>, id: &str| {
+        if !ids.iter().any(|existing| existing == id) {
+            ids.push(id.to_string());
+        }
+    };
     for statement in statements {
         match statement {
             Statement::Node(node) => {
-                ids.push(node.id.clone());
+                if !node.edge_properties {
+                    push_unique(&mut ids, &node.id);
+                }
             }
             Statement::Edge(edge) => {
-                // Add both ends of the edge as members
-                if !ids.contains(&edge.from) {
-                    ids.push(edge.from.clone());
-                }
-                if !ids.contains(&edge.to) {
-                    ids.push(edge.to.clone());
+                push_unique(&mut ids, &edge.from);
+                push_unique(&mut ids, &edge.to);
+            }
+            Statement::Edges(edges) => {
+                for edge in edges {
+                    push_unique(&mut ids, &edge.from);
+                    push_unique(&mut ids, &edge.to);
                 }
             }
             Statement::Subgraph(_, children) => {
                 // For nested subgraphs (not supported visually yet), flatten the nodes
                 // The nested subgraph's nodes belong to the outer subgraph
                 for child_id in collect_node_ids(children) {
-                    if !ids.contains(&child_id) {
-                        ids.push(child_id);
-                    }
+                    push_unique(&mut ids, &child_id);
                 }
             }
-            // Style statements don't contribute node IDs
-            Statement::ClassDef(_, _)
-            | Statement::Style(_, _)
-            | Statement::Class(_, _)
-            | Statement::LinkStyle(_, _) => {}
+            // Style/direction/ignored statements don't contribute node IDs
+            _ => {}
         }
     }
     ids
@@ -387,14 +539,36 @@ fn collect_node_ids(statements: &[Statement]) -> Vec<String> {
 /// Ensure a node exists, using shape info from the reference if available
 fn ensure_node_from_ref(database: &mut FlowchartDatabase, node_ref: &NodeRef) -> Result<()> {
     if database.has_node(&node_ref.id) {
-        // Node exists - still apply class if specified in the reference
-        if let Some(class) = &node_ref.class {
+        // Node exists - update label/shape if the reference redefines them,
+        // and still apply class if specified
+        if node_ref.label.is_some() || node_ref.shape.is_some() {
+            let label = node_ref
+                .label
+                .as_deref()
+                .map(normalize_label)
+                .unwrap_or_else(|| database.get_node(&node_ref.id).unwrap().label.clone());
+            let shape = node_ref
+                .shape
+                .unwrap_or_else(|| database.get_node(&node_ref.id).unwrap().shape);
+            let existing = database.get_node(&node_ref.id).unwrap();
+            let mut node_data = NodeData::with_shape(&node_ref.id, label, shape);
+            node_data.classes = existing.classes.clone();
+            node_data.inline_style = existing.inline_style.clone();
+            if let Some(class) = &node_ref.class {
+                node_data.add_class(class);
+            }
+            database.add_node(node_data)?;
+        } else if let Some(class) = &node_ref.class {
             database.apply_class(&node_ref.id, class);
         }
         return Ok(());
     }
 
-    let label = node_ref.label.as_deref().unwrap_or(&node_ref.id);
+    let label = node_ref
+        .label
+        .as_deref()
+        .map(normalize_label)
+        .unwrap_or_else(|| node_ref.id.clone());
     let shape = node_ref.shape.unwrap_or_default();
     let mut node_data = NodeData::with_shape(&node_ref.id, label, shape);
     if let Some(class) = &node_ref.class {
@@ -410,13 +584,10 @@ fn is_graph_declaration(line: &str) -> bool {
 
     without_semicolon.starts_with("graph ")
         || without_semicolon.starts_with("flowchart ")
+        || without_semicolon.starts_with("flowchart-elk ")
         || without_semicolon == "graph"
         || without_semicolon == "flowchart"
-        || without_semicolon.starts_with("flowchart TB")
-        || without_semicolon.starts_with("flowchart TD")
-        || without_semicolon.starts_with("flowchart LR")
-        || without_semicolon.starts_with("flowchart RL")
-        || without_semicolon.starts_with("flowchart BT")
+        || without_semicolon == "flowchart-elk"
 }
 
 #[cfg(test)]
@@ -432,42 +603,53 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_statements_handles_chains_and_comments() {
+    fn test_extract_statements_handles_comments() {
         let input = r#"
             graph TB
-            A-->B-->C
+            A-->B
             %% ignore
             D-->E"#;
 
         let statements = extract_statements(input);
-        assert_eq!(statements, vec!["A-->B", "B-->C", "D-->E"]);
+        assert_eq!(statements, vec!["A-->B", "D-->E"]);
     }
 
     #[test]
-    fn test_extract_statements_supports_additional_connectors() {
-        let input = r#"
-            graph TD
-            A --o B --o C
-            C --x D === E
-            F -.-> G -.- H"#;
+    fn test_extract_statements_keeps_chains_whole() {
+        let input = "graph TD\nA-->B-->C";
+        let statements = extract_statements(input);
+        assert_eq!(statements, vec!["A-->B-->C"]);
+    }
 
+    #[test]
+    fn test_extract_statements_subgraph_preserves_newlines() {
+        let input = "graph TD\nsubgraph one\n  a1-->a2\nend";
+        let statements = extract_statements(input);
+        assert_eq!(statements, vec!["subgraph one\na1-->a2\nend"]);
+    }
+
+    #[test]
+    fn test_extract_statements_nested_subgraph() {
+        let input = "graph TD\nsubgraph outer\nsubgraph inner\nA-->B\nend\nend";
         let statements = extract_statements(input);
         assert_eq!(
             statements,
-            vec!["A--oB", "B--oC", "C--xD", "D===E", "F-.->G", "G-.-H"]
+            vec!["subgraph outer\nsubgraph inner\nA-->B\nend\nend"]
         );
     }
 
     #[test]
-    fn test_split_chained_edges() {
-        let edges = split_chained_edges("A-->B-->C-->D");
-        assert_eq!(edges, vec!["A-->B", "B-->C", "C-->D"]);
+    fn test_strip_frontmatter() {
+        let input = "---\ntitle: Node\nconfig:\n  look: neo\n---\ngraph TD\nA-->B";
+        let stripped = strip_frontmatter(input);
+        assert!(stripped.contains("graph TD"));
+        assert!(!stripped.contains("title: Node"));
     }
 
     #[test]
-    fn test_split_chained_edges_prefers_longest_connector() {
-        let edges = split_chained_edges("A-.->B-.->C");
-        assert_eq!(edges, vec!["A-.->B", "B-.->C"]);
+    fn test_split_logical_lines_quote_aware() {
+        let lines = split_logical_lines("A[\"a;b\"] --> B; C --> D");
+        assert_eq!(lines, vec!["A[\"a;b\"] --> B", " C --> D"]);
     }
 
     #[test]
@@ -479,11 +661,24 @@ mod tests {
     }
 
     #[test]
-    fn test_normalize_inline_labels_handles_additional_connectors() {
-        let statement = "A --|Maybe|--o B; C --|X|=== D";
-        let normalized = normalize_inline_labels(statement);
-        assert!(normalized.contains("--o|Maybe|"));
-        assert!(normalized.contains("===|X|"));
+    fn test_normalize_label_br() {
+        assert_eq!(normalize_label("Line1<br>Line2"), "Line1\nLine2");
+        assert_eq!(normalize_label("Line1<br/>Line2"), "Line1\nLine2");
+        assert_eq!(normalize_label("Line1<br />Line2"), "Line1\nLine2");
+    }
+
+    #[test]
+    fn test_normalize_label_entities() {
+        assert_eq!(normalize_label("A #quot;quote#quot;"), "A \"quote\"");
+        assert_eq!(normalize_label("#9829;"), "\u{2665}");
+    }
+
+    #[test]
+    fn test_normalize_label_markdown() {
+        assert_eq!(
+            normalize_label("`The **cat** in the hat`"),
+            "The cat in the hat"
+        );
     }
 
     #[test]
@@ -587,6 +782,56 @@ mod tests {
         assert!(sg.members.contains(&"A".to_string()));
         assert!(sg.members.contains(&"B".to_string()));
         assert!(sg.members.contains(&"C".to_string()));
+    }
+
+    #[test]
+    fn test_subgraph_unquoted_title_full_pipeline() {
+        let parser = FlowchartParser::new();
+        let mut database = FlowchartDatabase::new();
+
+        parser
+            .parse("graph TB\nsubgraph one\n    a1-->a2\nend", &mut database)
+            .unwrap();
+
+        assert_eq!(database.subgraph_count(), 1);
+        let sg = database.get_subgraph("subgraph_0").unwrap();
+        assert_eq!(sg.title, "one");
+        assert_eq!(sg.members.len(), 2);
+        assert_eq!(database.edge_count(), 1);
+    }
+
+    #[test]
+    fn test_subgraph_multiword_title_full_pipeline() {
+        let parser = FlowchartParser::new();
+        let mut database = FlowchartDatabase::new();
+
+        parser
+            .parse(
+                "graph TB\nsubgraph My Fancy Group\n    a1-->a2\nend",
+                &mut database,
+            )
+            .unwrap();
+
+        let sg = database.get_subgraph("subgraph_0").unwrap();
+        assert_eq!(sg.title, "My Fancy Group");
+    }
+
+    #[test]
+    fn test_subgraph_direction_statement_ignored() {
+        let parser = FlowchartParser::new();
+        let mut database = FlowchartDatabase::new();
+
+        parser
+            .parse(
+                "flowchart LR\nsubgraph TOP\n  direction TB\n  i1-->f1\nend",
+                &mut database,
+            )
+            .unwrap();
+
+        assert_eq!(database.subgraph_count(), 1);
+        assert_eq!(database.edge_count(), 1);
+        assert!(database.has_node("i1"));
+        assert!(database.has_node("f1"));
     }
 
     #[test]
@@ -749,6 +994,9 @@ mod tests {
             ("graph RL", Direction::RightLeft),
             ("flowchart TD", Direction::TopDown),
             ("flowchart LR", Direction::LeftRight),
+            ("flowchart-elk TD", Direction::TopDown),
+            ("graph >", Direction::LeftRight),
+            ("graph v", Direction::TopDown),
         ];
 
         for (header, expected_dir) in directions {
@@ -771,7 +1019,7 @@ mod tests {
 
         let input = r#"graph TD
             A --> B
-            This is not valid syntax
+            !!!! not/valid/syntax [
             C --> D"#;
 
         // Should parse valid statements and skip invalid ones
