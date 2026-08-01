@@ -83,6 +83,11 @@ impl GanttRenderer {
         let render_span = span!(Level::INFO, "render_gantt", task_count = db.tasks.len());
         let _enter = render_span.enter();
 
+        // Config-only input (no tasks): mermaid renders an empty chart
+        if db.tasks.is_empty() {
+            return db.title.clone().unwrap_or_default();
+        }
+
         let g = glyphs(self.config.style);
 
         // --- Row model: section headers interleaved with tasks ---

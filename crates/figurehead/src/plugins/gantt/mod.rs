@@ -85,7 +85,18 @@ mod tests {
     #[test]
     fn process_reports_errors() {
         assert!(GanttPipeline
-            .process("gantt\n title only", &RenderConfig::default())
+            .process("pie\n \"a\": 1", &RenderConfig::default())
             .is_err());
+    }
+
+    #[test]
+    fn process_config_only_renders_empty_chart() {
+        let out = GanttPipeline
+            .process(
+                "gantt\n  tickInterval 1week\n  weekday monday\n",
+                &RenderConfig::default(),
+            )
+            .unwrap();
+        assert!(out.is_empty());
     }
 }

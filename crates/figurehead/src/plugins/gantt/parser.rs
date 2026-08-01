@@ -28,8 +28,6 @@ pub enum GanttError {
     Syntax { line: usize, message: String },
     #[error("missing `gantt` header")]
     MissingHeader,
-    #[error("gantt has no tasks")]
-    NoTasks,
     #[error("gantt schedule error: {message}")]
     Schedule { message: String },
 }
@@ -159,9 +157,6 @@ impl GanttParser {
 
         if !seen_header {
             return Err(GanttError::MissingHeader);
-        }
-        if state.tasks.is_empty() {
-            return Err(GanttError::NoTasks);
         }
 
         let excludes = state.build_excludes();
@@ -858,11 +853,11 @@ mod tests {
     }
 
     #[test]
-    fn no_tasks_errors() {
-        let err = GanttParser::new()
-            .parse("gantt\n title Empty\n")
-            .unwrap_err();
-        assert!(matches!(err, GanttError::NoTasks));
+    fn no_tasks_is_empty_chart() {
+        // mermaid renders an empty chart for config-only gantt input
+        let db = GanttParser::new().parse("gantt\n title Empty\n").unwrap();
+        assert!(db.tasks.is_empty());
+        assert_eq!(db.title.as_deref(), Some("Empty"));
     }
 
     #[test]
