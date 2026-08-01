@@ -364,6 +364,14 @@ pub enum NodeShape {
     Trapezoid,
     /// Terminal state: `[*]` in state diagrams (start/end)
     Terminal,
+    /// Stadium (pill): `A([label])`
+    Stadium,
+    /// Double circle: `A(((label)))`
+    DoubleCircle,
+    /// Parallelogram alt (lean-left): `A[\label\]`
+    ParallelogramAlt,
+    /// Trapezoid alt (inverted): `A[\label/]`
+    TrapezoidAlt,
 }
 
 impl fmt::Display for NodeShape {
@@ -380,6 +388,10 @@ impl fmt::Display for NodeShape {
             NodeShape::Parallelogram => write!(f, "parallelogram"),
             NodeShape::Trapezoid => write!(f, "trapezoid"),
             NodeShape::Terminal => write!(f, "terminal"),
+            NodeShape::Stadium => write!(f, "stadium"),
+            NodeShape::DoubleCircle => write!(f, "double-circle"),
+            NodeShape::ParallelogramAlt => write!(f, "parallelogram-alt"),
+            NodeShape::TrapezoidAlt => write!(f, "trapezoid-alt"),
         }
     }
 }
@@ -406,10 +418,20 @@ pub enum EdgeType {
     OpenArrow,
     /// Cross end: `--x`
     CrossArrow,
+    /// Bidirectional arrow: `<-->`
+    BiArrow,
+    /// Bidirectional dotted arrow: `<-.->`
+    BiDottedArrow,
+    /// Bidirectional thick arrow: `<==>`
+    BiThickArrow,
+    /// Circle heads on both ends: `o--o`
+    BiOpenArrow,
+    /// Cross heads on both ends: `x--x`
+    BiCrossArrow,
 }
 
 impl EdgeType {
-    /// Returns true if this edge type has an arrowhead
+    /// Returns true if this edge type has an arrowhead at the target end
     pub fn has_arrow(&self) -> bool {
         matches!(
             self,
@@ -418,17 +440,40 @@ impl EdgeType {
                 | EdgeType::ThickArrow
                 | EdgeType::OpenArrow
                 | EdgeType::CrossArrow
+                | EdgeType::BiArrow
+                | EdgeType::BiDottedArrow
+                | EdgeType::BiThickArrow
+                | EdgeType::BiOpenArrow
+                | EdgeType::BiCrossArrow
+        )
+    }
+
+    /// Returns true if this edge type has a head at the source end too
+    pub fn is_bidirectional(&self) -> bool {
+        matches!(
+            self,
+            EdgeType::BiArrow
+                | EdgeType::BiDottedArrow
+                | EdgeType::BiThickArrow
+                | EdgeType::BiOpenArrow
+                | EdgeType::BiCrossArrow
         )
     }
 
     /// Returns true if this edge type uses dotted lines
     pub fn is_dotted(&self) -> bool {
-        matches!(self, EdgeType::DottedArrow | EdgeType::DottedLine)
+        matches!(
+            self,
+            EdgeType::DottedArrow | EdgeType::DottedLine | EdgeType::BiDottedArrow
+        )
     }
 
     /// Returns true if this edge type uses thick lines
     pub fn is_thick(&self) -> bool {
-        matches!(self, EdgeType::ThickArrow | EdgeType::ThickLine)
+        matches!(
+            self,
+            EdgeType::ThickArrow | EdgeType::ThickLine | EdgeType::BiThickArrow
+        )
     }
 }
 
@@ -444,6 +489,11 @@ impl fmt::Display for EdgeType {
             EdgeType::Invisible => write!(f, "~~~"),
             EdgeType::OpenArrow => write!(f, "--o"),
             EdgeType::CrossArrow => write!(f, "--x"),
+            EdgeType::BiArrow => write!(f, "<-->"),
+            EdgeType::BiDottedArrow => write!(f, "<-.->"),
+            EdgeType::BiThickArrow => write!(f, "<==>"),
+            EdgeType::BiOpenArrow => write!(f, "o--o"),
+            EdgeType::BiCrossArrow => write!(f, "x--x"),
         }
     }
 }
