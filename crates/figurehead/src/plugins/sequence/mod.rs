@@ -15,7 +15,10 @@ mod layout;
 mod parser;
 mod renderer;
 
-pub use database::SequenceDatabase;
+pub use database::{
+    ArrowHead, ArrowType, BlockKind, LineStyle, Message, Note, NotePosition, Participant,
+    ParticipantBox, ParticipantKind, SequenceDatabase, SequenceItem,
+};
 pub use detector::SequenceDetector;
 pub use layout::{SequenceLayoutAlgorithm, SequenceLayoutResult};
 pub use parser::SequenceParser;
