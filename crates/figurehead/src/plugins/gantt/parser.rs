@@ -19,7 +19,7 @@ use super::database::{Excludes, GanttDatabase, Task, TaskTags, WeekendStart};
 use super::date::{add_months, DateFormat, MINUTES_PER_DAY};
 use chumsky::prelude::*;
 use thiserror::Error;
-use tracing::{debug, span, trace, Level};
+use tracing::{debug, span, trace, warn, Level};
 
 /// Errors produced while parsing gantt markup
 #[derive(Debug, Error)]
@@ -465,27 +465,68 @@ fn resolve_schedule(raw: &[RawTask], excludes: &Excludes) -> Result<Vec<Task>, G
     let n = raw.len();
     let mut times: Vec<Option<(i64, i64)>> = vec![None; n];
 
-    // Latest end among referenced ids; None = not yet resolvable
-    let lookup = |ids: &[String],
-                  times: &[Option<(i64, i64)>],
-                  line: usize|
-     -> Result<Option<Vec<(i64, i64)>>, GanttError> {
-        let mut found = Vec::new();
-        for id in ids {
-            match raw.iter().position(|t| &t.id == id) {
-                Some(pos) => match times[pos] {
-                    Some(t) => found.push(t),
-                    None => return Ok(None), // wait for dependency
-                },
-                None => {
-                    return Err(GanttError::Schedule {
-                        message: format!("line {line}: unknown task id `{id}`"),
-                    })
+    // Mermaid ignores `after`/`until` ids that don't match any task (with a
+    // console warning) rather than erroring. Drop unknown ids up front so the
+    // fixpoint loop only ever sees resolvable references; an emptied id list
+    // is the marker for "no known reference, use the fallback anchor".
+    let known = |id: &str| raw.iter().any(|t| t.id == id);
+    let filter_ids = |ids: &[String], line: usize| -> Vec<String> {
+        ids.iter()
+            .filter(|id| {
+                let is_known = known(id);
+                if !is_known {
+                    warn!(
+                        line,
+                        task_id = %id,
+                        "unknown task id in `after`/`until`; ignoring reference like mermaid"
+                    );
                 }
-            }
-        }
-        Ok(Some(found))
+                is_known
+            })
+            .cloned()
+            .collect()
     };
+    let starts: Vec<StartSpec> = raw
+        .iter()
+        .map(|t| match &t.start {
+            StartSpec::After(ids) => StartSpec::After(filter_ids(ids, t.line)),
+            other => other.clone(),
+        })
+        .collect();
+    let ends: Vec<EndSpec> = raw
+        .iter()
+        .map(|t| match &t.end {
+            EndSpec::Until(ids) => EndSpec::Until(filter_ids(ids, t.line)),
+            other => other.clone(),
+        })
+        .collect();
+
+    // Latest end among referenced ids; None = not yet resolvable
+    let lookup = |ids: &[String], times: &[Option<(i64, i64)>]| -> Option<Vec<(i64, i64)>> {
+        ids.iter()
+            .map(|id| {
+                let pos = raw.iter().position(|t| &t.id == id)?;
+                times[pos]
+            })
+            .collect()
+    };
+
+    // Deviation from mermaid: upstream anchors an `after`/`until` with no
+    // known ids at "today" (Date.now truncated to midnight), which would make
+    // output depend on the wall clock. For deterministic output we anchor at
+    // the latest end among already-resolved tasks instead (epoch 0 when no
+    // task has resolved yet).
+    let fallback_anchor = |times: &[Option<(i64, i64)>]| {
+        times
+            .iter()
+            .flatten()
+            .map(|&(_, end)| end)
+            .max()
+            .unwrap_or(0)
+    };
+    // Fallback resolution is deferred until nothing else can progress, so the
+    // anchor reflects every task end that is independently resolvable.
+    let mut allow_fallback = false;
 
     loop {
         let mut progress = false;
@@ -495,7 +536,7 @@ fn resolve_schedule(raw: &[RawTask], excludes: &Excludes) -> Result<Vec<Task>, G
             }
             let task = &raw[i];
 
-            let start = match &task.start {
+            let start = match &starts[i] {
                 StartSpec::Date(minutes) => Some(*minutes),
                 StartSpec::PrevEnd => {
                     if i == 0 {
@@ -508,15 +549,21 @@ fn resolve_schedule(raw: &[RawTask], excludes: &Excludes) -> Result<Vec<Task>, G
                     }
                     times[i - 1].map(|(_, end)| end)
                 }
-                StartSpec::After(ids) => lookup(ids, &times, task.line)?
+                StartSpec::After(ids) if ids.is_empty() => {
+                    allow_fallback.then(|| fallback_anchor(&times))
+                }
+                StartSpec::After(ids) => lookup(ids, &times)
                     .map(|deps| deps.iter().map(|&(_, end)| end).max().unwrap_or(0)),
             };
             let Some(start) = start else { continue };
 
-            let end = match &task.end {
+            let end = match &ends[i] {
                 EndSpec::Date(minutes) => Some(*minutes),
                 EndSpec::Duration(value, unit) => Some(add_duration(start, *value, *unit)),
-                EndSpec::Until(ids) => lookup(ids, &times, task.line)?
+                EndSpec::Until(ids) if ids.is_empty() => {
+                    allow_fallback.then(|| fallback_anchor(&times))
+                }
+                EndSpec::Until(ids) => lookup(ids, &times)
                     .map(|deps| deps.iter().map(|&(s, _)| s).min().unwrap_or(start)),
             };
             let Some(mut end) = end else { continue };
@@ -526,7 +573,7 @@ fn resolve_schedule(raw: &[RawTask], excludes: &Excludes) -> Result<Vec<Task>, G
             }
             // Excluded days push duration-derived ends to the right
             // (upstream checkTaskDates/fixTaskDates, day granularity)
-            if !excludes.is_empty() && matches!(task.end, EndSpec::Duration(..)) {
+            if !excludes.is_empty() && matches!(ends[i], EndSpec::Duration(..)) {
                 let mut cursor = start + MINUTES_PER_DAY;
                 while cursor <= end {
                     if excludes.is_minute_excluded(cursor) {
@@ -543,18 +590,31 @@ fn resolve_schedule(raw: &[RawTask], excludes: &Excludes) -> Result<Vec<Task>, G
             break;
         }
         if !progress {
-            let stuck: Vec<&str> = raw
-                .iter()
-                .zip(&times)
-                .filter(|(_, t)| t.is_none())
-                .map(|(t, _)| t.name.as_str())
-                .collect();
-            return Err(GanttError::Schedule {
-                message: format!(
-                    "circular or unresolvable task dependencies involving: {}",
-                    stuck.join(", ")
-                ),
+            // Nothing resolved this pass. If an unresolved task is blocked
+            // only on a fallback anchor, allow fallback resolution and retry
+            // once; otherwise (or if fallback already failed) it's circular.
+            let fallback_possible = (0..n).any(|i| {
+                times[i].is_none()
+                    && (matches!(&starts[i], StartSpec::After(ids) if ids.is_empty())
+                        || matches!(&ends[i], EndSpec::Until(ids) if ids.is_empty()))
             });
+            if allow_fallback || !fallback_possible {
+                let stuck: Vec<&str> = raw
+                    .iter()
+                    .zip(&times)
+                    .filter(|(_, t)| t.is_none())
+                    .map(|(t, _)| t.name.as_str())
+                    .collect();
+                return Err(GanttError::Schedule {
+                    message: format!(
+                        "circular or unresolvable task dependencies involving: {}",
+                        stuck.join(", ")
+                    ),
+                });
+            }
+            allow_fallback = true;
+        } else {
+            allow_fallback = false;
         }
     }
 
@@ -828,11 +888,43 @@ mod tests {
     }
 
     #[test]
-    fn unknown_after_id_errors() {
-        let err = GanttParser::new()
-            .parse("gantt\n a :after nope, 1d\n")
-            .unwrap_err();
-        assert!(matches!(err, GanttError::Schedule { .. }));
+    fn unknown_after_id_warns_and_falls_back() {
+        // mermaid ignores unknown ids and falls back instead of erroring;
+        // we anchor the fallback at the latest known task end for determinism
+        let db =
+            parse("gantt\n dateFormat YYYY-MM-DD\n a :a1, 2014-01-01, 2d\n b :after nope, 1d\n");
+        assert_eq!(db.tasks.len(), 2);
+        assert_eq!(db.tasks[1].start_minutes, db.tasks[0].end_minutes);
+        assert_eq!(
+            db.tasks[1].end_minutes - db.tasks[1].start_minutes,
+            MINUTES_PER_DAY
+        );
+    }
+
+    #[test]
+    fn unknown_after_id_with_no_known_tasks_anchors_at_epoch() {
+        // no known task ends exist, so the deterministic fallback anchor is 0
+        let db = parse("gantt\n a :after nope, 1d\n");
+        assert_eq!(db.tasks.len(), 1);
+        assert_eq!(db.tasks[0].start_minutes, 0);
+        assert_eq!(db.tasks[0].end_minutes, MINUTES_PER_DAY);
+    }
+
+    #[test]
+    fn after_mixes_known_and_unknown_ids() {
+        // mermaid skips unknown ids and uses the latest end among known ones
+        let db =
+            parse("gantt\n dateFormat YYYY-MM-DD\n a :a1, 2014-01-01, 2d\n b :after a1 nope, 1d\n");
+        assert_eq!(db.tasks[1].start_minutes, db.tasks[0].end_minutes);
+    }
+
+    #[test]
+    fn unknown_until_id_warns_and_falls_back() {
+        let db = parse(
+            "gantt\n dateFormat YYYY-MM-DD\n a :a1, 2014-01-01, 2d\n b :2014-01-01, until nope\n",
+        );
+        // fallback anchor = latest known end (a's end)
+        assert_eq!(db.tasks[1].end_minutes, db.tasks[0].end_minutes);
     }
 
     #[test]

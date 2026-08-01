@@ -136,3 +136,18 @@ Tested in:
 
 - Ensure `wasm-pack` is up to date: `cargo install --force wasm-pack`
 - Check Rust toolchain: `rustup target add wasm32-unknown-unknown`
+
+## Keeping the WASM Build Green
+
+The `src/wasm.rs` bindings are `#[cfg(target_arch = "wasm32")]`, so a normal
+`cargo build`/`cargo test` never compiles them. Verify the WASM target
+explicitly after changing `src/wasm.rs`, core, or plugin code:
+
+```bash
+cargo check --target wasm32-unknown-unknown -p figurehead
+```
+
+Gotcha: inside these `wasm_bindgen` functions, closures over parse errors need
+explicit types (e.g. `.map_err(|e: String| JsValue::from_str(&e))`). Leaving
+the closure argument untyped can make inference resolve it to unsized `str`
+and break only the WASM target — which regular CI would not catch.
