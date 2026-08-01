@@ -1,0 +1,420 @@
+//! Integration tests for the er (entity-relationship) diagram plugin
+//!
+//! Exercises real examples from the mermaid documentation
+//! (packages/mermaid/src/docs/syntax/entityRelationshipDiagram.md) through
+//! the full DiagramPipeline (parse → layout → render).
+
+use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
+use figurehead::plugins::er::ErPipeline;
+
+fn render(input: &str) -> String {
+    ErPipeline
+        .process(input, &RenderConfig::default())
+        .unwrap_or_else(|e| panic!("failed to render:\n{}\nerror: {}", input, e))
+}
+
+fn render_with_style(input: &str, style: CharacterSet) -> String {
+    let config = RenderConfig {
+        style,
+        ..Default::default()
+    };
+    ErPipeline
+        .process(input, &config)
+        .unwrap_or_else(|e| panic!("failed to render:\n{}\nerror: {}", input, e))
+}
+
+// ---------------------------------------------------------------------------
+// Detection
+// ---------------------------------------------------------------------------
+
+#[test]
+fn detects_er_diagram_header() {
+    assert!(ErPipeline.confidence("erDiagram\n  A ||--o{ B : has") > 0.5);
+    assert!(ErPipeline.confidence("  erDiagram") > 0.5);
+    assert_eq!(ErPipeline.confidence("flowchart LR\n A-->B"), 0.0);
+    assert_eq!(ErPipeline.confidence("classDiagram\n A"), 0.0);
+}
+
+// ---------------------------------------------------------------------------
+// Doc examples
+// ---------------------------------------------------------------------------
+
+#[test]
+fn doc_example_order() {
+    // First example in the mermaid docs (with frontmatter title)
+    let input = r#"---
+title: Order example
+---
+erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ LINE-ITEM : contains
+    CUSTOMER }|..|{ DELIVERY-ADDRESS : uses
+"#;
+    let out = render(input);
+    for needle in [
+        "CUSTOMER",
+        "ORDER",
+        "LINE-ITEM",
+        "DELIVERY-ADDRESS",
+        "places",
+        "contains",
+        "uses",
+    ] {
+        assert!(out.contains(needle), "missing {:?} in:\n{}", needle, out);
+    }
+    // Cardinality text markers
+    assert!(out.contains("0..N"), "missing 0..N marker in:\n{}", out);
+    assert!(out.contains("1..N"), "missing 1..N marker in:\n{}", out);
+    // Non-identifying relationship renders dashed
+    assert!(
+        out.contains('┆') || out.contains('╌'),
+        "missing dashed line for non-identifying relationship in:\n{}",
+        out
+    );
+}
+
+#[test]
+fn doc_example_attributes() {
+    let input = r#"erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    CUSTOMER {
+        string name
+        string custNumber
+        string sector
+    }
+    ORDER ||--|{ LINE-ITEM : contains
+    ORDER {
+        int orderNumber
+        string deliveryAddress
+    }
+    LINE-ITEM {
+        string productCode
+        int quantity
+        float pricePerUnit
+    }
+"#;
+    let out = render(input);
+    for needle in [
+        "string name",
+        "string custNumber",
+        "int",
+        "orderNumber",
+        "float",
+        "pricePerUnit",
+    ] {
+        assert!(out.contains(needle), "missing {:?} in:\n{}", needle, out);
+    }
+    // Attribute rows live inside boxes: header separator present
+    assert!(out.contains('├'));
+}
+
+#[test]
+fn doc_example_keys_and_comments() {
+    let input = r#"erDiagram
+    CAR ||--o{ NAMED-DRIVER : allows
+    CAR {
+        string registrationNumber PK
+        string make
+        string model
+        string[] parts
+    }
+    PERSON ||--o{ NAMED-DRIVER : is
+    PERSON {
+        string driversLicense PK "The license #"
+        string(99) firstName "Only 99 characters are allowed"
+        string lastName
+        string phone UK
+        int age
+    }
+    NAMED-DRIVER {
+        string carRegistrationNumber PK, FK
+        string driverLicence PK, FK
+    }
+    MANUFACTURER only one to zero or more CAR : makes
+"#;
+    let out = render(input);
+    assert!(out.contains("registrationNumber PK"), "{}", out);
+    assert!(out.contains("PK,FK"), "{}", out);
+    assert!(out.contains("UK"), "{}", out);
+    assert!(out.contains("\"The license #\""), "{}", out);
+    assert!(out.contains("string[]"), "{}", out);
+    assert!(out.contains("string(99)"), "{}", out);
+    assert!(out.contains("MANUFACTURER"), "{}", out);
+    assert!(out.contains("makes"), "{}", out);
+}
+
+#[test]
+fn doc_example_entity_aliases() {
+    let input = r#"erDiagram
+    p[Person] {
+        string firstName
+        string lastName
+    }
+    a["Customer Account"] {
+        string email
+    }
+    p ||--o| a : has
+"#;
+    let out = render(input);
+    // Aliases are displayed instead of ids
+    assert!(out.contains("Person"), "{}", out);
+    assert!(out.contains("Customer Account"), "{}", out);
+    assert!(out.contains("has"), "{}", out);
+    assert!(out.contains("0..1"), "missing zero-or-one marker:\n{}", out);
+}
+
+#[test]
+fn doc_example_word_alias_cardinalities() {
+    let input = r#"erDiagram
+    CAR 1 to zero or more NAMED-DRIVER : allows
+    PERSON many(0) optionally to 0+ NAMED-DRIVER : is
+"#;
+    let out = render(input);
+    assert!(out.contains("CAR"), "{}", out);
+    assert!(out.contains("PERSON"), "{}", out);
+    assert!(out.contains("NAMED-DRIVER"), "{}", out);
+    assert!(out.contains("0..N"), "{}", out);
+    // "optionally to" renders dashed
+    assert!(out.contains('┆') || out.contains('╌'), "{}", out);
+}
+
+#[test]
+fn doc_example_unicode_and_markdown_entities() {
+    let out = render("erDiagram\n    \"This ❤ Unicode\"\n");
+    assert!(out.contains("This ❤ Unicode"), "{}", out);
+
+    let out = render("erDiagram\n    \"This **is** _Markdown_\"\n");
+    assert!(out.contains("This **is** _Markdown_"), "{}", out);
+}
+
+// ---------------------------------------------------------------------------
+// Directions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn direction_tb_stacks_vertically() {
+    let out = render("erDiagram\n  direction TB\n  A9X ||--o{ B7Y : has\n");
+    let lines: Vec<&str> = out.lines().collect();
+    let a_line = lines.iter().position(|l| l.contains("A9X")).unwrap();
+    let b_line = lines.iter().position(|l| l.contains("B7Y")).unwrap();
+    assert!(a_line < b_line, "A should be above B in TB:\n{}", out);
+}
+
+#[test]
+fn direction_bt_reverses() {
+    let out = render("erDiagram\n  direction BT\n  A9X ||--o{ B7Y : has\n");
+    let lines: Vec<&str> = out.lines().collect();
+    let a_line = lines.iter().position(|l| l.contains("A9X")).unwrap();
+    let b_line = lines.iter().position(|l| l.contains("B7Y")).unwrap();
+    assert!(a_line > b_line, "A should be below B in BT:\n{}", out);
+}
+
+#[test]
+fn direction_lr_places_side_by_side() {
+    let out = render("erDiagram\n  direction LR\n  A9X ||--o{ B7Y : has\n");
+    let a_col = out
+        .lines()
+        .find(|l| l.contains("A9X"))
+        .map(|l| l.find("A9X").unwrap())
+        .unwrap();
+    let b_col = out
+        .lines()
+        .find(|l| l.contains("B7Y"))
+        .map(|l| l.find("B7Y").unwrap())
+        .unwrap();
+    assert!(a_col < b_col, "A should be left of B in LR:\n{}", out);
+}
+
+#[test]
+fn direction_rl_reverses_columns() {
+    let out = render("erDiagram\n  direction RL\n  A9X ||--o{ B7Y : has\n");
+    let a_col = out
+        .lines()
+        .find(|l| l.contains("A9X"))
+        .map(|l| l.find("A9X").unwrap())
+        .unwrap();
+    let b_col = out
+        .lines()
+        .find(|l| l.contains("B7Y"))
+        .map(|l| l.find("B7Y").unwrap())
+        .unwrap();
+    assert!(a_col > b_col, "A should be right of B in RL:\n{}", out);
+}
+
+// ---------------------------------------------------------------------------
+// Character sets
+// ---------------------------------------------------------------------------
+
+#[test]
+fn ascii_mode_has_no_unicode() {
+    let input = "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  CUSTOMER }|..|{ ADDRESS : uses\n";
+    let out = render_with_style(input, CharacterSet::Ascii);
+    assert!(out.is_ascii(), "ascii output contains unicode:\n{}", out);
+    assert!(out.contains('+'));
+    assert!(out.contains('|'));
+}
+
+#[test]
+fn unicode_mode_uses_box_drawing() {
+    let out = render_with_style("erDiagram\n  A ||--o{ B : has\n", CharacterSet::Unicode);
+    assert!(out.contains('┌'));
+    assert!(out.contains('│'));
+}
+
+// ---------------------------------------------------------------------------
+// Graceful ignoring of style/accessibility statements
+// ---------------------------------------------------------------------------
+
+#[test]
+fn style_statements_are_ignored_gracefully() {
+    let input = r#"erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    style CUSTOMER fill:#f9f,stroke:#333
+    classDef important fill:#f96
+    class ORDER important
+    ORDER:::important ||--|{ LINE-ITEM : contains
+"#;
+    let out = render(input);
+    assert!(out.contains("CUSTOMER"));
+    assert!(out.contains("ORDER"));
+    assert!(out.contains("LINE-ITEM"));
+    assert!(!out.contains("important"), "class names must not render");
+    assert!(!out.contains("fill"), "styles must not render");
+}
+
+#[test]
+fn accessibility_statements_are_ignored() {
+    let input = "erDiagram\n  accTitle: My title\n  accDescr: My description\n  accDescr {\n    multiline\n    description\n  }\n  title Also a title\n  A ||--|| B : linked\n";
+    let out = render(input);
+    assert!(out.contains("linked"));
+    assert!(!out.contains("My title"));
+    assert!(!out.contains("multiline"));
+}
+
+// ---------------------------------------------------------------------------
+// Preprocessing robustness
+// ---------------------------------------------------------------------------
+
+#[test]
+fn tolerates_comments_blank_lines_crlf_and_indentation() {
+    let input = "erDiagram\r\n%% top comment\r\n\r\n    CUSTOMER ||--o{ ORDER : places\r\n  %% another comment\r\n\tORDER ||--|{ ITEM : contains\r\n";
+    let out = render(input);
+    assert!(out.contains("CUSTOMER"));
+    assert!(out.contains("ITEM"));
+}
+
+#[test]
+fn tolerates_frontmatter() {
+    let input = "---\ntitle: X\nconfig:\n  theme: forest\n---\nerDiagram\n  A ||--|| B : x\n";
+    let out = render(input);
+    assert!(out.contains('A'));
+    assert!(!out.contains("forest"));
+}
+
+#[test]
+fn unknown_statements_are_skipped_not_fatal() {
+    let input = "erDiagram\n  A ||--o{ B : has\n  <<<garbage that is not a statement>>>\n";
+    let out = render(input);
+    assert!(out.contains('A'));
+    assert!(out.contains('B'));
+}
+
+// ---------------------------------------------------------------------------
+// Structural edge cases
+// ---------------------------------------------------------------------------
+
+#[test]
+fn entity_only_diagram() {
+    let out = render("erDiagram\n  CUSTOMER\n");
+    assert!(out.contains("CUSTOMER"));
+}
+
+#[test]
+fn multiple_root_entities_share_row() {
+    let out = render("erDiagram\n  A1E ||--o{ C3E : x\n  B2E ||--o{ C3E : y\n");
+    let lines: Vec<&str> = out.lines().collect();
+    let a_line = lines.iter().position(|l| l.contains("A1E")).unwrap();
+    let b_line = lines.iter().position(|l| l.contains("B2E")).unwrap();
+    assert_eq!(a_line, b_line, "roots should share a row:\n{}", out);
+}
+
+#[test]
+fn long_edge_spanning_layers() {
+    let input = "erDiagram\n  A9 ||--o{ B9 : ab\n  B9 ||--o{ C9 : bc\n  A9 ||--o{ C9 : ac\n";
+    let out = render(input);
+    for needle in ["A9", "B9", "C9", "ab", "bc", "ac"] {
+        assert!(out.contains(needle), "missing {:?}:\n{}", needle, out);
+    }
+}
+
+#[test]
+fn cyclic_relationships_terminate() {
+    let input = "erDiagram\n  A ||--o{ B : x\n  B ||--o{ A : y\n";
+    let out = render(input);
+    assert!(out.contains('A'));
+    assert!(out.contains('B'));
+}
+
+#[test]
+fn self_relationship_does_not_crash() {
+    let out = render("erDiagram\n  EMPLOYEE ||--o{ EMPLOYEE : manages\n");
+    assert!(out.contains("EMPLOYEE"));
+}
+
+#[test]
+fn duplicate_entity_declarations_merge() {
+    let input = "erDiagram\n  CUSTOMER ||--o{ ORDER : places\n  CUSTOMER {\n    string name\n  }\n  CUSTOMER {\n    int id\n  }\n";
+    let out = render(input);
+    // Only one CUSTOMER box with both attributes
+    assert_eq!(out.matches("CUSTOMER").count(), 1, "{}", out);
+    assert!(out.contains("string name"), "{}", out);
+    assert!(out.contains("int"), "{}", out);
+}
+
+#[test]
+fn all_cardinality_pairs_render_expected_markers() {
+    let cases = [
+        ("A ||--|| B : r", "1", "1"),
+        ("A |o--o| B : r", "0..1", "0..1"),
+        ("A }o--o{ B : r", "0..N", "0..N"),
+        ("A }|--|{ B : r", "1..N", "1..N"),
+    ];
+    for (stmt, m1, m2) in cases {
+        let out = render(&format!("erDiagram\n  {}\n", stmt));
+        assert!(
+            out.contains(m1),
+            "missing {:?} for {:?}:\n{}",
+            m1,
+            stmt,
+            out
+        );
+        assert!(
+            out.contains(m2),
+            "missing {:?} for {:?}:\n{}",
+            m2,
+            stmt,
+            out
+        );
+    }
+}
+
+#[test]
+fn hyphenated_and_numeric_entity_names() {
+    let out = render("erDiagram\n  LINE-ITEM ||--|| ORDER2 : of\n");
+    assert!(out.contains("LINE-ITEM"));
+    assert!(out.contains("ORDER2"));
+}
+
+#[test]
+fn quoted_entity_names_with_spaces_in_relationships() {
+    let out = render("erDiagram\n  \"Big Customer\" ||--o{ \"Small Order\" : places\n");
+    assert!(out.contains("Big Customer"), "{}", out);
+    assert!(out.contains("Small Order"), "{}", out);
+}
+
+#[test]
+fn empty_diagram_errors() {
+    assert!(ErPipeline
+        .process("erDiagram\n", &RenderConfig::default())
+        .is_err());
+}
