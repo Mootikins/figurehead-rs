@@ -1,0 +1,20 @@
+requirementDiagram
+    requirement render_speed {
+        id: 1
+        text: render 1000-node diagrams under 100ms
+        risk: medium
+        verifymethod: test
+    }
+    functionalRequirement ascii_output {
+        id: 1.1
+        text: output must be valid ASCII or Unicode
+        risk: low
+        verifymethod: inspection
+    }
+    element renderer {
+        type: module
+        docref: src/plugins
+    }
+    renderer - satisfies -> render_speed
+    ascii_output - derives -> render_speed
+    renderer - verifies -> ascii_output

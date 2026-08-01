@@ -1,0 +1,15 @@
+gitGraph
+    commit id: "init"
+    commit id: "scaffold"
+    branch develop
+    checkout develop
+    commit id: "feature-api"
+    branch feature/ui
+    checkout feature/ui
+    commit id: "ui-draft"
+    commit id: "ui-polish"
+    checkout develop
+    merge feature/ui
+    checkout main
+    commit id: "hotfix" tag: "v1.0.1"
+    merge develop tag: "v1.1.0"

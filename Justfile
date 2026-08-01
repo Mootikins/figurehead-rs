@@ -38,6 +38,21 @@ snapshots-update:
 snapshots:
 	cargo test --test snapshots
 
+# Render every sample diagram to the terminal for visual inspection
+samples style="unicode":
+	@cargo build -q -p figurehead-cli
+	@for f in samples/*.mmd; do \
+	  printf '\n\033[1m=== %s ===\033[0m\n\n' "$f"; \
+	  ./target/debug/figurehead --log-level warn convert -i "$f" --style {{style}}; \
+	done
+
+# Render a single sample by name fragment, e.g. `just sample gantt`
+sample name style="unicode":
+	@cargo build -q -p figurehead-cli
+	@f=$(ls samples/*{{name}}*.mmd | head -1); \
+	printf '\n\033[1m=== %s ===\033[0m\n\n' "$f"; \
+	./target/debug/figurehead --log-level warn convert -i "$f" --style {{style}}
+
 # Release dry-run (patch/minor/major)
 release-dry level="patch":
 	cargo release {{level}}

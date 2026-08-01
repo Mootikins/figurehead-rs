@@ -1,0 +1,14 @@
+gantt
+    title Product Launch Plan
+    dateFormat YYYY-MM-DD
+    excludes weekends
+    section Design
+        Wireframes       : done, wf, 2026-01-05, 10d
+        Visual design    : active, vd, after wf, 12d
+    section Build
+        Backend API      : api, 2026-01-12, 20d
+        Frontend         : fe, after vd, 15d
+        Integration      : crit, int, after fe, 5d
+    section Launch
+        Beta test        : beta, after int, 10d
+        Release          : milestone, after beta, 0d

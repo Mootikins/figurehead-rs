@@ -1,0 +1,19 @@
+sequenceDiagram
+    autonumber
+    participant B as Browser
+    participant S as Server
+    participant D as Database
+    B->>S: GET /login
+    activate S
+    S-->>B: Login page
+    deactivate S
+    B->>+S: POST /login (credentials)
+    S->>+D: SELECT user
+    D-->>-S: user row
+    alt valid password
+        S-->>B: 302 Redirect /home
+    else invalid
+        S-->>B: 401 Unauthorized
+    end
+    deactivate S
+    Note over B,S: Session cookie set on success

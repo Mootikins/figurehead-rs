@@ -1,0 +1,19 @@
+erDiagram
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ LINE-ITEM : contains
+    PRODUCT ||--o{ LINE-ITEM : "ordered in"
+    CUSTOMER {
+        string name
+        string email PK
+        int loyaltyPoints
+    }
+    ORDER {
+        int orderNumber PK
+        date placedAt
+        string status
+    }
+    PRODUCT {
+        string sku PK
+        string title
+        float price
+    }

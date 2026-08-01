@@ -1,0 +1,14 @@
+flowchart TD
+    Start([Start]) --> Auth{Authenticated?}
+    Auth -->|Yes| Load[Load Dashboard]
+    Auth -->|No| Login[/Login Form/]
+    Login --> Validate{Valid?}
+    Validate -->|Yes| Load
+    Validate -->|No| Login
+    Load --> Fetch[(Database)]
+    subgraph Backend
+        Fetch --> Cache[[Cache Layer]]
+        Cache --> API{{API Gateway}}
+    end
+    API --> Render[Render Page]
+    Render --> End([Done])

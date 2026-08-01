@@ -1,0 +1,24 @@
+classDiagram
+    class Animal {
+        <<abstract>>
+        +String name
+        -int age
+        +eat()
+        +speak()* String
+    }
+    class Dog {
+        +String breed
+        +speak() String
+        +fetch()
+    }
+    class Cat {
+        +bool indoor
+        +speak() String
+    }
+    class Owner {
+        +String name
+        +adopt(Animal a)
+    }
+    Animal <|-- Dog
+    Animal <|-- Cat
+    Owner "1" o-- "0..*" Animal : owns

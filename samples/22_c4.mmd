@@ -1,0 +1,9 @@
+C4Context
+    title System Context diagram for Internet Banking System
+    Person(customer, "Banking Customer", "A customer of the bank.")
+    System(banking, "Internet Banking System", "Allows customers to view account information.")
+    System_Ext(email, "E-mail System", "The internal e-mail system.")
+    System_Ext(mainframe, "Mainframe Banking System", "Stores core banking information.")
+    Rel(customer, banking, "Uses")
+    Rel(banking, email, "Sends e-mails", "SMTP")
+    Rel(banking, mainframe, "Reads and writes", "XML/HTTPS")
