@@ -372,25 +372,55 @@ impl FigureheadApp {
             eprintln!("Listing supported diagram types");
         }
 
+        const TYPES: &[(&str, &str)] = &[
+            ("architecture", "Architecture diagrams (architecture-beta)"),
+            ("block", "Block diagrams (block-beta)"),
+            (
+                "c4",
+                "C4 diagrams (Context/Container/Component/Dynamic/Deployment)",
+            ),
+            ("class", "Class diagrams with relationships"),
+            ("er", "Entity-relationship diagrams"),
+            (
+                "flowchart",
+                "Flowchart diagrams with nodes, edges, and subgraphs",
+            ),
+            ("gantt", "Gantt charts"),
+            ("gitgraph", "Git commit graphs with branch lanes"),
+            ("info", "Version info"),
+            ("journey", "User journey diagrams"),
+            ("kanban", "Kanban boards"),
+            ("mindmap", "Mind maps"),
+            ("packet", "Packet diagrams (RFC-style bit layouts)"),
+            ("pie", "Pie charts"),
+            ("quadrant", "Quadrant charts"),
+            ("radar", "Radar charts"),
+            ("requirement", "Requirement diagrams"),
+            ("sankey", "Sankey flow diagrams"),
+            ("sequence", "Sequence diagrams"),
+            ("state", "State diagrams with composite states"),
+            ("timeline", "Timelines"),
+            ("treemap", "Treemaps"),
+            ("xychart", "XY charts (bar and line)"),
+        ];
+
         if json {
-            // JSON output
             let types = serde_json::json!({
-                "supported_types": [
-                    {
-                        "name": "flowchart",
-                        "description": "Flowchart diagrams with nodes and edges",
-                        "status": "supported"
-                    }
-                ],
-                "total": 1
+                "supported_types": TYPES.iter().map(|(name, description)| serde_json::json!({
+                    "name": name,
+                    "description": description,
+                    "status": "supported"
+                })).collect::<Vec<_>>(),
+                "total": TYPES.len()
             });
             println!("{}", serde_json::to_string_pretty(&types)?);
         } else {
-            // Human-readable output
             println!("Supported diagram types:");
-            println!("  flowchart  - Flowchart diagrams with nodes and edges");
+            for (name, description) in TYPES {
+                println!("  {name:<13} - {description}");
+            }
             println!();
-            println!("Total: 1 diagram type supported");
+            println!("Total: {} diagram types supported", TYPES.len());
         }
 
         Ok(())

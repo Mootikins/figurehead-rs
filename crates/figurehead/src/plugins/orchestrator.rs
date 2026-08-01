@@ -107,15 +107,21 @@ impl Orchestrator {
                 config,
             )),
             gitgraph_parser: Some(crate::plugins::gitgraph::GitGraphParser::new()),
-            gitgraph_renderer: Some(crate::plugins::gitgraph::GitGraphRenderer::new()),
+            gitgraph_renderer: Some(crate::plugins::gitgraph::GitGraphRenderer::with_style(
+                config.style,
+            )),
             sequence_parser: Some(crate::plugins::sequence::SequenceParser::new()),
             sequence_renderer: Some(crate::plugins::sequence::SequenceRenderer::with_style(
                 config.style,
             )),
             class_parser: Some(crate::plugins::class::ClassParser::new()),
-            class_renderer: Some(crate::plugins::class::ClassRenderer::new()),
+            class_renderer: Some(crate::plugins::class::ClassRenderer::with_charset(
+                config.style,
+            )),
             state_parser: Some(crate::plugins::state::StateParser::new()),
-            state_renderer: Some(crate::plugins::state::StateRenderer::new()),
+            state_renderer: Some(crate::plugins::state::StateRenderer::with_style(
+                config.style,
+            )),
             pipelines: crate::plugins::default_pipelines(),
             render_config: config,
         }
@@ -173,6 +179,22 @@ impl Orchestrator {
 
     /// Detect diagram type on already-preprocessed text
     fn detect_diagram_type_preprocessed(&self, input: &str) -> Result<String> {
+        // Fast path: an explicit mermaid header keyword on the first content
+        // line is authoritative (mirrors mermaid's anchored detector regexes)
+        // and immune to keyword substrings elsewhere in the document.
+        if let Some(name) = route_by_header(input) {
+            let registered = self.detectors.contains_key(name)
+                || self.pipelines.iter().any(|p| p.name() == name);
+            if registered {
+                info!(detector = name, "Detected diagram type via header keyword");
+                return Ok(name.to_string());
+            }
+        }
+        self.detect_by_confidence(input)
+    }
+
+    /// Heuristic detection for inputs without an explicit header keyword
+    fn detect_by_confidence(&self, input: &str) -> Result<String> {
         let detect_span = span!(Level::INFO, "detect_diagram_type", input_len = input.len());
         let _enter = detect_span.enter();
 
@@ -534,6 +556,53 @@ impl Default for Orchestrator {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Map an explicit mermaid header keyword (first word of the first content
+/// line) to the registered diagram type name, if any.
+fn route_by_header(input: &str) -> Option<&'static str> {
+    let first_line = input
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("%%"))?;
+    let word = first_line
+        .split_whitespace()
+        .next()?
+        .trim_end_matches([';', ':']);
+    let route = if word.eq_ignore_ascii_case("graph")
+        || word.eq_ignore_ascii_case("flowchart")
+        || word.eq_ignore_ascii_case("flowchart-elk")
+    {
+        "flowchart"
+    } else if word.eq_ignore_ascii_case("gitgraph") {
+        "gitgraph"
+    } else {
+        match word {
+            "sequenceDiagram" => "sequence",
+            "classDiagram" | "classDiagram-v2" => "class",
+            "stateDiagram" | "stateDiagram-v2" => "state",
+            "erDiagram" => "er",
+            "pie" => "pie",
+            "gantt" => "gantt",
+            "journey" => "journey",
+            "timeline" => "timeline",
+            "kanban" => "kanban",
+            "mindmap" => "mindmap",
+            "quadrantChart" => "quadrant",
+            "xychart" | "xychart-beta" => "xychart",
+            "packet" | "packet-beta" => "packet",
+            "requirementDiagram" | "requirement" => "requirement",
+            "info" => "info",
+            "block" | "block-beta" => "block",
+            "architecture" | "architecture-beta" => "architecture",
+            "treemap" | "treemap-beta" => "treemap",
+            "sankey" | "sankey-beta" => "sankey",
+            "radar" | "radar-beta" => "radar",
+            "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => "c4",
+            _ => return None,
+        }
+    };
+    Some(route)
 }
 
 #[cfg(test)]

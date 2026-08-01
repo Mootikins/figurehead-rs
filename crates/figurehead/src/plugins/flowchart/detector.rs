@@ -135,12 +135,17 @@ impl Detector for FlowchartDetector {
             }
         }
 
-        // Penalty for competing diagram types or function-like syntax
-        if input.contains("classDiagram")
-            || input.contains("sequenceDiagram")
-            || input.contains("gantt")
-            || input.contains("pie")
-            || input.contains("journey")
+        // Penalty for competing diagram types or function-like syntax.
+        // Competing headers only count when they START a line — substring
+        // matches false-positive on ordinary words ("pie" in "copied").
+        let competing_header = input.lines().any(|line| {
+            let word = line.trim().split_whitespace().next().unwrap_or("");
+            matches!(
+                word,
+                "classDiagram" | "sequenceDiagram" | "gantt" | "pie" | "journey" | "erDiagram"
+            )
+        });
+        if competing_header
             || (input.contains("function") && input.contains("{") && input.contains("}"))
         {
             score = 0.0;

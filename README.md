@@ -53,17 +53,17 @@ For layout/rendering review targets, see `docs/ideal-output/`.
 ### CLI Usage
 
 ```bash
-# Basic conversion
-echo "graph TD\n    A --> B" | figurehead
+# Basic conversion (reads stdin with `-i -`)
+printf 'graph TD\n    A --> B\n' | figurehead convert -i -
 
 # Choose output character set (ascii|unicode|unicode-math|compact)
 figurehead convert --style ascii -i input.mmd
 
 # Output to file
-figurehead -i input.mmd -o output.txt
+figurehead convert -i input.mmd -o output.txt
 
-# Respect FIGUREHEAD_STYLE environment variable
-FIGUREHEAD_STYLE=compact figurehead convert -i input.mmd
+# List all supported diagram types
+figurehead types
 
 # Enable debug logging
 figurehead convert --log-level debug --log-format pretty -i input.mmd
@@ -75,27 +75,18 @@ FIGUREHEAD_LOG_LEVEL=debug FIGUREHEAD_LOG_FORMAT=json figurehead convert -i inpu
 ### Library Usage
 
 ```rust
-use figurehead::{plugins::flowchart::FlowchartDiagram, core::Diagram};
-
-// Create a flowchart diagram
-let diagram = FlowchartDiagram;
-
-// Create parser and database
-let mut parser = diagram.create_parser();
-let mut database = diagram.create_database();
-
-// Parse some markup
-parser.parse("graph TD\n    A --> B", &mut database)?;
-
-// Render to ASCII
-let renderer = diagram.create_renderer();
-let output = renderer.render(&database)?;
+// One call, any diagram type — detection included
+let output = figurehead::render("graph TD\n    A --> B")?;
 println!("{}", output);
+
+// Control the character set
+use figurehead::CharacterSet;
+let ascii = figurehead::render_with_style("graph LR; A-->B", CharacterSet::Ascii)?;
 ```
 
 ### Subgraph Support
 
-Figurehead supports single-level subgraphs to group related nodes:
+Figurehead supports subgraphs (including nested ones) to group related nodes:
 
 ```bash
 echo 'graph LR
@@ -114,9 +105,8 @@ Output:
             └────────────────┘
 ```
 
-**Limitations:**
-- Only single-level nesting is supported (nested subgraphs are flattened)
-- Subgraph borders may overlap if their nodes are not visually separated
+Nested subgraphs render as nested boxes, and edges may target subgraph ids
+to connect to the subgraph border.
 
 ## Logging
 

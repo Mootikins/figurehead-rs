@@ -139,11 +139,10 @@ fn test_gitgraph_detector_edge_cases() {
     assert!(!detector.detect(""));
     assert_eq!(detector.confidence(""), 0.0);
 
-    // Test with just commit keyword (needs branch/merge/checkout too)
+    // Bare git command words are prose, not a diagram: the gitGraph header
+    // is mandatory (matches mermaid detection semantics)
     assert!(!detector.detect("commit"));
-
-    // Test with commit and branch (should detect)
-    assert!(detector.detect("commit\n   branch develop"));
+    assert!(!detector.detect("commit\n   branch develop"));
 
     // Test with mixed case
     assert!(detector.detect("GITGRAPH"));
