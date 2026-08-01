@@ -45,6 +45,19 @@ pub struct StateNote {
     pub text: String,
 }
 
+/// Where a transition endpoint id resolves relative to a database level
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EndpointPlacement {
+    /// Declared in this database's own state list (or a scoped terminal)
+    Local,
+    /// Declared inside the nested tree of the named composite child
+    InComposite(String),
+    /// Declared inside the indexed concurrent region
+    InRegion(usize),
+    /// Not declared anywhere in this database's subtree
+    Unknown,
+}
+
 /// State diagram database using core NodeData and EdgeData
 #[derive(Debug, Default)]
 pub struct StateDatabase {
@@ -101,18 +114,62 @@ impl StateDatabase {
         Ok(())
     }
 
-    /// Ensure a state exists by id (public helper for standalone declarations)
+    /// Ensure a state exists by id (public helper for standalone declarations).
+    ///
+    /// Mermaid state ids are global and the first declaration wins placement,
+    /// so a reference to a state already declared anywhere in the nested tree
+    /// (e.g. inside a composite) must not create a duplicate at this level.
     pub fn ensure_state(&mut self, id: &str) -> Result<()> {
+        if self.subtree_contains(id) {
+            return Ok(());
+        }
         self.ensure_state_internal(id)
     }
 
-    /// Set (or create with) a description/label for a state
+    /// True when `id` is declared in this database's own state list or
+    /// anywhere in its nested tree (concurrent regions and composites)
+    fn subtree_contains(&self, id: &str) -> bool {
+        self.states.iter().any(|s| s.id == id)
+            || self.regions.iter().any(|r| r.subtree_contains(id))
+            || self.composites.values().any(|c| c.subtree_contains(id))
+    }
+
+    /// Mutable access to the database (this one or a nested one) whose own
+    /// state list declares `id`; `None` when `id` is undeclared in the
+    /// subtree
+    fn owning_db_mut(&mut self, id: &str) -> Option<&mut StateDatabase> {
+        if self.states.iter().any(|s| s.id == id) {
+            return Some(self);
+        }
+        if let Some(idx) = self.regions.iter().position(|r| r.subtree_contains(id)) {
+            return self.regions[idx].owning_db_mut(id);
+        }
+        let key = self
+            .composites
+            .iter()
+            .find(|(_, c)| c.subtree_contains(id))
+            .map(|(k, _)| k.clone());
+        if let Some(key) = key {
+            return self
+                .composites
+                .get_mut(&key)
+                .expect("composite key just found")
+                .owning_db_mut(id);
+        }
+        None
+    }
+
+    /// Set (or create with) a description/label for a state, resolving the
+    /// id against the full nested tree
     pub fn set_state_label(&mut self, id: &str, label: &str) -> Result<()> {
-        if let Some(state) = self.states.iter_mut().find(|s| s.id == id) {
-            state.label = label.to_string();
-        } else {
+        if !self.subtree_contains(id) {
             self.states
                 .push(NodeData::with_shape(id, label, NodeShape::Rectangle));
+            return Ok(());
+        }
+        let db = self.owning_db_mut(id).expect("state exists in subtree");
+        if let Some(state) = db.states.iter_mut().find(|s| s.id == id) {
+            state.label = label.to_string();
         }
         Ok(())
     }
@@ -158,17 +215,22 @@ impl StateDatabase {
             .merge(&style);
     }
 
-    /// Apply a named class to a state
+    /// Apply a named class to a state, resolving the id against the full
+    /// nested tree (a class applied outside a composite must land on the
+    /// nested state instead of creating a top-level duplicate)
     pub fn apply_class(&mut self, state_id: &str, class_name: &str) -> Result<()> {
-        self.ensure_state_internal(state_id)?;
-        let classes = self.state_classes.entry(state_id.to_string()).or_default();
+        if !self.subtree_contains(state_id) {
+            self.ensure_state_internal(state_id)?;
+        }
+        let db = self.owning_db_mut(state_id).expect("state ensured above");
+        let classes = db.state_classes.entry(state_id.to_string()).or_default();
         if !classes.iter().any(|c| c == class_name) {
             classes.push(class_name.to_string());
         }
         // Mirror onto the NodeData so downstream consumers (e.g. the CLI
         // colorizer) see classes the same way the flowchart plugin exposes
         // them
-        if let Some(node) = self.states.iter_mut().find(|s| s.id == state_id) {
+        if let Some(node) = db.states.iter_mut().find(|s| s.id == state_id) {
             if !node.classes.iter().any(|c| c == class_name) {
                 node.classes.push(class_name.to_string());
             }
@@ -176,15 +238,19 @@ impl StateDatabase {
         Ok(())
     }
 
-    /// Apply an inline style (from a `style` statement) to a state
+    /// Apply an inline style (from a `style` statement) to a state,
+    /// resolving the id against the full nested tree
     pub fn apply_inline_style(&mut self, state_id: &str, style: StyleDefinition) -> Result<()> {
-        self.ensure_state_internal(state_id)?;
-        self.inline_styles
+        if !self.subtree_contains(state_id) {
+            self.ensure_state_internal(state_id)?;
+        }
+        let db = self.owning_db_mut(state_id).expect("state ensured above");
+        db.inline_styles
             .entry(state_id.to_string())
             .or_default()
             .merge(&style);
         // Mirror onto the NodeData (flowchart-style exposure)
-        if let Some(node) = self.states.iter_mut().find(|s| s.id == state_id) {
+        if let Some(node) = db.states.iter_mut().find(|s| s.id == state_id) {
             node.inline_style
                 .get_or_insert_with(StyleDefinition::default)
                 .merge(&style);
@@ -289,7 +355,38 @@ impl StateDatabase {
         self.title.as_deref()
     }
 
-    /// Add a transition, handling [*] as start or end terminal
+    /// Where a transition endpoint lives relative to this database
+    fn locate_endpoint(&self, id: &str) -> EndpointPlacement {
+        // Terminal ids are always scoped to the current level; composites
+        // have their own scoped terminals with the same internal ids, so
+        // they must never be resolved into a nested database.
+        if id == START_TERMINAL || id == END_TERMINAL {
+            return EndpointPlacement::Local;
+        }
+        if self.states.iter().any(|s| s.id == id) {
+            return EndpointPlacement::Local;
+        }
+        if let Some(idx) = self.regions.iter().position(|r| r.subtree_contains(id)) {
+            return EndpointPlacement::InRegion(idx);
+        }
+        if let Some(cid) = self
+            .composites
+            .iter()
+            .find(|(_, c)| c.subtree_contains(id))
+            .map(|(k, _)| k.clone())
+        {
+            return EndpointPlacement::InComposite(cid);
+        }
+        EndpointPlacement::Unknown
+    }
+
+    /// Add a transition, handling [*] as start or end terminal.
+    ///
+    /// Endpoint ids are resolved against the full nested tree (mermaid state
+    /// ids are global; the first declaration wins placement): a reference to
+    /// a state declared inside a composite attaches to that composite instead
+    /// of creating a duplicate top-level state, and a transition whose both
+    /// endpoints live inside the same composite is delegated into it.
     pub fn add_transition(&mut self, transition: EdgeData) -> Result<()> {
         // Handle [*] specially - first as source = start, as target = end
         let from = if transition.from == "[*]" {
@@ -304,6 +401,48 @@ impl StateDatabase {
             END_TERMINAL.to_string()
         } else {
             transition.to.clone()
+        };
+
+        let from_loc = self.locate_endpoint(&from);
+        let to_loc = self.locate_endpoint(&to);
+
+        // Both endpoints live inside the same nested database: the
+        // transition belongs there
+        match (&from_loc, &to_loc) {
+            (EndpointPlacement::InComposite(f), EndpointPlacement::InComposite(t)) if f == t => {
+                let child = self
+                    .composites
+                    .get_mut(f)
+                    .expect("composite located just above");
+                return child.add_transition(EdgeData {
+                    from,
+                    to,
+                    edge_type: transition.edge_type,
+                    label: transition.label,
+                    style: transition.style,
+                });
+            }
+            (EndpointPlacement::InRegion(f), EndpointPlacement::InRegion(t)) if f == t => {
+                return self.regions[*f].add_transition(EdgeData {
+                    from,
+                    to,
+                    edge_type: transition.edge_type,
+                    label: transition.label,
+                    style: transition.style,
+                });
+            }
+            _ => {}
+        }
+
+        // Otherwise the transition renders at this level; endpoints inside a
+        // composite attach to their composite ancestor
+        let from = match from_loc {
+            EndpointPlacement::InComposite(cid) => cid,
+            _ => from,
+        };
+        let to = match to_loc {
+            EndpointPlacement::InComposite(cid) => cid,
+            _ => to,
         };
 
         // Ensure states exist

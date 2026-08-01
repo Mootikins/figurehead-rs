@@ -8,8 +8,9 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
-use crate::colorizer::{colorize_output, extract_styles, StyleInfo};
+use crate::colorizer::{colorize_output, colorize_state_output, extract_styles, StyleInfo};
 use figurehead::core::logging::init_logging;
+use figurehead::plugins::state::{StateDatabase, StateParser};
 use figurehead::plugins::Orchestrator;
 use figurehead::{CharacterSet, DiamondStyle, RenderConfig};
 
@@ -288,6 +289,10 @@ impl FigureheadApp {
         // For flowcharts, we can get the database for proper style extraction
         let should_colorize = self.should_colorize(&output, color);
 
+        // For state diagrams, styles come from the parsed StateDatabase
+        // (labels are not re-extractable from flowchart-style input syntax)
+        let mut state_db: Option<StateDatabase> = None;
+
         let (ascii_output, styles) = if skip_detection {
             // Direct flowchart processing - use database for styles
             let (output, db) = self
@@ -300,12 +305,22 @@ impl FigureheadApp {
             };
             (output, styles)
         } else {
-            // Auto-detection - fall back to text-based style extraction
+            // Auto-detection
             let output = self.orchestrator.process(&content)?;
-            let styles = if should_colorize {
-                extract_styles(&content)
-            } else {
+            let styles = if !should_colorize {
                 StyleInfo::default()
+            } else if self.detected_type(&content).as_deref() == Some("state") {
+                // State diagrams: use the parsed database for styles
+                let db = Self::parse_state_database(&content);
+                let styles = db
+                    .as_ref()
+                    .map(StyleInfo::from_state_database)
+                    .unwrap_or_default();
+                state_db = db;
+                styles
+            } else {
+                // Other types - fall back to text-based style extraction
+                extract_styles(&content)
             };
             (output, styles)
         };
@@ -315,13 +330,27 @@ impl FigureheadApp {
         }
 
         // Apply colors if enabled and styles are present
-        let final_output = if should_colorize {
-            colorize_output(&content, &ascii_output, &styles)
-        } else {
+        let final_output = if !should_colorize {
             ascii_output
+        } else if let Some(db) = &state_db {
+            colorize_state_output(&ascii_output, db, &styles)
+        } else {
+            colorize_output(&content, &ascii_output, &styles)
         };
         self.write_output(output, &final_output)?;
         Ok(())
+    }
+
+    /// Detected diagram type for the input, if detection succeeds
+    fn detected_type(&self, content: &str) -> Option<String> {
+        self.orchestrator.detect_diagram_type(content).ok()
+    }
+
+    /// Parse the input as a state diagram for style extraction
+    fn parse_state_database(content: &str) -> Option<StateDatabase> {
+        let mut db = StateDatabase::new();
+        figurehead::core::Parser::parse(&StateParser::new(), content, &mut db).ok()?;
+        Some(db)
     }
 
     /// Determine if we should colorize the output based on color choice and output destination

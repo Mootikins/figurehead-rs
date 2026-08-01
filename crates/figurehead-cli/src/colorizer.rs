@@ -5,6 +5,7 @@
 
 use crossterm::style::{Color, Stylize};
 use figurehead::plugins::flowchart::FlowchartDatabase;
+use figurehead::plugins::state::StateDatabase;
 use figurehead::Database as DatabaseTrait;
 use std::collections::HashMap;
 
@@ -70,6 +71,85 @@ impl StyleInfo {
         }
 
         info
+    }
+
+    /// Create StyleInfo from a parsed StateDatabase
+    ///
+    /// Walks the full nested tree (composites and concurrent regions) so
+    /// classDef definitions and class/style applications on nested states
+    /// are all visible to the colorizer.
+    pub fn from_state_database(db: &StateDatabase) -> Self {
+        let mut info = StyleInfo::default();
+        collect_state_styles(db, &mut info);
+        info
+    }
+}
+
+/// Recursively collect classDefs, node classes, and inline styles from a
+/// state database subtree into `info`
+fn collect_state_styles(db: &StateDatabase, info: &mut StyleInfo) {
+    for (name, style) in db.class_definitions() {
+        if let Some(fill) = &style.fill {
+            info.class_defs.insert(name.to_string(), fill.to_string());
+        }
+    }
+    for node in db.states() {
+        if let Some(class) = node.classes.first() {
+            info.node_classes.insert(node.id.clone(), class.clone());
+        }
+        if let Some(style) = &node.inline_style {
+            if let Some(fill) = &style.fill {
+                info.node_styles.insert(node.id.clone(), fill.to_string());
+            }
+        }
+    }
+    for region in db.regions() {
+        collect_state_styles(region, info);
+    }
+    for child in db.composites().values() {
+        collect_state_styles(child, info);
+    }
+}
+
+/// Colorize state-diagram output based on styles from the parsed database
+///
+/// Unlike `colorize_output`, node labels come from the database itself
+/// (state ids and descriptions) instead of being re-extracted from
+/// flowchart-style `A[Label]` input syntax, which state diagrams lack.
+/// Returns the output unchanged when no styles are present.
+pub fn colorize_state_output(output: &str, db: &StateDatabase, styles: &StyleInfo) -> String {
+    if !styles.has_styles() {
+        return output.to_string();
+    }
+
+    let mut label_colors: HashMap<String, Color> = HashMap::new();
+    collect_state_label_colors(db, styles, &mut label_colors);
+
+    if label_colors.is_empty() {
+        return output.to_string();
+    }
+
+    colorize_by_labels(output, &label_colors)
+}
+
+/// Recursively map rendered state labels to their resolved colors
+fn collect_state_label_colors(
+    db: &StateDatabase,
+    styles: &StyleInfo,
+    label_colors: &mut HashMap<String, Color>,
+) {
+    for node in db.states() {
+        if let Some(color_str) = styles.get_node_color(&node.id) {
+            if let Some(color) = parse_color(color_str) {
+                label_colors.insert(node.label.clone(), color);
+            }
+        }
+    }
+    for region in db.regions() {
+        collect_state_label_colors(region, styles, label_colors);
+    }
+    for child in db.composites().values() {
+        collect_state_label_colors(child, styles, label_colors);
     }
 }
 
@@ -486,5 +566,58 @@ mod tests {
     fn test_replace_first_per_line() {
         let result = replace_first_per_line("A A A\nA A", "A", "X");
         assert_eq!(result, "X A A\nX A");
+    }
+
+    fn parse_state(input: &str) -> StateDatabase {
+        let parser = figurehead::plugins::state::StateParser::new();
+        let mut db = StateDatabase::new();
+        figurehead::Parser::parse(&parser, input, &mut db).expect("parse failed");
+        db
+    }
+
+    #[test]
+    fn test_from_state_database_extracts_classdef_and_class() {
+        let db = parse_state(
+            "stateDiagram-v2\n[*] --> Moving\nclassDef movement fill:#f00\nclass Moving movement\n",
+        );
+        let styles = StyleInfo::from_state_database(&db);
+        assert!(styles.has_styles());
+        assert_eq!(styles.class_defs.get("movement"), Some(&"#f00".to_string()));
+        assert_eq!(
+            styles.node_classes.get("Moving"),
+            Some(&"movement".to_string())
+        );
+        assert_eq!(styles.get_node_color("Moving"), Some("#f00"));
+    }
+
+    #[test]
+    fn test_from_state_database_sees_nested_states() {
+        let db = parse_state(
+            "stateDiagram-v2\nstate Parent {\n  Child\n}\nclassDef red fill:#f00\nclass Child red\n",
+        );
+        let styles = StyleInfo::from_state_database(&db);
+        assert_eq!(styles.get_node_color("Child"), Some("#f00"));
+    }
+
+    #[test]
+    fn test_colorize_state_output_wraps_styled_label() {
+        let db = parse_state(
+            "stateDiagram-v2\n[*] --> Moving\nclassDef movement fill:#f00\nclass Moving movement\n",
+        );
+        let styles = StyleInfo::from_state_database(&db);
+        let output = "| Moving |";
+        let result = colorize_state_output(output, &db, &styles);
+        assert!(
+            result.contains("\u{1b}[38;2;255;0;0mMoving"),
+            "result: {result:?}"
+        );
+    }
+
+    #[test]
+    fn test_colorize_state_output_unstyled_unchanged() {
+        let db = parse_state("stateDiagram-v2\n[*] --> Moving\n");
+        let styles = StyleInfo::from_state_database(&db);
+        let output = "| Moving |";
+        assert_eq!(colorize_state_output(output, &db, &styles), output);
     }
 }
