@@ -154,7 +154,7 @@ impl LogFormat {
 /// let _ = init_logging(Some("debug"), Some("pretty"));
 /// ```
 pub fn init_logging(
-    level: Option<&str>,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] level: Option<&str>,
     format: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_arch = "wasm32")]
