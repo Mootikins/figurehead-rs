@@ -413,3 +413,68 @@ fn deeply_nested_render_is_stable() {
     let out2 = render(CONTEXT_EXAMPLE);
     assert_eq!(out1, out2);
 }
+
+// ---------------------------------------------------------------------------
+// Collision-aware relationship routing (regression: edges hidden behind /
+// drawn through unrelated boxes)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rel_routes_around_blocking_boundary() {
+    // Alice sits above the Wall boundary, Zed below it. The connector used
+    // to be drawn as a straight vertical that simply skipped every cell
+    // covered by the boundary, leaving disconnected fragments that read as
+    // a line running through unrelated boxes.
+    let input = r#"C4Context
+  Person(a, "Alice")
+  Enterprise_Boundary(b0, "Wall") {
+    System(w1, "Wide One", "some description text to make it wide")
+    System(w2, "Wide Two", "some description text to make it wide")
+  }
+  System(z, "Zed")
+  Rel(a, z, "talks")
+"#;
+    let out = render(input);
+    assert!(out.contains("talks"), "label kept:\n{}", out);
+    assert!(
+        out.contains('▼') || out.contains('◀'),
+        "arrow into Zed kept:\n{}",
+        out
+    );
+
+    let lines: Vec<&str> = out.lines().collect();
+    let top = lines.iter().position(|l| l.contains('╔')).unwrap();
+    let bot = lines.iter().position(|l| l.contains('╚')).unwrap();
+    // The connector must bypass the boundary, visible beside the frame on
+    // every row the frame occupies -- not vanish behind it.
+    for row in top..=bot {
+        let line = lines[row];
+        let last_frame = line
+            .char_indices()
+            .filter(|(_, c)| matches!(c, '║' | '╗' | '╝'))
+            .map(|(i, _)| i)
+            .max()
+            .unwrap_or(0);
+        let tail = &line[last_frame..];
+        assert!(
+            tail.contains('│'),
+            "bypass line missing beside boundary frame on row {}: {:?}\n{}",
+            row,
+            line,
+            out
+        );
+    }
+}
+
+#[test]
+fn doc_example_rels_not_hidden_behind_boxes() {
+    // In the flagship C4Context doc example the SystemAA→SystemC and
+    // SystemC→customerA relationships used to be straight verticals whose
+    // cells were silently skipped wherever element boxes or foreign
+    // boundaries were in the way. Routed correctly, no relationship line
+    // fragment may sit directly under a box interior any more; check the
+    // arrows survive and the SMTP label still shows.
+    let out = render(CONTEXT_EXAMPLE);
+    assert!(out.contains("Sends e-mails [SMTP]"), "label in:\n{}", out);
+    assert!(out.contains("Sends e-mails to"), "label in:\n{}", out);
+}

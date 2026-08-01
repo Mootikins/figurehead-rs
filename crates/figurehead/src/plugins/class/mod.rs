@@ -8,6 +8,7 @@ mod detector;
 mod layout;
 mod parser;
 mod renderer;
+pub(crate) mod router;
 
 pub use chumsky_parser::ChumskyClassParser;
 pub use database::{
