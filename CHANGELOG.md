@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Full Mermaid diagram-type coverage
+
+Figurehead now detects and renders **all 24 core mermaid diagram types**
+(zenuml excluded — it is an external mermaid plugin package). 370/389
+examples from the official mermaid syntax docs render successfully.
+
+- **19 new diagram types**: pie, packet, info, timeline, kanban, mindmap,
+  quadrantChart, xychart, user-journey, er (entity-relationship),
+  requirementDiagram, gantt, block (block-beta), architecture
+  (architecture-beta), treemap, sankey, radar, C4 (all five variants:
+  Context/Container/Component/Dynamic/Deployment)
+- **`DiagramPipeline` registry**: new diagram types implement one trait
+  (name/confidence/process) and register via `plugins::default_pipelines()`
+  — no orchestrator changes needed per type
+- **Central preprocessing** mirroring mermaid's `preprocessDiagram`:
+  YAML frontmatter (with `title:` rendered above output), `%%{init}%%`
+  directive extraction, `%%` comment stripping, CRLF normalization
+- **Flowchart parity**: quoted labels, stadium/double-circle/inverse-trapezoid
+  shapes, `@{ shape: ... }` metadata (~45 shape aliases), `&` multi-node
+  edges, mid-link text (`A-- text -->B`), extended-length links, bidirectional
+  and circle/cross arrowheads, kebab-case/digit-first node ids, unquoted and
+  multi-word subgraph titles, nested subgraph boxes, edges to/from subgraphs,
+  per-subgraph direction, `<br>` line breaks, bare node statements
+- **Sequence parity**: notes (left/right/over spanning), loop/alt/opt/par/
+  critical/break frames with nesting, activations, autonumber, self-messages,
+  create/destroy participant lifecycle, box grouping, `-x`/`<<->>` arrows,
+  `--style` respected
+- **Class parity**: generics `~T~`, `<<annotations>>`, cardinality labels,
+  colon member statements, reversed relations, notes, namespaces, backtick
+  names, duplicate-class merging
+- **State parity**: composite/nested states, `<<choice>>`/`<<fork>>`/`<<join>>`,
+  side-attached note boxes, direction LR/RL/BT honored, concurrency regions
+  (`--`), classDef/class statements
+- **GitGraph parity**: true branch-lane topology rendering (per-branch lanes,
+  fork/merge elbows, `order:`/`mainBranchOrder`), commit types
+  (NORMAL/REVERSE/HIGHLIGHT), tags, cherry-pick, merge attributes,
+  LR/TB/BT orientations, frontmatter config, mermaid error semantics
+
 ### Added
 - **WebAssembly Support**: Full WASM compatibility with browser-friendly APIs
   - WASM module with `render_flowchart()` and `render_flowchart_with_style()` functions

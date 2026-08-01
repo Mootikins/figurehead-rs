@@ -31,15 +31,20 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
 
 ### Diagram Types
 
-Currently supported:
-- Flowchart with subgraphs (single-level nesting)
-- Git graphs
-- Sequence diagrams
-- Class diagrams (with relationships)
+All 24 core mermaid diagram types are supported (zenuml excluded — it is an
+external mermaid plugin package):
 
-Planned:
-- Nested subgraphs
-- Styling with terminal colors
+| Category | Types |
+|---|---|
+| Graphs | flowchart/graph (nested subgraphs, 45+ shapes), state (composites, concurrency), class, er, requirement, mindmap |
+| Timelines | sequence (frames, activations, lifecycle), gitGraph (branch lanes), gantt, timeline, journey |
+| Charts | pie, xychart, quadrantChart, radar, sankey |
+| Layout | block, architecture, C4 (Context/Container/Component/Dynamic/Deployment), treemap, kanban, packet |
+| Misc | info |
+
+370/389 examples from the official mermaid syntax documentation render
+successfully. YAML frontmatter (`title:`, `config:`), `%%{init}%%` directives,
+and `%%` comments are handled centrally for every type.
 
 ## Quick Start
 
