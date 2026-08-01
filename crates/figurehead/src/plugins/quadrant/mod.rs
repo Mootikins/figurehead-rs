@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `quadrantChart` diagram type
 pub struct QuadrantPipeline;
 
-const KEYWORDS: &[&str] = &["quadrantChart", ];
+const KEYWORDS: &[&str] = &["quadrantChart"];
 
 impl DiagramPipeline for QuadrantPipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for QuadrantPipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "quadrant diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("quadrant diagrams are not implemented yet"))
     }
 }

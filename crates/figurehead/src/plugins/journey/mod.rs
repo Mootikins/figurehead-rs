@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `journey` diagram type
 pub struct JourneyPipeline;
 
-const KEYWORDS: &[&str] = &["journey", ];
+const KEYWORDS: &[&str] = &["journey"];
 
 impl DiagramPipeline for JourneyPipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for JourneyPipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "journey diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("journey diagrams are not implemented yet"))
     }
 }

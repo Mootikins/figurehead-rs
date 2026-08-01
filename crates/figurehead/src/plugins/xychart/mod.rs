@@ -8,7 +8,7 @@ use anyhow::Result;
 /// Pipeline for the `xychart` diagram type
 pub struct XyChartPipeline;
 
-const KEYWORDS: &[&str] = &["xychart", "xychart-beta", ];
+const KEYWORDS: &[&str] = &["xychart", "xychart-beta"];
 
 impl DiagramPipeline for XyChartPipeline {
     fn name(&self) -> &'static str {
@@ -34,8 +34,6 @@ impl DiagramPipeline for XyChartPipeline {
     }
 
     fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
-        Err(anyhow::anyhow!(
-            "xychart diagrams are not implemented yet"
-        ))
+        Err(anyhow::anyhow!("xychart diagrams are not implemented yet"))
     }
 }
