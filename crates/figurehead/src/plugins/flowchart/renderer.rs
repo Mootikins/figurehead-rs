@@ -1225,69 +1225,141 @@ impl FlowchartRenderer {
         }
     }
 
-    fn draw_edge_label(&self, canvas: &mut AsciiCanvas, waypoints: &[(usize, usize)], label: &str) {
+    /// Compute the legacy (pre-collision-aware) label anchor for an edge.
+    /// Kept as the first candidate for stable output on layouts where it
+    /// never collided with anything (straight edges and TD/BU branches).
+    fn legacy_label_pos(waypoints: &[(usize, usize)], label_width: usize) -> (isize, isize) {
+        let (x1, y1) = waypoints[0];
+        let (x2, y2) = waypoints[waypoints.len() - 1];
+        let (x1, y1) = (x1 as isize, y1 as isize);
+        let (x2, y2) = (x2 as isize, y2 as isize);
+        let w = label_width as isize;
+
+        if y1 == y2 {
+            let mid_x = (x1 + x2) / 2;
+            let label_y = if y1 > 0 { y1 - 1 } else { y1 + 1 };
+            (mid_x - w / 2, label_y)
+        } else if x1 == x2 {
+            (x1 + 1, (y1 + y2) / 2)
+        } else if y2 > y1 {
+            (x2 - w / 2, y2 - 2)
+        } else if x2 < x1 {
+            (x2 - w - 1, y2 + 1)
+        } else {
+            (x2 + 1, y2 + 1)
+        }
+    }
+
+    /// True when a label of `width` cells at (x, y) stays inside the canvas
+    /// and does not overlap any node box.
+    fn label_fits(
+        canvas: &AsciiCanvas,
+        obstacles: &[(usize, usize, usize, usize)],
+        x: isize,
+        y: isize,
+        width: usize,
+    ) -> bool {
+        if x < 0 || y < 0 {
+            return false;
+        }
+        let (x, y) = (x as usize, y as usize);
+        if y >= canvas.height || x + width > canvas.width {
+            return false;
+        }
+        !obstacles
+            .iter()
+            .any(|&(ox, oy, ow, oh)| y >= oy && y < oy + oh && x < ox + ow && x + width > ox)
+    }
+
+    /// Draw an edge label near its path, preferring positions that do not
+    /// collide with node boxes.
+    fn draw_edge_label(
+        &self,
+        canvas: &mut AsciiCanvas,
+        edge: &super::layout::PositionedEdge,
+        label: &str,
+        direction: crate::core::Direction,
+        obstacles: &[(usize, usize, usize, usize)],
+    ) {
+        use unicode_width::UnicodeWidthStr;
+
+        let waypoints = &edge.waypoints;
         if waypoints.len() < 2 || label.is_empty() {
             return;
         }
 
+        let w = UnicodeWidthStr::width(label);
+        let wi = w as isize;
         let (x1, y1) = waypoints[0];
-        let (x2, y2) = waypoints[waypoints.len() - 1];
+        let (xn, yn) = waypoints[waypoints.len() - 1];
+        let legacy = Self::legacy_label_pos(waypoints, w);
 
-        if y1 == y2 {
-            // Horizontal edge: place label above if possible, otherwise below
-            let mid_x = (x1 + x2) / 2;
-            let start_x = mid_x.saturating_sub(label.len() / 2);
-            let label_y = if y1 > 0 { y1 - 1 } else { y1 + 1 };
-            canvas.draw_text(start_x, label_y, label);
-        } else if x1 == x2 {
-            // Vertical edge: place label to the right of the line
-            let mid_y = (y1 + y2) / 2;
-            let label_x = x1 + 1;
-            canvas.draw_text(label_x, mid_y, label);
-        } else {
-            // Orthogonal route (including splits): place label on the segment near target
-            if y2 > y1 {
-                // Going down: place label above the arrow, centered on the branch
-                let label_y = y2.saturating_sub(2); // One row above arrow
-                let label_x = x2.saturating_sub(label.len() / 2);
-                canvas.draw_text(label_x, label_y, label);
-            } else if y2 < y1 {
-                // Going up: place label on the outside of the branch
-                let label_y = y2 + 1; // Arrow row
-                if x2 < x1 {
-                    // Left branch: label to the left (with 1 char gap)
-                    let label_x = x2.saturating_sub(label.len() + 1);
-                    canvas.draw_text(label_x, label_y, label);
-                } else {
-                    // Right branch: label to the right
-                    let label_x = x2 + 1;
-                    canvas.draw_text(label_x, label_y, label);
-                }
-            } else if x2 > x1 {
-                // Going right: place label above/below based on position
-                if y2 < y1 {
-                    // Upper branch: label above
-                    let label_y = y2.saturating_sub(1);
-                    let start_x = x2.saturating_sub(label.len());
-                    canvas.draw_text(start_x, label_y, label);
-                } else {
-                    // Lower branch or straight: label below
-                    let label_y = y2 + 1;
-                    let start_x = x2.saturating_sub(label.len());
-                    canvas.draw_text(start_x, label_y, label);
-                }
-            } else {
-                // Going left: place label above/below based on position
-                if y2 < y1 {
-                    let label_y = y2.saturating_sub(1);
-                    let start_x = x2 + 1;
-                    canvas.draw_text(start_x, label_y, label);
-                } else {
-                    let label_y = y2 + 1;
-                    let start_x = x2 + 1;
-                    canvas.draw_text(start_x, label_y, label);
-                }
+        // Candidate anchor positions; `inline` candidates sit directly on a
+        // line row and are drawn with one space of padding on each side.
+        let mut candidates: Vec<(isize, isize, bool)> = Vec::new();
+
+        if waypoints.len() >= 4 {
+            // Orthogonal side-entry route: exit ── turn │ turn ──▶ entry.
+            // Prefer the label inline on the long first run, mermaid-style:
+            //   A ── label ──┐
+            let (tx, _) = waypoints[1];
+            let (tx2, ty2) = waypoints[2];
+            let first_mid = ((x1 + tx) / 2) as isize;
+            let last_mid = ((tx2 + xn) / 2) as isize;
+            candidates.push((first_mid - (wi + 2) / 2, y1 as isize, true));
+            candidates.push((first_mid - wi / 2, y1 as isize - 1, false));
+            candidates.push((last_mid - wi / 2, ty2 as isize - 1, false));
+            candidates.push((first_mid - wi / 2, y1 as isize + 1, false));
+            candidates.push((last_mid - wi / 2, ty2 as isize + 1, false));
+            candidates.push((tx as isize + 2, ((y1 + ty2) / 2) as isize, false));
+        } else if let Some((jx, _)) = edge.junction {
+            // Split edge: really drawn source ── junction │ ──▶ target.
+            // For horizontal flows hover over the final approach segment.
+            let horizontal_flow = matches!(
+                direction,
+                crate::core::Direction::LeftRight | crate::core::Direction::RightLeft
+            ) && y1 != yn
+                && x1 != xn;
+            if horizontal_flow && edge.merge_junction.is_none() {
+                let approach_mid = ((jx + xn) / 2) as isize;
+                candidates.push((approach_mid - wi / 2, yn as isize - 1, false));
+                candidates.push((approach_mid - wi / 2, yn as isize + 1, false));
             }
+            candidates.push((legacy.0, legacy.1, false));
+            // Nudged fallbacks around the branch point
+            candidates.push((legacy.0, legacy.1 - 1, false));
+            candidates.push((legacy.0, legacy.1 + 1, false));
+        } else {
+            candidates.push((legacy.0, legacy.1, false));
+            if y1 == yn {
+                // Straight horizontal: also try below, then inline on the line
+                let mid_x = ((x1 + xn) / 2) as isize;
+                candidates.push((mid_x - wi / 2, y1 as isize + 1, false));
+                candidates.push((mid_x - (wi + 2) / 2, y1 as isize, true));
+            } else if x1 == xn {
+                // Straight vertical: also try left of the line
+                candidates.push((x1 as isize - wi - 1, ((y1 + yn) / 2) as isize, false));
+            } else {
+                candidates.push((legacy.0, legacy.1 - 1, false));
+                candidates.push((legacy.0, legacy.1 + 1, false));
+            }
+        }
+
+        let chosen = candidates
+            .iter()
+            .copied()
+            .find(|&(x, y, inline)| {
+                let width = if inline { w + 2 } else { w };
+                Self::label_fits(canvas, obstacles, x, y, width)
+            })
+            .unwrap_or(candidates[0]);
+
+        let x = chosen.0.max(0) as usize;
+        let y = chosen.1.max(0) as usize;
+        if chosen.2 {
+            canvas.draw_text(x, y, &format!(" {} ", label));
+        } else {
+            canvas.draw_text(x, y, label);
         }
     }
 
@@ -1988,7 +2060,10 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
             subgraph_count = layout.subgraphs.len()
         );
         let _subgraph_enter = subgraph_span.enter();
-        for subgraph in &layout.subgraphs {
+        // Outer boxes first so nested boxes draw their borders on top
+        let mut subgraphs_by_depth: Vec<&PositionedSubgraph> = layout.subgraphs.iter().collect();
+        subgraphs_by_depth.sort_by_key(|s| s.depth);
+        for subgraph in subgraphs_by_depth {
             trace!(
                 subgraph_id = %subgraph.id,
                 subgraph_title = %subgraph.title,
@@ -1996,6 +2071,7 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
                 y = subgraph.y,
                 width = subgraph.width,
                 height = subgraph.height,
+                depth = subgraph.depth,
                 "Drawing subgraph"
             );
             self.draw_subgraph(&mut canvas, subgraph);
@@ -2016,10 +2092,10 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
             std::collections::HashSet::new();
 
         // Collect labels to draw after all edges (so labels don't interfere with edge drawing)
-        let mut labels_to_draw: Vec<(Vec<(usize, usize)>, String)> = Vec::new();
+        let mut labels_to_draw: Vec<(usize, String)> = Vec::new();
 
         // First pass: draw all edge lines
-        for edge in &layout.edges {
+        for (edge_index, edge) in layout.edges.iter().enumerate() {
             let edge_data = database
                 .edges()
                 .find(|e| e.from == edge.from_id && e.to == edge.to_id);
@@ -2036,31 +2112,44 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
                 "Drawing edge"
             );
 
-            let from_node = layout.nodes.iter().find(|n| n.id == edge.from_id);
-            let to_node = layout.nodes.iter().find(|n| n.id == edge.to_id);
+            // Endpoint rectangles: nodes, or subgraph boxes for edges that
+            // connect to a subgraph border
+            let rect_for = |id: &str| -> Option<(usize, usize, usize, usize)> {
+                layout
+                    .nodes
+                    .iter()
+                    .find(|n| n.id == id)
+                    .map(|n| (n.x, n.y, n.width, n.height))
+                    .or_else(|| {
+                        layout
+                            .subgraphs
+                            .iter()
+                            .find(|s| s.id == id)
+                            .map(|s| (s.x, s.y, s.width, s.height))
+                    })
+            };
+            let from_rect = rect_for(&edge.from_id);
+            let to_rect = rect_for(&edge.to_id);
 
             // Compute edge exit/entry points based on direction
-            let (from_center, to_center) = if let (Some(from), Some(to)) = (from_node, to_node) {
-                let fc = match database.direction() {
-                    crate::core::Direction::TopDown => {
-                        (from.x + from.width / 2, from.y + from.height)
-                    }
-                    crate::core::Direction::BottomUp => (from.x + from.width / 2, from.y),
-                    crate::core::Direction::LeftRight => {
-                        (from.x + from.width, from.y + from.height / 2)
-                    }
-                    crate::core::Direction::RightLeft => (from.x, from.y + from.height / 2),
+            let (from_center, to_center) =
+                if let (Some((fx, fy, fw, fh)), Some((tx, ty, tw, th))) = (from_rect, to_rect) {
+                    let fc = match database.direction() {
+                        crate::core::Direction::TopDown => (fx + fw / 2, fy + fh),
+                        crate::core::Direction::BottomUp => (fx + fw / 2, fy),
+                        crate::core::Direction::LeftRight => (fx + fw, fy + fh / 2),
+                        crate::core::Direction::RightLeft => (fx, fy + fh / 2),
+                    };
+                    let tc = match database.direction() {
+                        crate::core::Direction::TopDown => (tx + tw / 2, ty),
+                        crate::core::Direction::BottomUp => (tx + tw / 2, ty + th),
+                        crate::core::Direction::LeftRight => (tx, ty + th / 2),
+                        crate::core::Direction::RightLeft => (tx + tw, ty + th / 2),
+                    };
+                    (Some(fc), Some(tc))
+                } else {
+                    (None, None)
                 };
-                let tc = match database.direction() {
-                    crate::core::Direction::TopDown => (to.x + to.width / 2, to.y),
-                    crate::core::Direction::BottomUp => (to.x + to.width / 2, to.y + to.height),
-                    crate::core::Direction::LeftRight => (to.x, to.y + to.height / 2),
-                    crate::core::Direction::RightLeft => (to.x + to.width, to.y + to.height / 2),
-                };
-                (Some(fc), Some(tc))
-            } else {
-                (None, None)
-            };
 
             // Handle split junction (edges from same source)
             if let Some(junction) = edge.junction {
@@ -2138,14 +2227,26 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
 
             // Collect label for later drawing
             if let Some(label) = edge_label {
-                labels_to_draw.push((edge.waypoints.clone(), label.to_string()));
+                labels_to_draw.push((edge_index, label.to_string()));
             }
             edges_drawn += 1;
         }
 
-        // Second pass: draw all labels (after edge lines, so they overlay correctly)
-        for (waypoints, label) in &labels_to_draw {
-            self.draw_edge_label(&mut canvas, waypoints, label);
+        // Second pass: draw all labels (after edge lines, so they overlay
+        // correctly), avoiding node boxes
+        let obstacles: Vec<(usize, usize, usize, usize)> = layout
+            .nodes
+            .iter()
+            .map(|n| (n.x, n.y, n.width, n.height))
+            .collect();
+        for (edge_index, label) in &labels_to_draw {
+            self.draw_edge_label(
+                &mut canvas,
+                &layout.edges[*edge_index],
+                label,
+                database.direction(),
+                &obstacles,
+            );
         }
         debug!(edges_drawn, "Drew edges");
         drop(_edge_enter);

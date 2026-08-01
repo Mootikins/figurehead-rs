@@ -810,25 +810,39 @@ impl ChumskyFlowchartParser {
         //   subgraph "Quoted Title"
         //   subgraph ident [Display Title]
         //   subgraph Any words until end of line
-        let quoted_title = Self::quoted_string();
+        let quoted_title = Self::quoted_string().map(|title| SubgraphHeader { id: None, title });
 
         let id_with_title = Self::node_string()
             .then_ignore(optional_whitespace())
             .then_ignore(just('['))
-            .ignore_then(
+            .then(
                 Self::quoted_string().or(none_of("[]\n\r")
                     .repeated()
                     .at_least(1)
                     .collect::<String>()
                     .map(|s| s.trim().to_string())),
             )
-            .then_ignore(just(']'));
+            .then_ignore(just(']'))
+            .map(|(id, title)| SubgraphHeader {
+                id: Some(id),
+                title,
+            });
 
         let plain_title = none_of("\n\r")
             .repeated()
             .at_least(1)
             .collect::<String>()
-            .map(|s| s.trim().to_string());
+            .map(|s| {
+                let title = s.trim().to_string();
+                // A single-word plain title doubles as the subgraph id
+                // (mermaid: `subgraph one` can be an edge endpoint)
+                let id = if !title.is_empty() && !title.contains(char::is_whitespace) {
+                    Some(title.clone())
+                } else {
+                    None
+                };
+                SubgraphHeader { id, title }
+            });
 
         let subgraph_title = just("subgraph")
             .then(Self::keyword_gap())
@@ -846,7 +860,7 @@ impl ChumskyFlowchartParser {
         subgraph_title
             .then(subgraph_statements)
             .then_ignore(subgraph_end)
-            .map(|(title, statements)| Statement::Subgraph(title, statements))
+            .map(|(header, statements)| Statement::Subgraph(header, statements))
             .labelled("subgraph")
     }
 }
@@ -968,6 +982,16 @@ pub struct Edge {
     pub label: Option<String>,
 }
 
+/// Header of a subgraph declaration: optional author-facing id plus title
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubgraphHeader {
+    /// Author-facing id (`subgraph myId [Title]` or single-word titles);
+    /// edges may use it as an endpoint
+    pub id: Option<String>,
+    /// Display title rendered on the subgraph border
+    pub title: String,
+}
+
 /// A parsed statement from the diagram
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
@@ -975,7 +999,7 @@ pub enum Statement {
     Edge(Edge),
     /// Multiple edges from one statement (chains and `&` node lists)
     Edges(Vec<Edge>),
-    Subgraph(String, Vec<Statement>),
+    Subgraph(SubgraphHeader, Vec<Statement>),
     /// `classDef className1,className2 fill:#f9f,stroke:#333`
     ClassDef(Vec<String>, StyleDefinition),
     /// `style nodeId1,nodeId2 fill:#f9f,stroke:#333`
@@ -1265,8 +1289,9 @@ mod tests {
         let input = "subgraph \"Process Group\"\nA --> B\nB --> C\nend";
 
         let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(title, children) = statement {
-            assert_eq!(title, "Process Group");
+        if let Statement::Subgraph(header, children) = statement {
+            assert_eq!(header.title, "Process Group");
+            assert_eq!(header.id, None);
             assert_eq!(children.len(), 2);
         } else {
             panic!("Expected subgraph statement");
@@ -1279,8 +1304,9 @@ mod tests {
 
         let input = "subgraph My Working Group\nA --> B\nend";
         let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(title, _) = statement {
-            assert_eq!(title, "My Working Group");
+        if let Statement::Subgraph(header, _) = statement {
+            assert_eq!(header.title, "My Working Group");
+            assert_eq!(header.id, None);
         } else {
             panic!("Expected subgraph statement");
         }
@@ -1292,8 +1318,9 @@ mod tests {
 
         let input = "subgraph ide1 [one]\nA --> B\nend";
         let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(title, _) = statement {
-            assert_eq!(title, "one");
+        if let Statement::Subgraph(header, _) = statement {
+            assert_eq!(header.title, "one");
+            assert_eq!(header.id.as_deref(), Some("ide1"));
         } else {
             panic!("Expected subgraph statement");
         }
@@ -1305,8 +1332,9 @@ mod tests {
 
         let input = "subgraph TOP\ndirection TB\ni1 --> f1\nend";
         let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(title, children) = statement {
-            assert_eq!(title, "TOP");
+        if let Statement::Subgraph(header, children) = statement {
+            assert_eq!(header.title, "TOP");
+            assert_eq!(header.id.as_deref(), Some("TOP"));
             assert!(children
                 .iter()
                 .any(|s| matches!(s, Statement::Direction(Direction::TopDown))));
@@ -1322,8 +1350,8 @@ mod tests {
         let input = "subgraph \"Outer\"\nA --> B\nsubgraph \"Inner\"\nC --> D\nend\nB --> C\nend";
 
         let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(title, children) = statement {
-            assert_eq!(title, "Outer");
+        if let Statement::Subgraph(header, children) = statement {
+            assert_eq!(header.title, "Outer");
             assert!(children.len() >= 2);
         } else {
             panic!("Expected subgraph statement");

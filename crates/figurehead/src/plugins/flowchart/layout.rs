@@ -55,6 +55,8 @@ pub struct PositionedSubgraph {
     pub y: usize,
     pub width: usize,
     pub height: usize,
+    /// Nesting depth (0 = top level); renderers draw shallow boxes first
+    pub depth: usize,
 }
 
 /// Layout output containing positioned elements
@@ -167,6 +169,73 @@ impl Default for FlowchartLayoutAlgorithm {
     }
 }
 
+/// Build a standalone database for a collapsed cluster: its member nodes,
+/// the edges among them, its descendant subgraphs, and its declared
+/// direction. Used to lay out `direction`-declaring subgraphs recursively.
+fn build_cluster_database(database: &FlowchartDatabase, cluster_id: &str) -> FlowchartDatabase {
+    let cluster = database.get_subgraph(cluster_id).expect("cluster exists");
+    let mut sub =
+        FlowchartDatabase::with_direction(cluster.direction.unwrap_or(database.direction()));
+
+    let members: std::collections::HashSet<String> = database
+        .subgraph_all_members(cluster_id)
+        .into_iter()
+        .collect();
+    for node in database.nodes() {
+        if members.contains(&node.id) {
+            let _ = sub.add_node(node.clone());
+        }
+    }
+
+    // Register descendant subgraphs breadth-first (parents before children)
+    // and remember the id mapping for parent links and edge endpoints.
+    let mut id_map: HashMap<String, String> = HashMap::new();
+    let mut queue: Vec<String> = database
+        .subgraph_children(cluster_id)
+        .iter()
+        .map(|s| s.id.clone())
+        .collect();
+    let mut index = 0;
+    while index < queue.len() {
+        let sg_id = queue[index].clone();
+        index += 1;
+        if let Some(sg) = database.get_subgraph(&sg_id) {
+            let new_id = sub.add_subgraph_with_meta(
+                sg.title.clone(),
+                sg.members.clone(),
+                sg.mermaid_id.clone(),
+                sg.direction,
+            );
+            if let Some(new_parent) = sg.parent.as_deref().and_then(|p| id_map.get(p)) {
+                sub.set_subgraph_parent(&new_id, new_parent);
+            }
+            id_map.insert(sg_id.clone(), new_id);
+            for child in database.subgraph_children(&sg_id) {
+                queue.push(child.id.clone());
+            }
+        }
+    }
+
+    // Edges fully inside the cluster (including edges to nested subgraphs)
+    for edge in database.edges() {
+        let map_endpoint = |id: &str| -> Option<String> {
+            if members.contains(id) {
+                Some(id.to_string())
+            } else {
+                id_map.get(id).cloned()
+            }
+        };
+        if let (Some(from), Some(to)) = (map_endpoint(&edge.from), map_endpoint(&edge.to)) {
+            let mut mapped = edge.clone();
+            mapped.from = from;
+            mapped.to = to;
+            let _ = sub.add_edge(mapped);
+        }
+    }
+
+    sub
+}
+
 impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
     type Output = FlowchartLayoutResult;
 
@@ -199,23 +268,225 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             });
         }
 
+        // Per-subgraph direction: a cluster declaring a direction different
+        // from the graph is laid out recursively in its own direction and
+        // embedded into the outer layout as a single super-node.
+        let collapsed_ids: Vec<String> = {
+            let candidates: Vec<&str> = database
+                .subgraphs()
+                .filter(|sg| {
+                    sg.direction.is_some()
+                        && sg.direction != Some(direction)
+                        && !database.subgraph_all_members(&sg.id).is_empty()
+                })
+                .map(|sg| sg.id.as_str())
+                .collect();
+            // Keep only maximal clusters (no collapsed ancestor); nested
+            // direction changes are handled by the recursive sub-layout.
+            candidates
+                .iter()
+                .filter(|&&id| {
+                    let mut parent = database
+                        .get_subgraph(id)
+                        .and_then(|sg| sg.parent.as_deref());
+                    while let Some(p) = parent {
+                        if candidates.contains(&p) {
+                            return false;
+                        }
+                        parent = database.get_subgraph(p).and_then(|sg| sg.parent.as_deref());
+                    }
+                    true
+                })
+                .map(|&id| id.to_string())
+                .collect()
+        };
+
+        // member node id / descendant subgraph id -> collapsed cluster id
+        let mut collapse_map: HashMap<String, String> = HashMap::new();
+        for cluster_id in &collapsed_ids {
+            for member in database.subgraph_all_members(cluster_id) {
+                collapse_map.insert(member, cluster_id.clone());
+            }
+            let mut stack: Vec<String> = database
+                .subgraph_children(cluster_id)
+                .iter()
+                .map(|s| s.id.clone())
+                .collect();
+            while let Some(descendant) = stack.pop() {
+                for child in database.subgraph_children(&descendant) {
+                    stack.push(child.id.clone());
+                }
+                collapse_map.insert(descendant, cluster_id.clone());
+            }
+        }
+
+        // Recursively lay out each collapsed cluster
+        let mut cluster_layouts: HashMap<String, FlowchartLayoutResult> = HashMap::new();
+        for cluster_id in &collapsed_ids {
+            let sub_database = build_cluster_database(database, cluster_id);
+            let sub_layout = self.layout(&sub_database)?;
+            cluster_layouts.insert(cluster_id.clone(), sub_layout);
+        }
+
+        // Ids that participate in the outer layout: nodes outside collapsed
+        // clusters plus one pseudo-node per collapsed cluster
+        let layout_ids: Vec<&str> = nodes
+            .iter()
+            .map(|n| n.id.as_str())
+            .filter(|id| !collapse_map.contains_key(*id))
+            .chain(collapsed_ids.iter().map(|id| {
+                database
+                    .get_subgraph(id)
+                    .map(|sg| sg.id.as_str())
+                    .unwrap_or(id.as_str())
+            }))
+            .collect();
+
         let mut node_sizes: HashMap<&str, (usize, usize)> = HashMap::new();
         for node in &nodes {
+            if collapse_map.contains_key(node.id.as_str()) {
+                continue;
+            }
             let size = self.calculate_node_size(&node.label, node.shape);
             node_sizes.insert(&node.id, size);
         }
-        debug!(node_count = nodes.len(), "Calculated node sizes");
+        for cluster_id in &collapsed_ids {
+            let sub = &cluster_layouts[cluster_id];
+            let sg = database.get_subgraph(cluster_id).expect("cluster exists");
+            let title_min = UnicodeWidthStr::width(sg.title.as_str()) + 4;
+            // Actual content extent (the sub-canvas keeps trailing slack)
+            let content_w = sub
+                .nodes
+                .iter()
+                .map(|n| n.x + n.width)
+                .chain(sub.subgraphs.iter().map(|s| s.x + s.width))
+                .chain(
+                    sub.edges
+                        .iter()
+                        .flat_map(|e| e.waypoints.iter().map(|&(x, _)| x + 1)),
+                )
+                .max()
+                .unwrap_or(sub.width);
+            let content_h = sub
+                .nodes
+                .iter()
+                .map(|n| n.y + n.height)
+                .chain(sub.subgraphs.iter().map(|s| s.y + s.height))
+                .chain(
+                    sub.edges
+                        .iter()
+                        .flat_map(|e| e.waypoints.iter().map(|&(_, y)| y + 1)),
+                )
+                .max()
+                .unwrap_or(sub.height);
+            let width = (content_w + 3).max(title_min);
+            let height = content_h + 3;
+            node_sizes.insert(sg.id.as_str(), (width, height));
+        }
+        debug!(node_count = layout_ids.len(), "Calculated node sizes");
         drop(_size_enter);
 
         // Assign layers using topological sort
         let layer_span = span!(Level::DEBUG, "assign_layers");
         let _layer_enter = layer_span.enter();
-        let sorted = database.topological_sort();
-        let mut layers: HashMap<&str, usize> = HashMap::new();
 
+        // Effective edges: an edge endpoint naming a subgraph id constrains
+        // all of that subgraph's member nodes (recursively); endpoints inside
+        // a collapsed cluster resolve to the cluster's pseudo-node. Plain
+        // edges pass through unchanged, keeping identical behavior otherwise.
+        let id_lookup: HashMap<&str, &str> = layout_ids.iter().map(|&id| (id, id)).collect();
+        let expand_endpoint = |id: &str| -> Vec<String> {
+            let id = collapse_map.get(id).map(String::as_str).unwrap_or(id);
+            if collapsed_ids.iter().any(|c| c == id) || database.has_node(id) {
+                vec![id.to_string()]
+            } else if database.get_subgraph(id).is_some() {
+                database
+                    .subgraph_all_members(id)
+                    .into_iter()
+                    .map(|m| collapse_map.get(&m).cloned().unwrap_or(m))
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        };
+        let mut effective_edges: Vec<(&str, &str)> = Vec::new();
+        for edge in database.edges() {
+            let froms = expand_endpoint(&edge.from);
+            let tos = expand_endpoint(&edge.to);
+            for f in &froms {
+                for t in &tos {
+                    if let (Some(&f), Some(&t)) =
+                        (id_lookup.get(f.as_str()), id_lookup.get(t.as_str()))
+                    {
+                        // Skip constraints that collapsed into a self-loop
+                        // (both endpoints inside the same cluster)
+                        if f == t && edge.from != edge.to {
+                            continue;
+                        }
+                        effective_edges.push((f, t));
+                    }
+                }
+            }
+        }
+
+        // Kahn's algorithm over the effective edges (mirrors
+        // FlowchartDatabase::topological_sort including tie-breaking)
+        let mut in_degree: HashMap<&str, usize> = HashMap::new();
+        let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut preds_map: HashMap<&str, Vec<&str>> = HashMap::new();
+        for &id in &layout_ids {
+            in_degree.insert(id, 0);
+            adjacency.insert(id, Vec::new());
+            preds_map.insert(id, Vec::new());
+        }
+        for &(from, to) in &effective_edges {
+            if let Some(deg) = in_degree.get_mut(to) {
+                *deg += 1;
+            }
+            if let Some(adj) = adjacency.get_mut(from) {
+                adj.push(to);
+            }
+            if let Some(preds) = preds_map.get_mut(to) {
+                preds.push(from);
+            }
+        }
+
+        let mut queue: Vec<&str> = in_degree
+            .iter()
+            .filter(|(_, &deg)| deg == 0)
+            .map(|(&id, _)| id)
+            .collect();
+        queue.sort();
+
+        let mut sorted: Vec<&str> = Vec::new();
+        while let Some(node) = queue.pop() {
+            sorted.push(node);
+            if let Some(neighbors) = adjacency.get(node) {
+                for &neighbor in neighbors {
+                    if let Some(deg) = in_degree.get_mut(neighbor) {
+                        *deg -= 1;
+                        if *deg == 0 {
+                            queue.push(neighbor);
+                            queue.sort();
+                        }
+                    }
+                }
+            }
+        }
+        if sorted.len() < layout_ids.len() {
+            // Cycle: append remaining nodes in insertion order
+            for &id in &layout_ids {
+                if !sorted.contains(&id) {
+                    sorted.push(id);
+                }
+            }
+        }
+
+        let mut layers: HashMap<&str, usize> = HashMap::new();
         for &node_id in &sorted {
             // Layer = max layer of predecessors + 1
-            let preds = database.predecessors(node_id);
+            let empty = Vec::new();
+            let preds = preds_map.get(node_id).unwrap_or(&empty);
             let layer = if preds.is_empty() {
                 0
             } else {
@@ -252,6 +523,127 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             "Assigned nodes to layers with barycenter ordering"
         );
         drop(_layer_enter);
+
+        // Subgraph ancestry chain (root..innermost) for every laid-out id;
+        // used to keep cluster members contiguous within a layer and to
+        // reserve space between nodes for subgraph borders. A collapsed
+        // cluster's pseudo-node carries the cluster's own ancestor chain.
+        let node_chain: HashMap<&str, Vec<&str>> = layout_ids
+            .iter()
+            .map(|&id| {
+                let mut current = if collapsed_ids.iter().any(|c| c == id) {
+                    database
+                        .get_subgraph(id)
+                        .and_then(|sg| sg.parent.as_deref())
+                        .and_then(|p| database.get_subgraph(p))
+                } else {
+                    database.node_subgraph(id)
+                };
+                let mut chain: Vec<&str> = Vec::new();
+                while let Some(sg) = current {
+                    chain.push(sg.id.as_str());
+                    current = sg
+                        .parent
+                        .as_deref()
+                        .and_then(|parent| database.get_subgraph(parent));
+                }
+                chain.reverse(); // root first
+                (id, chain)
+            })
+            .collect();
+
+        if database.subgraph_count() > 0 {
+            // Keep members of the same top-level subgraph adjacent so their
+            // bounding boxes do not swallow unrelated nodes.
+            for layer in &mut layer_nodes {
+                let mut first_seen: HashMap<&str, usize> = HashMap::new();
+                for (index, &id) in layer.iter().enumerate() {
+                    let group = node_chain
+                        .get(id)
+                        .and_then(|c| c.first().copied())
+                        .unwrap_or(id);
+                    first_seen.entry(group).or_insert(index);
+                }
+                layer.sort_by_key(|&id| {
+                    let group = node_chain
+                        .get(id)
+                        .and_then(|c| c.first().copied())
+                        .unwrap_or(id);
+                    first_seen[group]
+                });
+            }
+        }
+
+        // Extra rank separation where subgraph borders sit between layers:
+        // a box that ends at layer L and another that starts at layer L+1
+        // both put border rows into the same rank gap, leaving no room for
+        // edge junctions between the boxes.
+        let mut cluster_extra: Vec<usize> = vec![0; layer_nodes.len()];
+        if database.subgraph_count() > 0 {
+            let mut sg_span: HashMap<&str, (usize, usize)> = HashMap::new();
+            for (node, chain) in &node_chain {
+                if let Some(&layer) = layers.get(*node) {
+                    for sg in chain {
+                        let entry = sg_span.entry(sg).or_insert((usize::MAX, 0));
+                        entry.0 = entry.0.min(layer);
+                        entry.1 = entry.1.max(layer);
+                    }
+                }
+            }
+            for boundary in 0..layer_nodes.len().saturating_sub(1) {
+                let mut ends = 0usize;
+                let mut starts = 0usize;
+                for &node in &layer_nodes[boundary] {
+                    let count = node_chain
+                        .get(node)
+                        .map(|chain| {
+                            chain
+                                .iter()
+                                .filter(|sg| sg_span.get(*sg).map(|s| s.1) == Some(boundary))
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    ends = ends.max(count);
+                }
+                for &node in &layer_nodes[boundary + 1] {
+                    let count = node_chain
+                        .get(node)
+                        .map(|chain| {
+                            chain
+                                .iter()
+                                .filter(|sg| sg_span.get(*sg).map(|s| s.0) == Some(boundary + 1))
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    starts = starts.max(count);
+                }
+                cluster_extra[boundary] = (2 * ends + 2 * starts).saturating_sub(2);
+            }
+        }
+
+        // Gap between two adjacent nodes in a layer: base separation plus
+        // two cells per subgraph border that runs between them.
+        let empty_chain: Vec<&str> = Vec::new();
+        let sep_between = |a: &str, b: &str| -> usize {
+            let ca = node_chain.get(a).unwrap_or(&empty_chain);
+            let cb = node_chain.get(b).unwrap_or(&empty_chain);
+            let common = ca.iter().zip(cb.iter()).take_while(|(x, y)| x == y).count();
+            let borders = (ca.len() - common) + (cb.len() - common);
+            self.config.node_sep + 2 * borders
+        };
+        // Total span of a layer including per-pair separations
+        let layer_span =
+            |layer: &[&str], sizes: &HashMap<&str, (usize, usize)>, use_width: bool| -> usize {
+                let mut total = 0;
+                for (i, &id) in layer.iter().enumerate() {
+                    let (w, h) = sizes[id];
+                    total += if use_width { w } else { h };
+                    if i + 1 < layer.len() {
+                        total += sep_between(id, layer[i + 1]);
+                    }
+                }
+                total
+            };
 
         // Normalize node widths within layers for LR/RL direction (for alignment)
         // TD/BU keeps natural heights - shapes extend as needed
@@ -295,10 +687,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                 // Find the widest layer (sum of node widths + gaps) for centering
                 let widest_layer_width = layer_nodes
                     .iter()
-                    .map(|layer| {
-                        let total: usize = layer.iter().map(|&id| node_sizes[id].0).sum();
-                        total + layer.len().saturating_sub(1) * self.config.node_sep
-                    })
+                    .map(|layer| layer_span(layer, &node_sizes, true))
                     .max()
                     .unwrap_or(0);
                 // Center X is at padding + widest_layer_width / 2
@@ -306,20 +695,40 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
 
                 let mut y = self.config.padding;
 
-                let layer_iter: Box<dyn Iterator<Item = &Vec<&str>>> = if direction.is_reversed() {
-                    Box::new(layer_nodes.iter().rev())
-                } else {
-                    Box::new(layer_nodes.iter())
-                };
+                let layer_iter: Box<dyn Iterator<Item = (usize, &Vec<&str>)>> =
+                    if direction.is_reversed() {
+                        Box::new(layer_nodes.iter().enumerate().rev())
+                    } else {
+                        Box::new(layer_nodes.iter().enumerate())
+                    };
 
-                for layer in layer_iter {
+                let mut placed_center_x: HashMap<String, usize> = HashMap::new();
+                for (layer_idx, layer) in layer_iter {
                     let mut layer_height = 0;
 
                     if layer.len() == 1 {
-                        // Single node - center it on the center line
+                        // Single node: center it under its already-placed flow
+                        // neighbors (keeps cluster members aligned instead of
+                        // drifting to the global center line); fall back to
+                        // the global center line when there are none.
                         let node_id = layer[0];
                         let (width, height) = node_sizes[node_id];
-                        let x = center_x.saturating_sub(width / 2);
+                        let neighbors = if direction.is_reversed() {
+                            database.successors(node_id)
+                        } else {
+                            database.predecessors(node_id)
+                        };
+                        let anchor_centers: Vec<usize> = neighbors
+                            .iter()
+                            .filter_map(|n| placed_center_x.get(*n).copied())
+                            .collect();
+                        let x = if anchor_centers.is_empty() {
+                            center_x.saturating_sub(width / 2)
+                        } else {
+                            let avg = anchor_centers.iter().sum::<usize>() / anchor_centers.len();
+                            avg.saturating_sub(width / 2)
+                        };
+                        placed_center_x.insert(node_id.to_string(), x + width / 2);
                         positioned_nodes.push(PositionedNode {
                             id: node_id.to_string(),
                             x,
@@ -331,14 +740,13 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                         max_width = max_width.max(x + width + self.config.padding);
                     } else {
                         // Multiple nodes - distribute across from center
-                        let total_width: usize =
-                            layer.iter().map(|&id| node_sizes[id].0).sum::<usize>()
-                                + (layer.len() - 1) * self.config.node_sep;
+                        let total_width = layer_span(layer, &node_sizes, true);
                         let start_x = center_x.saturating_sub(total_width / 2);
                         let mut x = start_x;
 
-                        for &node_id in layer {
+                        for (index, &node_id) in layer.iter().enumerate() {
                             let (width, height) = node_sizes[node_id];
+                            placed_center_x.insert(node_id.to_string(), x + width / 2);
                             positioned_nodes.push(PositionedNode {
                                 id: node_id.to_string(),
                                 x,
@@ -347,25 +755,68 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                                 height,
                             });
 
-                            x += width + self.config.node_sep;
+                            x += width;
+                            if index + 1 < layer.len() {
+                                x += sep_between(node_id, layer[index + 1]);
+                            }
                             layer_height = layer_height.max(height);
                             max_width = max_width.max(x);
                         }
                     }
 
-                    y += layer_height + self.config.rank_sep;
+                    // Boundary between this row of nodes and the next one
+                    // placed below it (flow boundary index = lower layer)
+                    let boundary = if direction.is_reversed() {
+                        layer_idx.wrapping_sub(1)
+                    } else {
+                        layer_idx
+                    };
+                    let extra = cluster_extra.get(boundary).copied().unwrap_or(0);
+                    y += layer_height + self.config.rank_sep + extra;
                     max_height = max_height.max(y);
                 }
             }
             Direction::LeftRight | Direction::RightLeft => {
                 // Horizontal layout: layers are columns (X), nodes distributed on Y
+                //
+                // Labeled plain edges (no split/merge junction) render their
+                // label inline on the edge line, so the gap between their
+                // layers must be wide enough for the text.
+                let mut gap_after: Vec<usize> = (0..layer_nodes.len())
+                    .map(|l| self.config.rank_sep + cluster_extra.get(l).copied().unwrap_or(0))
+                    .collect();
+                {
+                    let mut out_deg: HashMap<&str, usize> = HashMap::new();
+                    let mut in_deg: HashMap<&str, usize> = HashMap::new();
+                    for edge in database.edges() {
+                        *out_deg.entry(edge.from.as_str()).or_insert(0) += 1;
+                        *in_deg.entry(edge.to.as_str()).or_insert(0) += 1;
+                    }
+                    for edge in database.edges() {
+                        let Some(label) = &edge.label else { continue };
+                        if out_deg.get(edge.from.as_str()).copied().unwrap_or(0) > 1
+                            || in_deg.get(edge.to.as_str()).copied().unwrap_or(0) > 1
+                        {
+                            continue; // split/merge edges keep junction routing
+                        }
+                        let (Some(&lf), Some(&lt)) =
+                            (layers.get(edge.from.as_str()), layers.get(edge.to.as_str()))
+                        else {
+                            continue;
+                        };
+                        if lt != lf + 1 {
+                            continue;
+                        }
+                        // label + padding + visible line stubs on both sides
+                        let need = (UnicodeWidthStr::width(label.as_str()) + 8).min(28);
+                        gap_after[lf] = gap_after[lf].max(need);
+                    }
+                }
+
                 // First, calculate the maximum height needed for any layer
                 let mut layer_max_heights: Vec<usize> = Vec::new();
                 for layer in &layer_nodes {
-                    let layer_height: usize =
-                        layer.iter().map(|&id| node_sizes[id].1).sum::<usize>()
-                            + layer.len().saturating_sub(1) * self.config.node_sep;
-                    layer_max_heights.push(layer_height);
+                    layer_max_heights.push(layer_span(layer, &node_sizes, false));
                 }
                 let total_max_height = *layer_max_heights.iter().max().unwrap_or(&0);
 
@@ -387,7 +838,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     let mut y = start_y;
                     let mut layer_width = 0;
 
-                    for &node_id in layer {
+                    for (index, &node_id) in layer.iter().enumerate() {
                         let (width, height) = node_sizes[node_id];
                         positioned_nodes.push(PositionedNode {
                             id: node_id.to_string(),
@@ -397,12 +848,26 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                             height,
                         });
 
-                        y += height + self.config.node_sep;
+                        y += height;
+                        if index + 1 < layer.len() {
+                            y += sep_between(node_id, layer[index + 1]);
+                        }
                         layer_width = layer_width.max(width);
                         max_height = max_height.max(y);
                     }
 
-                    x += layer_width + self.config.rank_sep;
+                    // The gap after this column separates it from the next
+                    // column placed to its right; edges crossing it run from
+                    // the lower to the higher of the two layers.
+                    let gap = if direction.is_reversed() {
+                        gap_after
+                            .get(layer_idx.wrapping_sub(1))
+                            .copied()
+                            .unwrap_or(self.config.rank_sep)
+                    } else {
+                        gap_after[layer_idx]
+                    };
+                    x += layer_width + gap;
                     max_width = max_width.max(x);
                 }
                 // Ensure max_height accounts for the centered layout
@@ -416,33 +881,184 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         );
         drop(_position_enter);
 
+        // Calculate subgraph bounding boxes BEFORE edge routing so that
+        // (a) the whole layout can be shifted if boxes extend past the
+        // canvas origin, and (b) edges can connect to subgraph borders.
+        // Children are computed first so parents enclose nested boxes.
+        let subgraph_span = span!(Level::DEBUG, "calculate_subgraphs");
+        let _subgraph_enter = subgraph_span.enter();
+
+        let subgraph_list: Vec<_> = database.subgraphs().collect();
+        // id -> (x1, y1, x2, y2) exclusive bounds, possibly negative
+        let mut raw_boxes: HashMap<String, (isize, isize, isize, isize)> = HashMap::new();
+        {
+            let node_rect: HashMap<&str, (usize, usize, usize, usize)> = positioned_nodes
+                .iter()
+                .map(|n| (n.id.as_str(), (n.x, n.y, n.width, n.height)))
+                .collect();
+
+            let mut order: Vec<usize> = (0..subgraph_list.len()).collect();
+            order
+                .sort_by_key(|&i| std::cmp::Reverse(database.subgraph_depth(&subgraph_list[i].id)));
+
+            for &i in &order {
+                let sg = subgraph_list[i];
+                if collapsed_ids.iter().any(|c| c == &sg.id) {
+                    // Collapsed cluster: the box IS the pseudo-node rect
+                    if let Some(&(x, y, w, h)) = node_rect.get(sg.id.as_str()) {
+                        raw_boxes.insert(
+                            sg.id.clone(),
+                            (x as isize, y as isize, (x + w) as isize, (y + h) as isize),
+                        );
+                    }
+                    continue;
+                }
+                if collapse_map.contains_key(&sg.id) {
+                    // Descendant of a collapsed cluster: box comes from the
+                    // recursive sub-layout, merged in later
+                    continue;
+                }
+                let mut min_x = isize::MAX;
+                let mut min_y = isize::MAX;
+                let mut max_x = isize::MIN;
+                let mut max_y = isize::MIN;
+                for member in &sg.members {
+                    if let Some(&(x, y, w, h)) = node_rect.get(member.as_str()) {
+                        min_x = min_x.min(x as isize);
+                        min_y = min_y.min(y as isize);
+                        max_x = max_x.max((x + w) as isize);
+                        max_y = max_y.max((y + h) as isize);
+                    }
+                }
+                for child in database.subgraph_children(&sg.id) {
+                    if let Some(&(cx1, cy1, cx2, cy2)) = raw_boxes.get(&child.id) {
+                        min_x = min_x.min(cx1);
+                        min_y = min_y.min(cy1);
+                        max_x = max_x.max(cx2);
+                        max_y = max_y.max(cy2);
+                    }
+                }
+
+                let title_min_width = (UnicodeWidthStr::width(sg.title.as_str()) + 4) as isize;
+                let (x1, y1, mut x2, y2) = if min_x == isize::MAX {
+                    // Empty subgraph: minimal box near the origin
+                    let x1 = self.config.padding as isize;
+                    let y1 = self.config.padding as isize;
+                    (x1, y1, x1 + title_min_width, y1 + 3)
+                } else {
+                    // 1 gap row/col between content and border on all sides
+                    (min_x - 2, min_y - 2, max_x + 2, max_y + 2)
+                };
+                if x2 - x1 < title_min_width {
+                    x2 = x1 + title_min_width;
+                }
+                raw_boxes.insert(sg.id.clone(), (x1, y1, x2, y2));
+            }
+        }
+
+        // Shift the whole layout so no subgraph box has negative coordinates
+        let mut dx = 0isize;
+        let mut dy = 0isize;
+        for &(x1, y1, _, _) in raw_boxes.values() {
+            dx = dx.max(-x1);
+            dy = dy.max(-y1);
+        }
+        if dx > 0 || dy > 0 {
+            for node in &mut positioned_nodes {
+                node.x = (node.x as isize + dx) as usize;
+                node.y = (node.y as isize + dy) as usize;
+            }
+            max_width = (max_width as isize + dx) as usize;
+            max_height = (max_height as isize + dy) as usize;
+        }
+
+        let mut positioned_subgraphs: Vec<PositionedSubgraph> = subgraph_list
+            .iter()
+            .filter(|sg| raw_boxes.contains_key(&sg.id))
+            .map(|sg| {
+                let (x1, y1, x2, y2) = raw_boxes[&sg.id];
+                PositionedSubgraph {
+                    id: sg.id.clone(),
+                    title: sg.title.clone(),
+                    x: (x1 + dx) as usize,
+                    y: (y1 + dy) as usize,
+                    width: (x2 - x1) as usize,
+                    height: (y2 - y1) as usize,
+                    depth: database.subgraph_depth(&sg.id),
+                }
+            })
+            .collect();
+        debug!(
+            subgraph_count = positioned_subgraphs.len(),
+            "Subgraph bounding boxes calculated"
+        );
+        drop(_subgraph_enter);
+
         // Route edges with grouping for splits and merges
         let edge_span = span!(Level::DEBUG, "route_edges");
         let _edge_enter = edge_span.enter();
+
+        // Resolve edge endpoints through collapsed clusters; edges fully
+        // inside a cluster were already routed by the recursive sub-layout.
+        let resolved_edges: Vec<crate::core::EdgeData> = database
+            .edges()
+            .filter_map(|edge| {
+                let from = collapse_map
+                    .get(&edge.from)
+                    .cloned()
+                    .unwrap_or_else(|| edge.from.clone());
+                let to = collapse_map
+                    .get(&edge.to)
+                    .cloned()
+                    .unwrap_or_else(|| edge.to.clone());
+                if from == to && edge.from != edge.to {
+                    return None; // internal cluster edge
+                }
+                let mut resolved = edge.clone();
+                resolved.from = from;
+                resolved.to = to;
+                Some(resolved)
+            })
+            .collect();
 
         // Group edges by source node (for splits)
         let mut edges_by_source: HashMap<&str, Vec<&crate::core::EdgeData>> = HashMap::new();
         // Group edges by target node (for merges)
         let mut edges_by_target: HashMap<&str, Vec<&crate::core::EdgeData>> = HashMap::new();
-        for edge in database.edges() {
+        for edge in &resolved_edges {
             edges_by_source.entry(&edge.from).or_default().push(edge);
             edges_by_target.entry(&edge.to).or_default().push(edge);
         }
 
         let mut positioned_edges = Vec::new();
-        let node_positions: HashMap<&str, &PositionedNode> = positioned_nodes
+        // Routing rectangles: nodes plus subgraph boxes, so edges whose
+        // endpoint is a subgraph id connect to the subgraph border
+        let mut node_positions: HashMap<String, PositionedNode> = positioned_nodes
             .iter()
-            .map(|n| (n.id.as_str(), n))
+            .map(|n| (n.id.clone(), n.clone()))
             .collect();
+        for subgraph in &positioned_subgraphs {
+            node_positions
+                .entry(subgraph.id.clone())
+                .or_insert_with(|| PositionedNode {
+                    id: subgraph.id.clone(),
+                    x: subgraph.x,
+                    y: subgraph.y,
+                    width: subgraph.width,
+                    height: subgraph.height,
+                });
+        }
 
         // Pre-calculate merge junctions for targets with multiple incoming FORWARD edges
         // (back-edges enter from the side and shouldn't count toward merge junctions)
         let mut merge_junctions: HashMap<&str, (usize, usize)> = HashMap::new();
         for (target_id, incoming_edges) in &edges_by_target {
             if let Some(to) = node_positions.get(*target_id) {
-                // Count only forward edges (not back-edges)
+                // Count only VISIBLE forward edges (invisible edges are pure
+                // layout constraints; back-edges enter from the side)
                 let forward_edge_count = incoming_edges
                     .iter()
+                    .filter(|edge| edge.edge_type != crate::core::EdgeType::Invisible)
                     .filter(|edge| {
                         if let Some(from) = node_positions.get(edge.from.as_str()) {
                             // Forward edge: source is "before" target in flow direction
@@ -470,12 +1086,18 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             }
         }
 
+        let mut any_back_edges = false;
         for (source_id, edges) in edges_by_source {
             let Some(from) = node_positions.get(source_id) else {
                 continue;
             };
 
-            let group_size = edges.len();
+            // Invisible edges are layout-only constraints: they never render,
+            // so they must not force a split junction on their source.
+            let group_size = edges
+                .iter()
+                .filter(|e| e.edge_type != crate::core::EdgeType::Invisible)
+                .count();
             let is_split = group_size > 1;
 
             // Calculate junction point for splits
@@ -522,6 +1144,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     Direction::LeftRight => to.x < from.x, // target left of source
                     Direction::RightLeft => to.x > from.x, // target right of source
                 };
+                any_back_edges |= is_back_edge;
 
                 // Calculate exit and entry points (and waypoints for back-edges)
                 let waypoints = if is_back_edge {
@@ -582,6 +1205,20 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     }
                 } else {
                     // Normal forward edge
+                    // Slanted shapes (parallelograms/trapezoids) draw their
+                    // side walls one cell inside the bounding box at the
+                    // middle row, so horizontal edges reach one cell further.
+                    let side_inset = |id: &str| -> usize {
+                        match database.get_node(id).map(|n| n.shape) {
+                            Some(
+                                NodeShape::Parallelogram
+                                | NodeShape::ParallelogramAlt
+                                | NodeShape::Trapezoid
+                                | NodeShape::TrapezoidAlt,
+                            ) => 1,
+                            _ => 0,
+                        }
+                    };
                     let (exit_x, exit_y, entry_x, entry_y) = match direction {
                         Direction::TopDown => (
                             from.x + from.width / 2,
@@ -596,29 +1233,70 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                             to.y + to.height,
                         ),
                         Direction::LeftRight => (
-                            from.x + from.width,
+                            from.x + from.width - side_inset(&edge.from),
                             from.y + from.height / 2,
-                            to.x,
+                            to.x + side_inset(&edge.to),
                             to.y + to.height / 2,
                         ),
                         Direction::RightLeft => (
-                            from.x,
+                            from.x + side_inset(&edge.from),
                             from.y + from.height / 2,
-                            to.x + to.width,
+                            to.x + to.width - side_inset(&edge.to),
                             to.y + to.height / 2,
                         ),
                     };
-                    vec![(exit_x, exit_y), (entry_x, entry_y)]
+
+                    // Horizontal layouts must enter targets horizontally.
+                    // When source and target sit on different rows, route
+                    // orthogonally through the rank gap so the arrowhead
+                    // arrives at the target's side border instead of stabbing
+                    // it vertically: exit ── turn │ turn ──▶ entry.
+                    // Only for plain edges: split/merge edges are drawn via
+                    // their junctions, and their waypoints only anchor labels.
+                    let is_horizontal =
+                        matches!(direction, Direction::LeftRight | Direction::RightLeft);
+                    let gap_wide_enough = entry_x.abs_diff(exit_x) >= 2;
+                    if is_horizontal
+                        && exit_y != entry_y
+                        && gap_wide_enough
+                        && !is_split
+                        && merge_junction.is_none()
+                    {
+                        // Turn close to the target so the long first run can
+                        // carry an inline edge label.
+                        let turn_x = if entry_x > exit_x {
+                            entry_x - 2
+                        } else {
+                            entry_x + 2
+                        };
+                        vec![
+                            (exit_x, exit_y),
+                            (turn_x, exit_y),
+                            (turn_x, entry_y),
+                            (entry_x, entry_y),
+                        ]
+                    } else {
+                        vec![(exit_x, exit_y), (entry_x, entry_y)]
+                    }
                 };
 
+                let is_invisible = edge.edge_type == crate::core::EdgeType::Invisible;
                 positioned_edges.push(PositionedEdge {
                     from_id: edge.from.clone(),
                     to_id: edge.to.clone(),
                     waypoints,
-                    junction,
-                    merge_junction,
-                    group_index: if is_split { Some(group_index) } else { None },
-                    group_size: if is_split { Some(group_size) } else { None },
+                    junction: if is_invisible { None } else { junction },
+                    merge_junction: if is_invisible { None } else { merge_junction },
+                    group_index: if is_split && !is_invisible {
+                        Some(group_index)
+                    } else {
+                        None
+                    },
+                    group_size: if is_split && !is_invisible {
+                        Some(group_size)
+                    } else {
+                        None
+                    },
                 });
             }
         }
@@ -628,82 +1306,69 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         );
         drop(_edge_enter);
 
-        // Calculate subgraph bounding boxes from member node positions
-        let subgraph_span = span!(Level::DEBUG, "calculate_subgraphs");
-        let _subgraph_enter = subgraph_span.enter();
-
-        // Build a lookup for positioned nodes by ID
-        let node_positions: HashMap<&str, &PositionedNode> = positioned_nodes
-            .iter()
-            .map(|n| (n.id.as_str(), n))
-            .collect();
-
-        let mut positioned_subgraphs = Vec::new();
-        for subgraph in database.subgraphs() {
-            if subgraph.members.is_empty() {
-                // Empty subgraph: render as minimal box at top-left with padding
-                positioned_subgraphs.push(PositionedSubgraph {
-                    id: subgraph.id.clone(),
-                    title: subgraph.title.clone(),
-                    x: self.config.padding,
-                    y: self.config.padding,
-                    // Width: title + padding for borders
-                    width: unicode_width::UnicodeWidthStr::width(subgraph.title.as_str()) + 4,
-                    height: 3, // Just title bar + empty interior
+        // Embed the recursive cluster layouts into the outer coordinate
+        // space: content starts one cell inside the cluster's border box.
+        for cluster_id in &collapsed_ids {
+            let Some(sub) = cluster_layouts.get(cluster_id) else {
+                continue;
+            };
+            let Some(pseudo) = positioned_nodes
+                .iter()
+                .find(|n| &n.id == cluster_id)
+                .cloned()
+            else {
+                continue;
+            };
+            let off_x = pseudo.x + 1;
+            let off_y = pseudo.y + 1;
+            for node in &sub.nodes {
+                positioned_nodes.push(PositionedNode {
+                    id: node.id.clone(),
+                    x: node.x + off_x,
+                    y: node.y + off_y,
+                    width: node.width,
+                    height: node.height,
                 });
-                continue;
             }
-
-            // Find bounding box of all member nodes
-            let mut min_x = usize::MAX;
-            let mut min_y = usize::MAX;
-            let mut max_x = 0usize;
-            let mut max_y = 0usize;
-
-            for member_id in &subgraph.members {
-                if let Some(node) = node_positions.get(member_id.as_str()) {
-                    min_x = min_x.min(node.x);
-                    min_y = min_y.min(node.y);
-                    max_x = max_x.max(node.x + node.width);
-                    max_y = max_y.max(node.y + node.height);
-                }
+            for edge in &sub.edges {
+                positioned_edges.push(PositionedEdge {
+                    from_id: edge.from_id.clone(),
+                    to_id: edge.to_id.clone(),
+                    waypoints: edge
+                        .waypoints
+                        .iter()
+                        .map(|&(x, y)| (x + off_x, y + off_y))
+                        .collect(),
+                    junction: edge.junction.map(|(x, y)| (x + off_x, y + off_y)),
+                    merge_junction: edge.merge_junction.map(|(x, y)| (x + off_x, y + off_y)),
+                    group_index: edge.group_index,
+                    group_size: edge.group_size,
+                });
             }
-
-            if min_x == usize::MAX {
-                // No members found (shouldn't happen, but defensive)
-                continue;
+            let base_depth = database.subgraph_depth(cluster_id) + 1;
+            for subgraph in &sub.subgraphs {
+                positioned_subgraphs.push(PositionedSubgraph {
+                    id: format!("{}::{}", cluster_id, subgraph.id),
+                    title: subgraph.title.clone(),
+                    x: subgraph.x + off_x,
+                    y: subgraph.y + off_y,
+                    width: subgraph.width,
+                    height: subgraph.height,
+                    depth: base_depth + subgraph.depth,
+                });
             }
-
-            // Add padding for border: more breathing room around nodes
-            let border_padding = 2; // padding around nodes inside subgraph
-            let title_height = 1; // row for title
-
-            // Make sure the box is wide enough to show the full title
-            let title_min_width =
-                unicode_width::UnicodeWidthStr::width(subgraph.title.as_str()) + 4;
-            let width = ((max_x - min_x) + border_padding * 2).max(title_min_width);
-
-            positioned_subgraphs.push(PositionedSubgraph {
-                id: subgraph.id.clone(),
-                title: subgraph.title.clone(),
-                x: min_x.saturating_sub(border_padding),
-                y: min_y.saturating_sub(border_padding + title_height),
-                width,
-                height: (max_y - min_y) + border_padding * 2 + title_height,
-            });
         }
-        debug!(
-            subgraph_count = positioned_subgraphs.len(),
-            "Subgraph bounding boxes calculated"
-        );
-        drop(_subgraph_enter);
 
         // Check if any back-edges need extra width for routing around diagram
-        let has_back_edges = positioned_edges.iter().any(|e| e.waypoints.len() > 2);
-        let back_edge_margin = if has_back_edges { 4 } else { 0 }; // route_x uses max_width + 2
+        let back_edge_margin = if any_back_edges { 4 } else { 0 }; // route_x uses max_width + 2
 
-        let final_width = max_width + self.config.padding + back_edge_margin;
-        let final_height = max_height + self.config.padding;
+        let mut final_width = max_width + self.config.padding + back_edge_margin;
+        let mut final_height = max_height + self.config.padding;
+        // Canvas must also cover subgraph borders
+        for subgraph in &positioned_subgraphs {
+            final_width = final_width.max(subgraph.x + subgraph.width);
+            final_height = final_height.max(subgraph.y + subgraph.height);
+        }
         info!(
             node_count = positioned_nodes.len(),
             edge_count = positioned_edges.len(),
