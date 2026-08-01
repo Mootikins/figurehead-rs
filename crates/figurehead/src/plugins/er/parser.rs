@@ -219,23 +219,19 @@ fn word_cardinality<'src>() -> impl Parser<'src, &'src str, Cardinality> + Clone
     .then_ignore(word_boundary())
 }
 
-/// Cardinality glyphs on the left (first-entity) side
-fn left_cardinality<'src>() -> impl Parser<'src, &'src str, Cardinality> + Clone {
+/// Cardinality glyphs, valid on either side of the relationship.
+///
+/// mermaid's lexer (erDiagram.jison) maps both orientations of each glyph
+/// pair to the same token, so `|o`/`o|`, `}o`/`o{` and `}|`/`|{` are all
+/// legal on either end with identical min/max semantics.
+fn glyph_cardinality<'src>() -> impl Parser<'src, &'src str, Cardinality> + Clone {
     choice((
         just("|o").to(Cardinality::ZeroOrOne),
-        just("||").to(Cardinality::ExactlyOne),
-        just("}o").to(Cardinality::ZeroOrMore),
-        just("}|").to(Cardinality::OneOrMore),
-    ))
-    .or(word_cardinality())
-}
-
-/// Cardinality glyphs on the right (second-entity) side
-fn right_cardinality<'src>() -> impl Parser<'src, &'src str, Cardinality> + Clone {
-    choice((
         just("o|").to(Cardinality::ZeroOrOne),
         just("||").to(Cardinality::ExactlyOne),
+        just("}o").to(Cardinality::ZeroOrMore),
         just("o{").to(Cardinality::ZeroOrMore),
+        just("}|").to(Cardinality::OneOrMore),
         just("|{").to(Cardinality::OneOrMore),
     ))
     .or(word_cardinality())
@@ -272,11 +268,11 @@ fn relationship<'src>() -> impl Parser<'src, &'src str, Relationship> + Clone {
     entity_ref
         .clone()
         .then_ignore(iws.clone())
-        .then(left_cardinality())
+        .then(glyph_cardinality())
         .then_ignore(iws.clone())
         .then(rel_line())
         .then_ignore(iws.clone())
-        .then(right_cardinality())
+        .then(glyph_cardinality())
         .then_ignore(iws.clone())
         .then(entity_ref)
         .then_ignore(iws)
@@ -464,6 +460,54 @@ mod tests {
                 "A }|--o| B : x",
                 Cardinality::OneOrMore,
                 Cardinality::ZeroOrOne,
+            ),
+        ];
+        for (input, left, right) in cases {
+            match parse(input) {
+                Statement::Relationship(rel) => {
+                    assert_eq!(rel.from_card, left, "left card in {}", input);
+                    assert_eq!(rel.to_card, right, "right card in {}", input);
+                }
+                other => panic!("expected relationship for {}, got {:?}", input, other),
+            }
+        }
+    }
+
+    #[test]
+    fn test_mirrored_glyph_cardinalities() {
+        // mermaid's lexer maps both orientations of each glyph pair to the
+        // same token (erDiagram.jison), so either orientation is legal on
+        // either side of the relationship.
+        let cases = [
+            (
+                "A o|--|| B : x",
+                Cardinality::ZeroOrOne,
+                Cardinality::ExactlyOne,
+            ),
+            (
+                "A ||--|o B : x",
+                Cardinality::ExactlyOne,
+                Cardinality::ZeroOrOne,
+            ),
+            (
+                "A o{--}o B : x",
+                Cardinality::ZeroOrMore,
+                Cardinality::ZeroOrMore,
+            ),
+            (
+                "A |{--}| B : x",
+                Cardinality::OneOrMore,
+                Cardinality::OneOrMore,
+            ),
+            (
+                "A o|--o{ B : x",
+                Cardinality::ZeroOrOne,
+                Cardinality::ZeroOrMore,
+            ),
+            (
+                "A }|--}o B : x",
+                Cardinality::OneOrMore,
+                Cardinality::ZeroOrMore,
             ),
         ];
         for (input, left, right) in cases {
