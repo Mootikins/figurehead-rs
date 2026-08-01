@@ -15,6 +15,41 @@ const BAR_WIDTH: usize = 9;
 /// Type alias for rank layout info: (state dimensions, max height, row width)
 type RankInfo = (Vec<(usize, usize)>, usize, usize);
 
+/// Type alias for column layout info: (state dimensions, column width,
+/// column height)
+type ColInfo = (Vec<(usize, usize)>, usize, usize);
+
+/// Layout flow orientation, from the mermaid `direction` statement
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Orientation {
+    /// TB / TD (default): flow top to bottom
+    #[default]
+    TopBottom,
+    /// BT: flow bottom to top
+    BottomTop,
+    /// LR: flow left to right
+    LeftRight,
+    /// RL: flow right to left
+    RightLeft,
+}
+
+impl Orientation {
+    /// Map a mermaid direction string to an orientation
+    pub fn from_direction(direction: Option<&str>) -> Self {
+        match direction {
+            Some("BT") => Orientation::BottomTop,
+            Some("LR") => Orientation::LeftRight,
+            Some("RL") => Orientation::RightLeft,
+            _ => Orientation::TopBottom,
+        }
+    }
+
+    /// True for LR / RL layouts
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Orientation::LeftRight | Orientation::RightLeft)
+    }
+}
+
 /// Positioned state for rendering
 #[derive(Debug, Clone)]
 pub struct PositionedState {
@@ -47,6 +82,7 @@ pub struct StateLayoutResult {
     pub transitions: Vec<PositionedTransition>,
     pub width: usize,
     pub height: usize,
+    pub orientation: Orientation,
 }
 
 /// State diagram layout algorithm
@@ -182,12 +218,14 @@ impl StateLayoutAlgorithm {
         db: &StateDatabase,
         size_overrides: &HashMap<String, (usize, usize)>,
     ) -> Result<StateLayoutResult> {
+        let orientation = Orientation::from_direction(db.direction());
         if db.state_count() == 0 {
             return Ok(StateLayoutResult {
                 states: vec![],
                 transitions: vec![],
                 width: 0,
                 height: 0,
+                orientation,
             });
         }
 
@@ -202,92 +240,51 @@ impl StateLayoutAlgorithm {
 
         let max_rank = *ranks.values().max().unwrap_or(&0);
 
-        // First pass: calculate dimensions and find max row width
-        let mut rank_info: Vec<RankInfo> = Vec::new();
-        let mut max_row_width = 0;
+        // Rank display order: BT and RL reverse the flow axis
+        let rank_order: Vec<usize> = match orientation {
+            Orientation::TopBottom | Orientation::LeftRight => (0..=max_rank).collect(),
+            Orientation::BottomTop | Orientation::RightLeft => (0..=max_rank).rev().collect(),
+        };
 
-        for rank in 0..=max_rank {
-            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
+        let positioned_states = if orientation.is_horizontal() {
+            self.place_columns(db, size_overrides, &by_rank, &rank_order)
+        } else {
+            self.place_rows(db, size_overrides, &by_rank, &rank_order)
+        };
 
-            if states_in_rank.is_empty() {
-                rank_info.push((vec![], 0, 0));
-                continue;
-            }
-
-            let mut max_height = 0;
-            let mut state_dims: Vec<(usize, usize)> = Vec::new();
-            let mut row_width = 0;
-
-            for (i, state) in states_in_rank.iter().enumerate() {
-                let (w, h) = self.state_size(db, size_overrides, state);
-                state_dims.push((w, h));
-                max_height = max_height.max(h);
-                row_width += w;
-                if i > 0 {
-                    row_width += self.h_spacing;
-                }
-            }
-
-            max_row_width = max_row_width.max(row_width);
-            rank_info.push((state_dims, max_height, row_width));
-        }
-
-        // The center line for the entire diagram
-        let center_x = max_row_width / 2;
-
-        // Second pass: position states with centers aligned
-        let mut positioned_states: Vec<PositionedState> = Vec::new();
         let mut state_positions: HashMap<String, (usize, usize, usize, usize)> = HashMap::new();
-        let mut current_y = 0;
-
-        for (rank, (ref state_dims, max_height, row_width)) in rank_info.iter().enumerate() {
-            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
-
-            if states_in_rank.is_empty() {
-                continue;
-            }
-
-            // Center this row on center_x
-            let row_start = center_x.saturating_sub(row_width / 2);
-            let mut current_x = row_start;
-
-            for (i, state) in states_in_rank.iter().enumerate() {
-                let (w, h) = state_dims[i];
-                let y_offset = (max_height - h) / 2;
-
-                let pos_state = PositionedState {
-                    id: state.id.clone(),
-                    label: state.label.clone(),
-                    shape: state.shape,
-                    x: current_x,
-                    y: current_y + y_offset,
-                    width: w,
-                    height: h,
-                    rank,
-                };
-
-                state_positions.insert(state.id.clone(), (current_x, current_y + y_offset, w, h));
-                positioned_states.push(pos_state);
-
-                current_x += w + self.h_spacing;
-            }
-
-            current_y += max_height + self.v_spacing;
+        for s in &positioned_states {
+            state_positions.insert(s.id.clone(), (s.x, s.y, s.width, s.height));
         }
 
-        // Position transitions
+        // Position transitions with attach points chosen from the relative
+        // geometry (target below/above/right/left of source)
         let mut positioned_transitions: Vec<PositionedTransition> = Vec::new();
-
         for edge in db.transitions() {
-            if let (Some(&(fx, fy, fw, fh)), Some(&(tx, ty, tw, _th))) = (
+            if let (Some(&(fx, fy, fw, fh)), Some(&(tx, ty, tw, th))) = (
                 state_positions.get(&edge.from),
                 state_positions.get(&edge.to),
             ) {
-                // Connect from center-bottom of source to center-top of target
-                let from_x = fx + fw / 2;
-                let from_y = fy + fh;
-                let to_x = tx + tw / 2;
-                let to_y = ty;
+                let (from_x, from_y, to_x, to_y) = if orientation.is_horizontal() {
+                    if tx >= fx + fw {
+                        // Target to the right: exit right edge, enter left edge
+                        (fx + fw, fy + fh / 2, tx, ty + th / 2)
+                    } else if fx >= tx + tw {
+                        // Target to the left: exit left edge, enter right edge
+                        (fx.saturating_sub(1), fy + fh / 2, tx + tw, ty + th / 2)
+                    } else {
+                        // Overlapping columns: centers (routed via channels)
+                        (fx + fw / 2, fy + fh / 2, tx + tw / 2, ty + th / 2)
+                    }
+                } else if ty >= fy + fh {
+                    // Target below: exit bottom edge, enter top edge
+                    (fx + fw / 2, fy + fh, tx + tw / 2, ty)
+                } else if fy >= ty + th {
+                    // Target above: exit top edge, enter bottom edge
+                    (fx + fw / 2, fy.saturating_sub(1), tx + tw / 2, ty + th)
+                } else {
+                    (fx + fw / 2, fy + fh, tx + tw / 2, ty)
+                };
 
                 positioned_transitions.push(PositionedTransition {
                     from_id: edge.from.clone(),
@@ -318,7 +315,198 @@ impl StateLayoutAlgorithm {
             transitions: positioned_transitions,
             width,
             height,
+            orientation,
         })
+    }
+
+    /// Place ranks as horizontal rows (TB/BT), centered on a shared vertical
+    /// axis
+    fn place_rows(
+        &self,
+        db: &StateDatabase,
+        size_overrides: &HashMap<String, (usize, usize)>,
+        by_rank: &HashMap<usize, Vec<&crate::core::NodeData>>,
+        rank_order: &[usize],
+    ) -> Vec<PositionedState> {
+        // First pass: calculate dimensions and find max row width
+        let mut rank_info: HashMap<usize, RankInfo> = HashMap::new();
+        let mut max_row_width = 0;
+
+        for &rank in rank_order {
+            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
+            if states_in_rank.is_empty() {
+                rank_info.insert(rank, (vec![], 0, 0));
+                continue;
+            }
+
+            let mut max_height = 0;
+            let mut state_dims: Vec<(usize, usize)> = Vec::new();
+            let mut row_width = 0;
+
+            for (i, state) in states_in_rank.iter().enumerate() {
+                let (w, h) = self.state_size(db, size_overrides, state);
+                state_dims.push((w, h));
+                max_height = max_height.max(h);
+                row_width += w;
+                if i > 0 {
+                    row_width += self.h_spacing;
+                }
+            }
+
+            max_row_width = max_row_width.max(row_width);
+            rank_info.insert(rank, (state_dims, max_height, row_width));
+        }
+
+        // The center line for the entire diagram
+        let center_x = max_row_width / 2;
+
+        // Second pass: position states with centers aligned
+        let mut positioned_states: Vec<PositionedState> = Vec::new();
+        let mut current_y = 0;
+
+        for &rank in rank_order {
+            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
+            if states_in_rank.is_empty() {
+                continue;
+            }
+            let (state_dims, max_height, row_width) = &rank_info[&rank];
+
+            // Center this row on center_x
+            let row_start = center_x.saturating_sub(row_width / 2);
+            let mut current_x = row_start;
+
+            for (i, state) in states_in_rank.iter().enumerate() {
+                let (w, h) = state_dims[i];
+                let y_offset = (max_height - h) / 2;
+
+                positioned_states.push(PositionedState {
+                    id: state.id.clone(),
+                    label: state.label.clone(),
+                    shape: state.shape,
+                    x: current_x,
+                    y: current_y + y_offset,
+                    width: w,
+                    height: h,
+                    rank,
+                });
+
+                current_x += w + self.h_spacing;
+            }
+
+            current_y += max_height + self.v_spacing;
+        }
+
+        positioned_states
+    }
+
+    /// Place ranks as vertical columns (LR/RL), centered on a shared
+    /// horizontal axis
+    fn place_columns(
+        &self,
+        db: &StateDatabase,
+        size_overrides: &HashMap<String, (usize, usize)>,
+        by_rank: &HashMap<usize, Vec<&crate::core::NodeData>>,
+        rank_order: &[usize],
+    ) -> Vec<PositionedState> {
+        // First pass: per-column dimensions
+        // (state dims, column width, column height)
+        let mut col_info: HashMap<usize, ColInfo> = HashMap::new();
+        let mut max_col_height = 0;
+
+        for &rank in rank_order {
+            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
+            if states_in_rank.is_empty() {
+                col_info.insert(rank, (vec![], 0, 0));
+                continue;
+            }
+
+            let mut col_width = 0;
+            let mut col_height = 0;
+            let mut state_dims: Vec<(usize, usize)> = Vec::new();
+
+            for (i, state) in states_in_rank.iter().enumerate() {
+                let (w, h) = self.state_size(db, size_overrides, state);
+                state_dims.push((w, h));
+                col_width = col_width.max(w);
+                col_height += h;
+                if i > 0 {
+                    col_height += self.v_spacing;
+                }
+            }
+
+            max_col_height = max_col_height.max(col_height);
+            col_info.insert(rank, (state_dims, col_width, col_height));
+        }
+
+        let center_y = max_col_height / 2;
+
+        // Column gaps: wide enough for the h_spacing default and for any
+        // transition label between adjacent columns
+        let display_pos: HashMap<usize, usize> = rank_order
+            .iter()
+            .enumerate()
+            .map(|(i, &r)| (r, i))
+            .collect();
+        let state_rank: HashMap<&str, usize> = by_rank
+            .iter()
+            .flat_map(|(&rank, states)| states.iter().map(move |s| (s.id.as_str(), rank)))
+            .collect();
+        let mut gaps = vec![self.h_spacing; rank_order.len().saturating_sub(1)];
+        for edge in db.transitions() {
+            if let (Some(&fr), Some(&tr)) = (
+                state_rank.get(edge.from.as_str()),
+                state_rank.get(edge.to.as_str()),
+            ) {
+                let (Some(&fp), Some(&tp)) = (display_pos.get(&fr), display_pos.get(&tr)) else {
+                    continue;
+                };
+                if fp.abs_diff(tp) == 1 {
+                    if let Some(label) = &edge.label {
+                        let needed = label.chars().count() + 4;
+                        let gap = fp.min(tp);
+                        if gap < gaps.len() && gaps[gap] < needed {
+                            gaps[gap] = needed;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Second pass: position states column by column
+        let mut positioned_states: Vec<PositionedState> = Vec::new();
+        let mut current_x = 0;
+
+        for (col, &rank) in rank_order.iter().enumerate() {
+            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
+            if states_in_rank.is_empty() {
+                continue;
+            }
+            let (state_dims, col_width, col_height) = &col_info[&rank];
+
+            let mut current_y = center_y.saturating_sub(col_height / 2);
+
+            for (i, state) in states_in_rank.iter().enumerate() {
+                let (w, h) = state_dims[i];
+                let x_offset = (col_width - w) / 2;
+
+                positioned_states.push(PositionedState {
+                    id: state.id.clone(),
+                    label: state.label.clone(),
+                    shape: state.shape,
+                    x: current_x + x_offset,
+                    y: current_y,
+                    width: w,
+                    height: h,
+                    rank,
+                });
+
+                current_y += h + self.v_spacing;
+            }
+
+            current_x += col_width + gaps.get(col).copied().unwrap_or(self.h_spacing);
+        }
+
+        positioned_states
     }
 }
 
@@ -401,6 +589,97 @@ mod tests {
         let (w, h) = algo.calculate_state_size("", NodeShape::Terminal);
         assert_eq!(w, algo.terminal_size);
         assert_eq!(h, algo.terminal_size);
+    }
+
+    #[test]
+    fn test_orientation_from_direction() {
+        assert_eq!(Orientation::from_direction(None), Orientation::TopBottom);
+        assert_eq!(
+            Orientation::from_direction(Some("TB")),
+            Orientation::TopBottom
+        );
+        assert_eq!(
+            Orientation::from_direction(Some("TD")),
+            Orientation::TopBottom
+        );
+        assert_eq!(
+            Orientation::from_direction(Some("BT")),
+            Orientation::BottomTop
+        );
+        assert_eq!(
+            Orientation::from_direction(Some("LR")),
+            Orientation::LeftRight
+        );
+        assert_eq!(
+            Orientation::from_direction(Some("RL")),
+            Orientation::RightLeft
+        );
+    }
+
+    #[test]
+    fn test_lr_layout_places_ranks_left_to_right() {
+        let mut db = StateDatabase::new();
+        db.set_direction("LR");
+        db.add_transition(EdgeData::new("[*]", "A")).unwrap();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+
+        let algo = StateLayoutAlgorithm::new();
+        let result = algo.layout(&db).unwrap();
+        assert_eq!(result.orientation, Orientation::LeftRight);
+
+        let x_of = |id: &str| result.states.iter().find(|s| s.id == id).unwrap().x;
+        assert!(x_of(START_TERMINAL) < x_of("A"));
+        assert!(x_of("A") < x_of("B"));
+    }
+
+    #[test]
+    fn test_rl_layout_places_ranks_right_to_left() {
+        let mut db = StateDatabase::new();
+        db.set_direction("RL");
+        db.add_transition(EdgeData::new("[*]", "A")).unwrap();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+
+        let algo = StateLayoutAlgorithm::new();
+        let result = algo.layout(&db).unwrap();
+
+        let x_of = |id: &str| result.states.iter().find(|s| s.id == id).unwrap().x;
+        assert!(x_of(START_TERMINAL) > x_of("A"));
+        assert!(x_of("A") > x_of("B"));
+    }
+
+    #[test]
+    fn test_bt_layout_places_start_at_bottom() {
+        let mut db = StateDatabase::new();
+        db.set_direction("BT");
+        db.add_transition(EdgeData::new("[*]", "A")).unwrap();
+        db.add_transition(EdgeData::new("A", "B")).unwrap();
+
+        let algo = StateLayoutAlgorithm::new();
+        let result = algo.layout(&db).unwrap();
+
+        let y_of = |id: &str| result.states.iter().find(|s| s.id == id).unwrap().y;
+        assert!(y_of(START_TERMINAL) > y_of("A"));
+        assert!(y_of("A") > y_of("B"));
+    }
+
+    #[test]
+    fn test_lr_gap_widens_for_edge_labels() {
+        let mut db = StateDatabase::new();
+        db.set_direction("LR");
+        db.add_transition(crate::core::EdgeData::with_label(
+            "A",
+            "B",
+            crate::core::EdgeType::Arrow,
+            "a rather long transition label",
+        ))
+        .unwrap();
+
+        let algo = StateLayoutAlgorithm::new();
+        let result = algo.layout(&db).unwrap();
+        let a = result.states.iter().find(|s| s.id == "A").unwrap();
+        let b = result.states.iter().find(|s| s.id == "B").unwrap();
+        let gap = b.x - (a.x + a.width);
+        assert!(gap >= 34, "gap {gap} too small for label");
     }
 
     #[test]
