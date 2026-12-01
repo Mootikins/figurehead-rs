@@ -6,7 +6,7 @@
 //! Section headers span the columns of their periods within each band.
 
 use super::parser::TimelineDiagram;
-use crate::core::wrap_label;
+use crate::core::{split_breaks, wrap_label};
 use tracing::{debug, span, trace, Level};
 use unicode_width::UnicodeWidthStr;
 
@@ -67,56 +67,23 @@ pub struct ColumnLayout {
     pub events: Vec<Vec<String>>,
 }
 
-/// Split text on `<br>` / `<br/>` / `<br />` tags (case-insensitive)
-fn split_br(text: &str) -> Vec<String> {
-    let mut segments = Vec::new();
-    let mut current = String::new();
-    let lower = text.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let mut i = 0;
-    let text_bytes = text.as_bytes();
-    while i < bytes.len() {
-        if lower[i..].starts_with("<br") {
-            // Skip to closing '>'
-            if let Some(end) = lower[i..].find('>') {
-                segments.push(current.trim().to_string());
-                current = String::new();
-                i += end + 1;
-                continue;
-            }
-        }
-        // Push the original (non-lowercased) byte-equivalent char
-        let ch_len = {
-            let mut len = 1;
-            while i + len < text_bytes.len() && !text.is_char_boundary(i + len) {
-                len += 1;
-            }
-            len
-        };
-        current.push_str(&text[i..i + ch_len]);
-        i += ch_len;
-    }
-    segments.push(current.trim().to_string());
-    segments.retain(|s| !s.is_empty());
-    if segments.is_empty() {
-        segments.push(String::new());
-    }
-    segments
-}
-
 /// Wrap text (honoring `<br>` breaks) to the given content width
 fn wrap_text(text: &str, width: usize) -> Vec<String> {
-    split_br(text)
-        .iter()
+    let mut lines: Vec<String> = split_breaks(text)
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())
         .flat_map(|segment| wrap_label(segment, width))
-        .collect()
+        .collect();
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
 }
 
 /// Natural (unwrapped) display width of text, considering `<br>` segments
 fn natural_width(text: &str) -> usize {
-    split_br(text)
-        .iter()
-        .map(|s| UnicodeWidthStr::width(s.as_str()))
+    split_breaks(text)
+        .map(|segment| segment.trim().width())
         .max()
         .unwrap_or(0)
 }
@@ -246,11 +213,11 @@ mod tests {
     }
 
     #[test]
-    fn test_split_br() {
-        assert_eq!(split_br("a<br>b"), vec!["a", "b"]);
-        assert_eq!(split_br("a <br/> b"), vec!["a", "b"]);
-        assert_eq!(split_br("a <BR /> b"), vec!["a", "b"]);
-        assert_eq!(split_br("plain"), vec!["plain"]);
+    fn test_wrap_text_breaks() {
+        assert_eq!(wrap_text("a<br>b", 20), vec!["a", "b"]);
+        assert_eq!(wrap_text("a <br/> b", 20), vec!["a", "b"]);
+        assert_eq!(wrap_text("a <BR /> b", 20), vec!["a", "b"]);
+        assert_eq!(wrap_text("plain", 20), vec!["plain"]);
     }
 
     #[test]

@@ -9,9 +9,9 @@
 
 use super::database::{GanttDatabase, Task};
 use super::date::{format_iso, format_month_day, iso_weekday, MINUTES_PER_DAY};
-use crate::core::{CharacterSet, RenderConfig};
+use crate::core::{truncate_to_width, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 /// Maximum total output width in columns
 const MAX_WIDTH: usize = 120;
@@ -403,26 +403,6 @@ fn build_legend(db: &GanttDatabase, g: &Glyphs) -> String {
         items.push(format!("{} excluded", g.shade));
     }
     items.join("  ")
-}
-
-/// Truncate a string to a display width, appending an ellipsis when cut
-fn truncate_to_width(s: &str, max: usize, ellipsis: &str) -> String {
-    if s.width() <= max {
-        return s.to_string();
-    }
-    let keep = max.saturating_sub(ellipsis.width());
-    let mut out = String::new();
-    let mut w = 0;
-    for c in s.chars() {
-        let cw = c.width().unwrap_or(0);
-        if w + cw > keep {
-            break;
-        }
-        out.push(c);
-        w += cw;
-    }
-    out.push_str(ellipsis);
-    out
 }
 
 #[cfg(test)]

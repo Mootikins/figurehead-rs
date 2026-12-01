@@ -19,7 +19,9 @@
 //! character set (ascii vs unicode) comes from [`RenderConfig`].
 
 use super::layout::{Band, TimelineLayout};
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet, LineChars, RenderConfig};
+use crate::core::{
+    truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, LineChars, RenderConfig,
+};
 use tracing::{debug, span, trace, Level};
 use unicode_width::UnicodeWidthStr;
 
@@ -80,7 +82,7 @@ impl TimelineRenderer {
         if !band.sections.is_empty() {
             for section in &band.sections {
                 canvas.draw_horizontal_line(section.x, y, section.width, line_chars.horizontal);
-                let label = truncate_to_width(&section.name, section.width.saturating_sub(6));
+                let label = truncate_to_width(&section.name, section.width.saturating_sub(6), ".");
                 canvas.draw_text(section.x + 2, y, &format!(" {label} "));
             }
             y += 1;
@@ -114,25 +116,6 @@ impl TimelineRenderer {
         }
         max_y
     }
-}
-
-/// Truncate text to a display width, appending an ellipsis when cut
-fn truncate_to_width(text: &str, max_width: usize) -> String {
-    if UnicodeWidthStr::width(text) <= max_width {
-        return text.to_string();
-    }
-    let mut result = String::new();
-    let mut width = 0;
-    for c in text.chars() {
-        let cw = UnicodeWidthStr::width(c.to_string().as_str());
-        if width + cw + 1 > max_width {
-            break;
-        }
-        result.push(c);
-        width += cw;
-    }
-    result.push('.');
-    result
 }
 
 /// Draw a bordered box; returns the row below the box
@@ -202,12 +185,6 @@ mod tests {
         let out = render_with("timeline\n2002 : LinkedIn\n", CharacterSet::Ascii);
         assert!(out.is_ascii(), "{out}");
         assert!(out.contains('*'), "{out}");
-    }
-
-    #[test]
-    fn test_truncate_to_width() {
-        assert_eq!(truncate_to_width("short", 10), "short");
-        assert_eq!(truncate_to_width("longer text", 6), "longe.");
     }
 
     #[test]

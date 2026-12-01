@@ -4,7 +4,7 @@
 
 use super::chumsky_parser::{ChumskyClassParser, ParsedMember, Statement};
 use super::database::{ClassDatabase, ClassDirection, Member, Note, Relationship};
-use crate::core::Parser;
+use crate::core::{split_breaks, Parser};
 use anyhow::Result;
 use tracing::warn;
 
@@ -33,10 +33,8 @@ impl ClassParser {
 
     /// Split note text on `<br>` variants into separate lines
     fn split_note_lines(text: &str) -> Vec<String> {
-        text.replace("<br/>", "\n")
-            .replace("<br />", "\n")
-            .replace("<br>", "\n")
-            .lines()
+        split_breaks(text)
+            .flat_map(str::lines)
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
             .collect()

@@ -5,7 +5,7 @@
 
 use super::chumsky_parser::{ChumskyFlowchartParser, Edge, NodeRef, Statement, SubgraphHeader};
 use super::FlowchartDatabase;
-use crate::core::{Database, EdgeData, NodeData, Parser, Source};
+use crate::core::{decode_entities, split_breaks, Database, EdgeData, NodeData, Parser, Source};
 use anyhow::Result;
 use std::cell::RefCell;
 use tracing::{debug, error, info, span, trace, warn, Level};
@@ -314,129 +314,7 @@ pub(crate) fn normalize_label(label: &str) -> String {
         text = text.replace('*', "");
     }
 
-    // <br> variants -> newline
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    loop {
-        // ASCII only, so that `pos` is also valid in `rest`
-        let lower = rest.to_ascii_lowercase();
-        if let Some(pos) = lower.find("<br") {
-            // Check it's <br>, <br/> or <br /> (with optional spaces)
-            let after = &rest[pos + 3..];
-            let close = after.find('>').map(|p| &after[..p]);
-            match close {
-                Some(inner) if inner.trim().trim_end_matches('/').trim().is_empty() => {
-                    out.push_str(&rest[..pos]);
-                    out.push('\n');
-                    let skip = pos + 3 + after.find('>').unwrap() + 1;
-                    rest = &rest[skip..];
-                }
-                _ => {
-                    out.push_str(&rest[..pos + 3]);
-                    rest = &rest[pos + 3..];
-                }
-            }
-        } else {
-            out.push_str(rest);
-            break;
-        }
-    }
-
-    decode_entities(&out)
-}
-
-/// Decode mermaid `#NNN;`/`#name;` and HTML `&#NNN;`/`&name;` entity codes.
-///
-/// Mermaid decodes labels with the browser's HTML entity decoder
-/// (`utils.entityDecode`), so both the mermaid-specific `#...;` form and
-/// the standard HTML `&...;` form are supported. Anything that is not a
-/// recognized entity is left literal.
-fn decode_entities(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find(['#', '&']) {
-        out.push_str(&rest[..pos]);
-        let trigger = rest.as_bytes()[pos] as char;
-        let after = &rest[pos + 1..];
-        let decoded = after.find(';').and_then(|semi| {
-            let name = &after[..semi];
-            let ch = match trigger {
-                // mermaid style: #35; / #x23; / #quot;
-                '#' => decode_numeric_entity(name).or_else(|| named_entity(name)),
-                // HTML style: &#35; / &#x23; / &quot;
-                _ => match name.strip_prefix('#') {
-                    Some(numeric) => decode_numeric_entity(numeric),
-                    None => named_entity(name),
-                },
-            };
-            ch.map(|c| (c, semi))
-        });
-        match decoded {
-            Some((c, semi)) => {
-                out.push(c);
-                rest = &after[semi + 1..];
-            }
-            None => {
-                out.push(trigger);
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Decode the body of a numeric entity: `NNN` (decimal) or `xHH` (hex).
-fn decode_numeric_entity(body: &str) -> Option<char> {
-    let (digits, radix) = match body.strip_prefix(['x', 'X']) {
-        Some(hex) => (hex, 16),
-        None => (body, 10),
-    };
-    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    u32::from_str_radix(digits, radix)
-        .ok()
-        .and_then(char::from_u32)
-}
-
-/// Look up a common named HTML entity.
-fn named_entity(name: &str) -> Option<char> {
-    Some(match name {
-        "quot" => '"',
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "semi" => ';',
-        "hash" | "num" => '#',
-        "apos" => '\'',
-        // Non-breaking space is rendered as a plain space so `--style
-        // ascii` output stays pure ascii.
-        "nbsp" => ' ',
-        "copy" => '©',
-        "reg" => '®',
-        "trade" => '™',
-        "deg" => '°',
-        "plusmn" => '±',
-        "times" => '×',
-        "divide" => '÷',
-        "micro" => 'µ',
-        "para" => '¶',
-        "sect" => '§',
-        "middot" => '·',
-        "laquo" => '«',
-        "raquo" => '»',
-        "hellip" => '…',
-        "mdash" => '—',
-        "ndash" => '–',
-        "bull" => '•',
-        "dagger" => '†',
-        "euro" => '€',
-        "pound" => '£',
-        "yen" => '¥',
-        "cent" => '¢',
-        _ => return None,
-    })
+    decode_entities(&split_breaks(&text).collect::<Vec<_>>().join("\n"))
 }
 
 fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> Result<()> {

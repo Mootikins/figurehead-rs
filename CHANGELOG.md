@@ -93,6 +93,15 @@ examples from the official mermaid syntax docs render successfully.
   directives, also those on more than one line or after the header.
 - gitGraph reads frontmatter like Mermaid. Options must be in `config:`, and
   the title must be a top-level `title:` key with a space after the colon.
+- `<br>`, `<br/>` and `<br />` are line breaks in any letter case, and with any
+  whitespace before the slash, as in Mermaid. This applies to flowchart,
+  sequence, class, mindmap, timeline, block and C4 text. Flowchart, mindmap and
+  timeline do not accept other forms, such as `<br/ >`. Timeline keeps text
+  such as `<broken>`.
+- Flowchart, sequence and block decode the same entity names and numbers,
+  including `#x23;`. Block also decodes the `#...;` form. It decodes an entity
+  one time, so `&amp;lt;` becomes `&lt;`. Sequence decodes only the `#...;`
+  form, as in Mermaid.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 

@@ -244,3 +244,9 @@ fn test_detection_dispatches_to_timeline() {
     let detected = orchestrator.detect_diagram_type(SOCIAL_MEDIA).unwrap();
     assert_eq!(detected, "timeline");
 }
+
+#[test]
+fn a_tag_that_starts_with_br_stays_in_the_text() {
+    let output = figurehead::render("timeline\n    2020 : see <broken> tag").unwrap();
+    assert!(output.contains("see <broken> tag"), "{output}");
+}

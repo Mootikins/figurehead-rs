@@ -5,7 +5,7 @@
 //! parser mirrors the jison lexer in
 //! `mermaid/packages/mermaid/src/diagrams/mindmap/parser/mindmap.jison`.
 
-use crate::core::{wrap_label, Source};
+use crate::core::{split_breaks, wrap_label, Source};
 use thiserror::Error;
 use tracing::{debug, span, trace, Level};
 
@@ -338,7 +338,7 @@ fn parse_node_text(text: &str, line_no: usize) -> Result<RawNode, MindmapParseEr
 /// Convert raw label text into display lines: handle `<br>` tags, markdown
 /// bold/italic markers, and wrap long lines.
 fn make_label(text: &str, markdown: bool) -> Vec<String> {
-    let mut s = replace_br_tags(text);
+    let mut s = split_breaks(text).collect::<Vec<_>>().join("\n");
     if markdown {
         s = s.replace("**", "").replace('*', "");
     }
@@ -352,30 +352,6 @@ fn make_label(text: &str, markdown: bool) -> Vec<String> {
         lines.push(String::new());
     }
     lines
-}
-
-/// Replace `<br>`, `<br/>`, and `<br />` (case-insensitive) with newlines
-fn replace_br_tags(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.to_ascii_lowercase().find("<br") {
-        let after = &rest[pos + 3..];
-        let close = after.find('>');
-        // Only treat as a break tag if the remainder up to `>` is `/` or ` /`
-        match close {
-            Some(c) if after[..c].trim() == "/" || after[..c].trim().is_empty() => {
-                out.push_str(&rest[..pos]);
-                out.push('\n');
-                rest = &after[c + 1..];
-            }
-            _ => {
-                out.push_str(&rest[..pos + 3]);
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Count leading whitespace characters (mermaid counts characters, tab = 1)

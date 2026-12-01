@@ -566,3 +566,23 @@ fn mermaid_docs_loop_example() {
     assert!(output.contains("loop Every minute"));
     assert!(output.contains("Great!"));
 }
+
+/// Mermaid ends the message at `;` and draws `&lt` as text. It decodes only `#...;`.
+#[test]
+fn sequence_text_decodes_only_the_hash_form() {
+    let output =
+        figurehead::render("sequenceDiagram\n    A->>B: a &lt; b\n    A->>B: x &#35; #lt; y")
+            .unwrap();
+    assert!(output.contains("a &lt─"), "{output}");
+    assert!(output.contains("x &# < y"), "{output}");
+}
+
+#[test]
+fn sequence_accepts_breaks_in_any_letter_case() {
+    let output = figurehead::render(
+        "sequenceDiagram\n    participant A as One<BR  />Two\n    A->>A: first<Br>second",
+    )
+    .unwrap();
+    assert!(output.contains("One Two"), "{output}");
+    assert!(!output.contains("<Br>"), "{output}");
+}

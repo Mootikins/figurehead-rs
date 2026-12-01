@@ -23,7 +23,7 @@
 //! expands to N filler cells, styling statements are parsed and ignored).
 
 use super::database::{ArrowDir, ArrowHead, Block, BlockDiagram, BlockEdge, BlockShape};
-use crate::core::{skip_accessibility, Source, SourceLine};
+use crate::core::{decode_entities, skip_accessibility, split_breaks, Source, SourceLine};
 use crate::plugins::pie::content_lines;
 use anyhow::{anyhow, bail, Result};
 use tracing::{debug, span, trace, warn, Level};
@@ -249,24 +249,9 @@ fn is_ident_char(c: char) -> bool {
     !c.is_whitespace() && !"()[]{}<>:\"-=~".contains(c)
 }
 
-/// Decode the handful of HTML entities that appear in mermaid labels
-fn decode_entities(s: &str) -> String {
-    let mut out = s.to_string();
-    for (from, to) in [
-        ("<br/>", " "),
-        ("<br />", " "),
-        ("<br>", " "),
-        ("&nbsp;", " "),
-        ("&amp;", "&"),
-        ("&lt;", "<"),
-        ("&gt;", ">"),
-        ("&quot;", "\""),
-        ("&#35;", "#"),
-        ("&#59;", ";"),
-    ] {
-        out = out.replace(from, to);
-    }
-    out
+/// Change `<br>` to a space, then decode the entities
+fn clean_label(label: &str) -> String {
+    decode_entities(&split_breaks(label).collect::<Vec<_>>().join(" "))
 }
 
 /// Tokenize one content line into block grammar tokens
@@ -439,7 +424,7 @@ fn parse_shape_suffix(sc: &mut Scanner) -> Result<Option<(String, BlockShape)>> 
 
     for (close, shape) in closers.iter() {
         if sc.eat_str(close) {
-            return Ok(Some((decode_entities(&label), shape.clone())));
+            return Ok(Some((clean_label(&label), shape.clone())));
         }
     }
     bail!(
@@ -486,7 +471,7 @@ fn parse_block_arrow(sc: &mut Scanner) -> Result<(String, Vec<ArrowDir>)> {
     if dirs.is_empty() {
         dirs.push(ArrowDir::Right);
     }
-    Ok((decode_entities(&label), dirs))
+    Ok((clean_label(&label), dirs))
 }
 
 /// Try to lex an edge operator at the cursor: `-->`, `---`, `==>`, `-.->`,
@@ -613,7 +598,7 @@ fn eat_link_label(sc: &mut Scanner) -> Result<(String, ArrowHead)> {
         bail!("expected closing link operator after edge label");
     }
     let head = eat_head(sc);
-    Ok((decode_entities(&label), head))
+    Ok((clean_label(&label), head))
 }
 
 /// Assemble the token stream into a [`BlockDiagram`], mirroring `blockDB`

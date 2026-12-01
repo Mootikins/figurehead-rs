@@ -255,3 +255,15 @@ fn invalid_header_is_error() {
         .process("graph LR\n  A-->B\n", &RenderConfig::default())
         .is_err());
 }
+
+#[test]
+fn block_labels_decode_entities_one_time() {
+    let output = figurehead::render("block\n  a[\"&amp;lt; #quot;x#quot;\"]").unwrap();
+    assert!(output.contains("&lt; \"x\""), "{output}");
+}
+
+#[test]
+fn block_labels_accept_uppercase_breaks_and_keep_escaped_breaks() {
+    let output = figurehead::render("block\n  a[\"one<BR>two &lt;br&gt; three\"]").unwrap();
+    assert!(output.contains("one two <br> three"), "{output}");
+}

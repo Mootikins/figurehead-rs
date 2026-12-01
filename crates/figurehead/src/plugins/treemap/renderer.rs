@@ -6,9 +6,9 @@
 //! an ellipsis cell. A legend below lists values that could not be shown.
 
 use super::layout::{format_value, Region, RegionKind, TreemapLayout};
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet, RenderConfig};
+use crate::core::{truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 /// Renderer for treemap layouts
 pub struct TreemapRenderer {
@@ -62,13 +62,17 @@ impl TreemapRenderer {
         if r.w == 0 || r.h == 0 {
             return;
         }
+        let end = match self.config.style {
+            CharacterSet::Ascii | CharacterSet::Compact => "..",
+            _ => "…",
+        };
         // Degenerate region: no room for a border, draw bare text.
         if r.h < 3 || r.w < 2 {
             let text = match region.kind {
                 RegionKind::Merged => self.ellipsis().to_string(),
                 _ => region.label.clone(),
             };
-            canvas.draw_text(r.x, r.y, &truncate(&text, r.w, self.config.style));
+            canvas.draw_text(r.x, r.y, &truncate_to_width(&text, r.w, end));
             return;
         }
 
@@ -84,13 +88,13 @@ impl TreemapRenderer {
                         label = with_value;
                     }
                 }
-                let label = truncate(&label, interior_w.saturating_sub(2), self.config.style);
+                let label = truncate_to_width(&label, interior_w.saturating_sub(2), end);
                 if !label.is_empty() {
                     canvas.draw_text(r.x + 2, r.y, &format!(" {label} "));
                 }
             }
             RegionKind::Leaf => {
-                let name = truncate(&region.label, interior_w, self.config.style);
+                let name = truncate_to_width(&region.label, interior_w, end);
                 let rows = 1 + usize::from(region.show_value);
                 let inner_h = r.h - 2;
                 let top = r.y + 1 + inner_h.saturating_sub(rows) / 2;
@@ -129,34 +133,6 @@ fn draw_box(canvas: &mut AsciiCanvas, r: super::layout::Rect, chars: &BoxChars) 
     canvas.set_char(right, r.y, chars.top_right);
     canvas.set_char(r.x, bottom, chars.bottom_left);
     canvas.set_char(right, bottom, chars.bottom_right);
-}
-
-/// Truncate a string to a display width, appending an ellipsis when cut
-fn truncate(text: &str, max_width: usize, style: CharacterSet) -> String {
-    if text.width() <= max_width {
-        return text.to_string();
-    }
-    let (suffix, suffix_width) = match style {
-        CharacterSet::Ascii | CharacterSet::Compact => ("..", 2),
-        _ => ("…", 1),
-    };
-    if max_width <= suffix_width {
-        // Not enough room for any content: show as much ellipsis as fits.
-        return suffix.chars().take(max_width).collect();
-    }
-    let budget = max_width - suffix_width;
-    let mut out = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let w = c.width().unwrap_or(0);
-        if used + w > budget {
-            break;
-        }
-        out.push(c);
-        used += w;
-    }
-    out.push_str(suffix);
-    out
 }
 
 #[cfg(test)]
@@ -202,14 +178,6 @@ mod tests {
             CharacterSet::Unicode,
         );
         assert!(out.lines().next().unwrap().contains("Budget"));
-    }
-
-    #[test]
-    fn truncate_appends_ellipsis() {
-        assert_eq!(truncate("Hello World", 6, CharacterSet::Unicode), "Hello…");
-        assert_eq!(truncate("Hello World", 6, CharacterSet::Ascii), "Hell..");
-        assert_eq!(truncate("Hi", 6, CharacterSet::Unicode), "Hi");
-        assert_eq!(truncate("Hello", 1, CharacterSet::Unicode), "…");
     }
 
     #[test]

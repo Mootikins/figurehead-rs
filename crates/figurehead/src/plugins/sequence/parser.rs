@@ -9,7 +9,7 @@ use super::database::{
     ArrowType, BlockKind, Message, Note, NotePosition, Participant, ParticipantBox,
     ParticipantKind, SequenceDatabase, SequenceItem,
 };
-use crate::core::{Parser, Source};
+use crate::core::{decode_entities, split_breaks, Parser, Source};
 use anyhow::Result;
 use tracing::{debug, span, trace, warn, Level};
 
@@ -122,82 +122,11 @@ impl SequenceParser {
         }
     }
 
-    /// Look up a named HTML entity (the common names mermaid documents
-    /// support via `#name;` syntax)
-    fn named_entity(name: &str) -> Option<char> {
-        Some(match name {
-            "amp" => '&',
-            "lt" => '<',
-            "gt" => '>',
-            "quot" => '"',
-            "apos" => '\'',
-            "semi" => ';',
-            "colon" => ':',
-            "comma" => ',',
-            "nbsp" => ' ',
-            "hearts" => '♥',
-            "diams" => '♦',
-            "clubs" => '♣',
-            "spades" => '♠',
-            "copy" => '©',
-            "reg" => '®',
-            "trade" => '™',
-            "deg" => '°',
-            "plusmn" => '±',
-            "times" => '×',
-            "divide" => '÷',
-            "infin" => '∞',
-            "larr" => '←',
-            "rarr" => '→',
-            "uarr" => '↑',
-            "darr" => '↓',
-            "harr" => '↔',
-            "mdash" => '—',
-            "ndash" => '–',
-            "hellip" => '…',
-            "bull" => '•',
-            "middot" => '·',
-            "sect" => '§',
-            "para" => '¶',
-            "laquo" => '«',
-            "raquo" => '»',
-            "euro" => '€',
-            "pound" => '£',
-            "cent" => '¢',
-            "yen" => '¥',
-            _ => return None,
-        })
-    }
-
-    /// Decode HTML entity escapes: numeric (`#59;` -> `;`, `#9829;` -> `♥`)
-    /// and named (`#amp;` -> `&`, `#infin;` -> `∞`)
+    /// Decode only the `#...;` form. Mermaid keeps `&...;` in sequence text,
+    /// so this code decodes the parts between the `&` characters.
     fn decode_entities(text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
-        let mut chars = text.char_indices().peekable();
-        while let Some((i, c)) = chars.next() {
-            if c == '#' {
-                // Look for an alphanumeric body followed by ';'
-                let rest = &text[i + 1..];
-                if let Some(end) = rest.find(';') {
-                    let code = &rest[..end];
-                    let decoded = if !code.is_empty() && code.chars().all(|d| d.is_ascii_digit()) {
-                        code.parse::<u32>().ok().and_then(char::from_u32)
-                    } else {
-                        Self::named_entity(code)
-                    };
-                    if let Some(decoded) = decoded {
-                        out.push(decoded);
-                        // Skip past the entity
-                        for _ in 0..end + 1 {
-                            chars.next();
-                        }
-                        continue;
-                    }
-                }
-            }
-            out.push(c);
-        }
-        out
+        let parts: Vec<_> = text.split('&').map(decode_entities).collect();
+        parts.join("&")
     }
 
     /// Normalize a message/note label: strip wrap prefixes, convert
@@ -209,11 +138,7 @@ impl SequenceParser {
             .or_else(|| label.strip_prefix("nowrap:"))
             .unwrap_or(label)
             .trim();
-        let label = label
-            .replace("<br/>", "\n")
-            .replace("<br />", "\n")
-            .replace("<br>", "\n");
-        Self::decode_entities(&label)
+        Self::decode_entities(&split_breaks(label).collect::<Vec<_>>().join("\n"))
     }
 
     /// Split a line into statements on ';', but keep entity escapes like
@@ -611,10 +536,7 @@ impl SequenceParser {
 
 fn clean_participant_label(label: &str) -> String {
     // Participant boxes are single-row: <br/> becomes a space
-    let label = label
-        .replace("<br/>", " ")
-        .replace("<br />", " ")
-        .replace("<br>", " ");
+    let label = split_breaks(label).collect::<Vec<_>>().join(" ");
     SequenceParser::decode_entities(label.trim())
 }
 

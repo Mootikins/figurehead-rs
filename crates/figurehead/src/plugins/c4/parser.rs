@@ -12,7 +12,7 @@ use super::database::{
     ElementVariant,
 };
 use crate::core::chumsky_utils::inline_whitespace;
-use crate::core::{skip_accessibility, Source};
+use crate::core::{skip_accessibility, split_breaks, Source};
 use crate::plugins::pie::content_lines;
 use anyhow::Result;
 use chumsky::prelude::*;
@@ -272,11 +272,10 @@ fn call_parser<'src>() -> impl Parser<'src, &'src str, (String, Vec<Arg>, bool)>
 
 /// Replace `<br/>` variants with spaces and collapse whitespace runs.
 fn clean_text(s: &str) -> String {
-    let replaced = s
-        .replace("<br/>", " ")
-        .replace("<br />", " ")
-        .replace("<br>", " ");
-    replaced.split_whitespace().collect::<Vec<_>>().join(" ")
+    split_breaks(s)
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Positional/named argument binder: fills `fields` in order from positional
