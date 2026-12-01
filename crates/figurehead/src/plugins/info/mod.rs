@@ -13,7 +13,7 @@
 //! optional `showInfo` keyword is accepted on the header line or on a
 //! following line, matching the upstream langium grammar.
 
-use crate::core::{DiagramPipeline, RenderConfig, Source};
+use crate::core::{header_confidence, DiagramPipeline, RenderConfig, Source};
 use crate::plugins::pie::{content_lines, first_content_word};
 use anyhow::{anyhow, bail, Result};
 use tracing::{info, span, trace, Level};
@@ -21,18 +21,17 @@ use tracing::{info, span, trace, Level};
 /// Pipeline for the `info` diagram type
 pub struct InfoPipeline;
 
-const KEYWORDS: &[&str] = &["info"];
-
 impl DiagramPipeline for InfoPipeline {
     fn name(&self) -> &'static str {
         "info"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["info"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        match first_content_word(input) {
-            Some(word) if KEYWORDS.contains(&word.as_str()) => 0.9,
-            _ => 0.0,
-        }
+        header_confidence(&first_content_word(input), self.headers())
     }
 
     fn process(&self, input: &str, _config: &RenderConfig) -> Result<String> {

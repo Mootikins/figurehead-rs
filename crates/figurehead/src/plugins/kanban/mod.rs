@@ -24,32 +24,26 @@ pub use layout::{KanbanLayout, KanbanLayoutAlgorithm};
 pub use parser::{KanbanBoard, KanbanCard, KanbanColumn, KanbanParser};
 pub use renderer::KanbanRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig, Source};
+use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
 use tracing::{info, span, Level};
 
 /// Pipeline for the `kanban` diagram type
 pub struct KanbanPipeline;
 
-const KEYWORDS: &[&str] = &["kanban"];
-
 impl DiagramPipeline for KanbanPipeline {
     fn name(&self) -> &'static str {
         "kanban"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["kanban"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        match Source::new(input).lines().next() {
-            Some(line) => {
-                let header = line.text.split_whitespace().next().unwrap_or("");
-                if KEYWORDS.iter().any(|k| header.eq_ignore_ascii_case(k)) {
-                    0.9
-                } else {
-                    0.0
-                }
-            }
-            None => 0.0,
-        }
+        let source = Source::new(input);
+        let line = source.lines().next().map_or("", |line| line.text);
+        header_confidence(&first_word(line).to_ascii_lowercase(), self.headers())
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {

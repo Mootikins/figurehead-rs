@@ -25,25 +25,24 @@ pub use renderer::PieRenderer;
 // Other plugins with the same inline comment rule also use this.
 pub(crate) use parser::content_lines;
 
-use crate::core::{DiagramPipeline, RenderConfig, Source};
+use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
 use tracing::{info, span, Level};
 
 /// Pipeline for the `pie` diagram type
 pub struct PiePipeline;
 
-const KEYWORDS: &[&str] = &["pie"];
-
 impl DiagramPipeline for PiePipeline {
     fn name(&self) -> &'static str {
         "pie"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["pie"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        match first_content_word(input) {
-            Some(word) if KEYWORDS.contains(&word.as_str()) => 0.9,
-            _ => 0.0,
-        }
+        header_confidence(&first_content_word(input), self.headers())
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
@@ -57,12 +56,11 @@ impl DiagramPipeline for PiePipeline {
     }
 }
 
-/// First word of the first meaningful content line, skipping blank lines,
-/// `%%` comments, and a leading YAML frontmatter block.
-pub(crate) fn first_content_word(input: &str) -> Option<String> {
+/// First word after frontmatter and all comments, or an empty string
+pub(crate) fn first_content_word(input: &str) -> String {
     let source = Source::new(input);
-    let first = content_lines(&source).next()?;
-    first.text.split_whitespace().next().map(str::to_string)
+    let line = content_lines(&source).next().map_or("", |line| line.text);
+    first_word(line).to_string()
 }
 
 #[cfg(test)]

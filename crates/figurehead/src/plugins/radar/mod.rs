@@ -25,7 +25,7 @@ pub use database::{RadarAxis, RadarChart, RadarCurve};
 pub use parser::RadarParser;
 pub use renderer::RadarRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
 use tracing::{info, span, Level};
@@ -33,18 +33,18 @@ use tracing::{info, span, Level};
 /// Pipeline for the `radar` diagram type
 pub struct RadarPipeline;
 
-const KEYWORDS: &[&str] = &["radar", "radar-beta"];
-
 impl DiagramPipeline for RadarPipeline {
     fn name(&self) -> &'static str {
         "radar"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["radar", "radar-beta"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        match first_content_word(input) {
-            Some(word) if KEYWORDS.contains(&word.trim_end_matches(':')) => 0.9,
-            _ => 0.0,
-        }
+        let word = first_content_word(input);
+        header_confidence(word.trim_end_matches(':'), self.headers())
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {

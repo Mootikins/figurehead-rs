@@ -14,36 +14,24 @@ pub use database::{Excludes, GanttDatabase, Task, TaskTags, WeekendStart};
 pub use parser::{GanttError, GanttParser};
 pub use renderer::GanttRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 use tracing::{info, span, Level};
 
 /// Pipeline for the `gantt` diagram type
 pub struct GanttPipeline;
 
-const KEYWORDS: &[&str] = &["gantt"];
-
 impl DiagramPipeline for GanttPipeline {
     fn name(&self) -> &'static str {
         "gantt"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["gantt"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        let first_line = input
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty() && !line.starts_with("%%"));
-        match first_line {
-            Some(line) => {
-                let header = line.split_whitespace().next().unwrap_or("");
-                if KEYWORDS.contains(&header.to_ascii_lowercase().as_str()) {
-                    0.9
-                } else {
-                    0.0
-                }
-            }
-            None => 0.0,
-        }
+        header_confidence(&first_word(input).to_ascii_lowercase(), self.headers())
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {

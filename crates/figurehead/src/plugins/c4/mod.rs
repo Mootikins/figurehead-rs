@@ -39,35 +39,19 @@ use tracing::{info, span, Level};
 /// Pipeline for the `C4Context` diagram type
 pub struct C4Pipeline;
 
-const KEYWORDS: &[&str] = &[
-    "C4Context",
-    "C4Container",
-    "C4Component",
-    "C4Dynamic",
-    "C4Deployment",
-];
-
 impl DiagramPipeline for C4Pipeline {
     fn name(&self) -> &'static str {
         "c4"
     }
 
-    fn confidence(&self, input: &str) -> f64 {
-        let first_line = input
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty() && !line.starts_with("%%"));
-        match first_line {
-            Some(line) => {
-                let header = line.split_whitespace().next().unwrap_or("");
-                if KEYWORDS.contains(&header) {
-                    0.9
-                } else {
-                    0.0
-                }
-            }
-            None => 0.0,
-        }
+    fn headers(&self) -> &'static [&'static str] {
+        &[
+            "C4Context",
+            "C4Container",
+            "C4Component",
+            "C4Dynamic",
+            "C4Deployment",
+        ]
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
@@ -87,7 +71,7 @@ mod tests {
 
     #[test]
     fn detects_all_c4_headers() {
-        for header in KEYWORDS {
+        for header in C4Pipeline.headers() {
             assert!(
                 C4Pipeline.confidence(&format!("{}\n  Person(a, \"A\")", header)) > 0.5,
                 "should detect {}",

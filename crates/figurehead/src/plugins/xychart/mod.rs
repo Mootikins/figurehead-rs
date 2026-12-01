@@ -13,36 +13,24 @@ pub use database::{Orientation, Series, SeriesKind, XAxis, XyChartDatabase, YAxi
 pub use parser::{XyChartError, XyChartParser};
 pub use renderer::XyChartRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 use tracing::{info, span, Level};
 
 /// Pipeline for the `xychart` diagram type
 pub struct XyChartPipeline;
 
-const KEYWORDS: &[&str] = &["xychart", "xychart-beta"];
-
 impl DiagramPipeline for XyChartPipeline {
     fn name(&self) -> &'static str {
         "xychart"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["xychart", "xychart-beta"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        let first_line = input
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty() && !line.starts_with("%%"));
-        match first_line {
-            Some(line) => {
-                let header = line.split_whitespace().next().unwrap_or("");
-                if KEYWORDS.contains(&header.to_ascii_lowercase().as_str()) {
-                    0.9
-                } else {
-                    0.0
-                }
-            }
-            None => 0.0,
-        }
+        header_confidence(&first_word(input).to_ascii_lowercase(), self.headers())
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {

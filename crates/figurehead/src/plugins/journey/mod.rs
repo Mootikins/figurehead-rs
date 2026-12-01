@@ -20,29 +20,13 @@ use tracing::{info, span, Level};
 /// Pipeline for the `journey` diagram type
 pub struct JourneyPipeline;
 
-const KEYWORDS: &[&str] = &["journey"];
-
 impl DiagramPipeline for JourneyPipeline {
     fn name(&self) -> &'static str {
         "journey"
     }
 
-    fn confidence(&self, input: &str) -> f64 {
-        let first_line = input
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty() && !line.starts_with("%%"));
-        match first_line {
-            Some(line) => {
-                let header = line.split_whitespace().next().unwrap_or("");
-                if KEYWORDS.contains(&header) {
-                    0.9
-                } else {
-                    0.0
-                }
-            }
-            None => 0.0,
-        }
+    fn headers(&self) -> &'static [&'static str] {
+        &["journey"]
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {

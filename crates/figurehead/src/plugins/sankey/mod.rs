@@ -24,7 +24,7 @@ pub use layout::assign_stages;
 pub use parser::SankeyParser;
 pub use renderer::SankeyRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
 use tracing::{info, span, Level};
@@ -32,18 +32,17 @@ use tracing::{info, span, Level};
 /// Pipeline for the `sankey` diagram type
 pub struct SankeyPipeline;
 
-const KEYWORDS: &[&str] = &["sankey", "sankey-beta"];
-
 impl DiagramPipeline for SankeyPipeline {
     fn name(&self) -> &'static str {
         "sankey"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["sankey", "sankey-beta"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        match first_content_word(input) {
-            Some(word) if KEYWORDS.contains(&word.as_str()) => 0.9,
-            _ => 0.0,
-        }
+        header_confidence(&first_content_word(input), self.headers())
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {

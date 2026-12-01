@@ -24,32 +24,28 @@ pub use layout::{TimelineLayout, TimelineLayoutAlgorithm};
 pub use parser::{TimelineDiagram, TimelineParser, TimelinePeriod, TimelineSection};
 pub use renderer::TimelineRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig, Source};
+use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
 use tracing::{info, span, Level};
 
 /// Pipeline for the `timeline` diagram type
 pub struct TimelinePipeline;
 
-const KEYWORDS: &[&str] = &["timeline"];
-
 impl DiagramPipeline for TimelinePipeline {
     fn name(&self) -> &'static str {
         "timeline"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["timeline"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        match parser::content_lines(&Source::new(input)).next() {
-            Some(line) => {
-                let header = line.text.split_whitespace().next().unwrap_or("");
-                if KEYWORDS.iter().any(|k| header.eq_ignore_ascii_case(k)) {
-                    0.9
-                } else {
-                    0.0
-                }
-            }
-            None => 0.0,
-        }
+        let source = Source::new(input);
+        let line = parser::content_lines(&source)
+            .next()
+            .map_or("", |line| line.text);
+        header_confidence(&first_word(line).to_ascii_lowercase(), self.headers())
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {

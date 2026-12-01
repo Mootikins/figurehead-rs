@@ -26,7 +26,7 @@ pub use layout::{layout as packet_layout, PacketRow, RowSegment, BITS_PER_ROW};
 pub use parser::PacketParser;
 pub use renderer::PacketRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
 use tracing::{info, span, Level};
@@ -34,18 +34,17 @@ use tracing::{info, span, Level};
 /// Pipeline for the `packet` diagram type
 pub struct PacketPipeline;
 
-const KEYWORDS: &[&str] = &["packet", "packet-beta"];
-
 impl DiagramPipeline for PacketPipeline {
     fn name(&self) -> &'static str {
         "packet"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["packet", "packet-beta"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        match first_content_word(input) {
-            Some(word) if KEYWORDS.contains(&word.as_str()) => 0.9,
-            _ => 0.0,
-        }
+        header_confidence(&first_content_word(input), self.headers())
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {

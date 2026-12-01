@@ -20,38 +20,28 @@ pub use layout::{
 pub use parser::{RequirementParser, Statement};
 pub use renderer::RequirementRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{first_word, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 use tracing::{debug, info, span, Level};
 
 /// Pipeline for the `requirementDiagram` diagram type
 pub struct RequirementPipeline;
 
-const KEYWORDS: &[&str] = &["requirementDiagram", "requirement"];
-
 impl DiagramPipeline for RequirementPipeline {
     fn name(&self) -> &'static str {
         "requirement"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["requirementDiagram", "requirement"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        let first_line = input
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty() && !line.starts_with("%%"));
-        match first_line {
-            Some(line) => {
-                let header = line.split_whitespace().next().unwrap_or("");
-                if header == KEYWORDS[0] {
-                    0.9
-                } else if KEYWORDS.contains(&header) {
-                    // Bare `requirement` header (e.g. `requirement name {`)
-                    0.8
-                } else {
-                    0.0
-                }
-            }
-            None => 0.0,
+        match first_word(input) {
+            "requirementDiagram" => 0.9,
+            // This word can also be a type of requirement: `requirement name {`
+            "requirement" => 0.8,
+            _ => 0.0,
         }
     }
 

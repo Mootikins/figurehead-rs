@@ -29,25 +29,25 @@ pub use layout::{BlockLayout, BlockLayoutEngine, PlacedBlock};
 pub use parser::BlockParser;
 pub use renderer::BlockRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
+use crate::plugins::pie::first_content_word;
 use anyhow::Result;
 use tracing::{info, span, Level};
 
 /// Pipeline for the `block` diagram type
 pub struct BlockPipeline;
 
-const KEYWORDS: &[&str] = &["block", "block-beta"];
-
 impl DiagramPipeline for BlockPipeline {
     fn name(&self) -> &'static str {
         "block"
     }
 
+    fn headers(&self) -> &'static [&'static str] {
+        &["block", "block-beta"]
+    }
+
     fn confidence(&self, input: &str) -> f64 {
-        match crate::plugins::pie::first_content_word(input) {
-            Some(word) if KEYWORDS.contains(&word.as_str()) => 0.9,
-            _ => 0.0,
-        }
+        header_confidence(&first_content_word(input), self.headers())
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
