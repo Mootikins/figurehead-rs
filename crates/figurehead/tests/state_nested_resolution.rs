@@ -232,3 +232,31 @@ fn unknown_states_still_created_implicitly() {
     assert!(db.states().iter().any(|s| s.id == "B"));
     assert_eq!(db.transition_count(), 1);
 }
+
+#[test]
+fn first_declared_composite_owns_a_repeated_state() {
+    // The transition names Q before P, but the source declares P first
+    let db = parse(
+        "stateDiagram-v2
+    [*] --> Q
+    state P {
+        X --> Y
+    }
+    state Q {
+        X --> Z
+    }
+    X --> W
+    X : Hello
+",
+    );
+
+    assert!(db
+        .transitions()
+        .iter()
+        .any(|t| t.from == "P" && t.to == "W"));
+    let label = |id: &str| {
+        let states = db.composite(id).unwrap().states();
+        states.iter().find(|s| s.id == "X").unwrap().label.clone()
+    };
+    assert_eq!([label("P"), label("Q")], ["Hello", "X"]);
+}

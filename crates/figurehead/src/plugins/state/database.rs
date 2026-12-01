@@ -50,8 +50,8 @@ pub struct StateNote {
 enum EndpointPlacement {
     /// Declared in this database's own state list (or a scoped terminal)
     Local,
-    /// Declared inside the nested tree of the named composite child
-    InComposite(String),
+    /// Declared inside the nested tree of the indexed composite child
+    InComposite(usize),
     /// Declared inside the indexed concurrent region
     InRegion(usize),
     /// Not declared anywhere in this database's subtree
@@ -67,8 +67,8 @@ pub struct StateDatabase {
     has_end: bool,
     /// Pseudo-state / composite kinds keyed by state id
     kinds: HashMap<String, StateKind>,
-    /// Nested databases for composite states, keyed by state id
-    composites: HashMap<String, StateDatabase>,
+    /// Nested databases for composite states with their ids, in declaration order
+    composites: Vec<(String, StateDatabase)>,
     /// classDef name -> parsed style
     class_defs: HashMap<String, StyleDefinition>,
     /// state id -> applied class names
@@ -131,7 +131,7 @@ impl StateDatabase {
     fn subtree_contains(&self, id: &str) -> bool {
         self.states.iter().any(|s| s.id == id)
             || self.regions.iter().any(|r| r.subtree_contains(id))
-            || self.composites.values().any(|c| c.subtree_contains(id))
+            || self.composites.iter().any(|(_, c)| c.subtree_contains(id))
     }
 
     /// Mutable access to the database (this one or a nested one) whose own
@@ -144,18 +144,10 @@ impl StateDatabase {
         if let Some(idx) = self.regions.iter().position(|r| r.subtree_contains(id)) {
             return self.regions[idx].owning_db_mut(id);
         }
-        let key = self
-            .composites()
+        self.composites
+            .iter_mut()
             .find(|(_, c)| c.subtree_contains(id))
-            .map(|(k, _)| k.to_string());
-        if let Some(key) = key {
-            return self
-                .composites
-                .get_mut(&key)
-                .expect("composite key just found")
-                .owning_db_mut(id);
-        }
-        None
+            .and_then(|(_, c)| c.owning_db_mut(id))
     }
 
     /// Set (or create with) a description/label for a state, resolving the
@@ -193,19 +185,27 @@ impl StateDatabase {
     /// Get or create the nested database for a composite state
     pub fn composite_mut(&mut self, id: &str) -> Result<&mut StateDatabase> {
         self.set_kind(id, StateKind::Composite)?;
-        Ok(self.composites.entry(id.to_string()).or_default())
+        let index = match self.composites.iter().position(|(k, _)| k == id) {
+            Some(index) => index,
+            None => {
+                self.composites.push((id.to_string(), Self::default()));
+                self.composites.len() - 1
+            }
+        };
+        Ok(&mut self.composites[index].1)
     }
 
-    /// Nested composite databases with their ids, in the order of the states
-    pub fn composites(&self) -> impl Iterator<Item = (&str, &StateDatabase)> {
-        self.states
-            .iter()
-            .filter_map(|s| Some((s.id.as_str(), self.composites.get(&s.id)?)))
+    /// Nested composite databases with their ids, in declaration order
+    pub fn composites(&self) -> &[(String, StateDatabase)] {
+        &self.composites
     }
 
     /// Get the nested database for a composite state
     pub fn composite(&self, id: &str) -> Option<&StateDatabase> {
-        self.composites.get(id)
+        self.composites
+            .iter()
+            .find(|(k, _)| k == id)
+            .map(|(_, c)| c)
     }
 
     /// Define a named class (classDef)
@@ -370,12 +370,12 @@ impl StateDatabase {
         if let Some(idx) = self.regions.iter().position(|r| r.subtree_contains(id)) {
             return EndpointPlacement::InRegion(idx);
         }
-        if let Some(cid) = self
-            .composites()
-            .find(|(_, c)| c.subtree_contains(id))
-            .map(|(k, _)| k.to_string())
+        if let Some(idx) = self
+            .composites
+            .iter()
+            .position(|(_, c)| c.subtree_contains(id))
         {
-            return EndpointPlacement::InComposite(cid);
+            return EndpointPlacement::InComposite(idx);
         }
         EndpointPlacement::Unknown
     }
@@ -410,11 +410,7 @@ impl StateDatabase {
         // transition belongs there
         match (&from_loc, &to_loc) {
             (EndpointPlacement::InComposite(f), EndpointPlacement::InComposite(t)) if f == t => {
-                let child = self
-                    .composites
-                    .get_mut(f)
-                    .expect("composite located just above");
-                return child.add_transition(EdgeData {
+                return self.composites[*f].1.add_transition(EdgeData {
                     from,
                     to,
                     edge_type: transition.edge_type,
@@ -437,11 +433,11 @@ impl StateDatabase {
         // Otherwise the transition renders at this level; endpoints inside a
         // composite attach to their composite ancestor
         let from = match from_loc {
-            EndpointPlacement::InComposite(cid) => cid,
+            EndpointPlacement::InComposite(idx) => self.composites[idx].0.clone(),
             _ => from,
         };
         let to = match to_loc {
-            EndpointPlacement::InComposite(cid) => cid,
+            EndpointPlacement::InComposite(idx) => self.composites[idx].0.clone(),
             _ => to,
         };
 

@@ -142,10 +142,10 @@ examples from the official mermaid syntax docs render successfully.
 - Flowchart and state diagrams, and the colors of the CLI, do not change between
   runs. Figurehead draws the edges of flowcharts, and the splits and merges of
   state diagrams, in the order of the source text. If two composite states
-  declare the same state ID, the composite state that comes first gets the
+  declare the same state ID, the one whose block comes first gets the
   transitions and the label. If they define the same class, the last one applies.
-- **Breaking:** `StateDatabase::composites` gives an iterator of IDs and
-  databases in the order of the states, not a `HashMap`. To find one composite
+- **Breaking:** `StateDatabase::composites` gives a slice of IDs and
+  databases in declaration order, not a `HashMap`. To find one composite
   state, use `composite`.
 - `nodes`, `source_nodes` and `sink_nodes` of `GitGraphDatabase` give the
   commits in the order in which you add them.

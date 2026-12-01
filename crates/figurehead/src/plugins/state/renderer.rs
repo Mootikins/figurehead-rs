@@ -1574,8 +1574,8 @@ impl StateRenderer {
                 height,
                 "Computed composite state size"
             );
-            size_overrides.insert(id.to_string(), (width, height));
-            composite_bodies.insert(id.to_string(), body);
+            size_overrides.insert(id.clone(), (width, height));
+            composite_bodies.insert(id.clone(), body);
         }
 
         let layout = layout_algo.layout_with_sizes(database, &size_overrides)?;
