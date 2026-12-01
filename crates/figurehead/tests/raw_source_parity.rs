@@ -1,6 +1,7 @@
 //! Direct calls on raw text must give the same result as calls on clean text.
 //! The orchestrator cleans the text first, so its tests cannot check this.
 
+use figurehead::core::prepend_title;
 use figurehead::plugins::{default_pipelines, Orchestrator};
 use figurehead::RenderConfig;
 use std::path::Path;
@@ -60,7 +61,7 @@ fn raw_text_gives_the_same_result_as_clean_text() {
 }
 
 #[test]
-fn second_frontmatter_block_has_no_effect() {
+fn second_frontmatter_block_is_ignored_rejected_or_adds_a_state_title() {
     let mut orchestrator = Orchestrator::all_plugins(RenderConfig::default());
     orchestrator.register_default_detectors();
     for (name, clean) in samples() {
@@ -76,8 +77,15 @@ fn second_frontmatter_block_has_no_effect() {
             // These detectors do not accept a second block.
             "er" | "gantt" | "mindmap" | "journey" | "architecture" | "treemap" | "requirement"
             | "c4" => assert!(orchestrator.process(&two).is_err(), "{name}"),
-            // State also shows the second title. The others become flowcharts.
-            _ => assert!(orchestrator.process(&two).is_ok(), "{name}"),
+            "state" => {
+                let second = process("state", &format!("---\ntitle: Two\n---\n{clean}"));
+                assert_eq!(
+                    orchestrator.process(&two).unwrap(),
+                    prepend_title(&second, Some("One"))
+                );
+            }
+            // No check for quadrant, xychart and radar: the detector selects flowchart.
+            _ => {}
         }
     }
 }

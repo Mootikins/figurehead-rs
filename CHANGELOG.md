@@ -81,6 +81,18 @@ examples from the official mermaid syntax docs render successfully.
 - All parsers read frontmatter, directives and comment lines with the same
   rules, also when you call them directly with raw text.
 - Timeline does not accept a `#` comment line before frontmatter.
+- If frontmatter has no end delimiter, sequence and class parse the text that
+  follows it. Before, they drew nothing.
+- Frontmatter keys can all have the same indentation, and a space can come
+  before the colon (`title : Text`).
+- In pie, packet, treemap, block and C4 diagrams, only `accDescr {` opens a
+  block that the parser skips. It can have any letter case. An `accTitle {` or
+  `accDescription {` block is not skipped.
+- gitGraph, like the other types, removes each `%%{ ... }%%` directive from the
+  text, also in a commit id or message. It reads the options from all
+  directives, also those on more than one line or after the header.
+- gitGraph reads frontmatter like Mermaid. Options must be in `config:`, and
+  the title must be a top-level `title:` key with a space after the colon.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 

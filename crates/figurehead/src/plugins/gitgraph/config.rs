@@ -11,7 +11,7 @@
 //! else (themes, `rotateCommitLabel`, `parallelCommits`, ...) is tolerated
 //! and ignored so real-world diagrams never fail to parse.
 
-use crate::core::{Direction, Source};
+use crate::core::{preprocess, Direction};
 use tracing::{debug, warn};
 
 /// Diagram-level configuration for a git graph
@@ -94,23 +94,22 @@ fn directive_value(payload: &str, key: &str) -> Option<String> {
 impl GitGraphConfig {
     /// Parse configuration from raw diagram input
     pub fn from_input(input: &str) -> Self {
-        let mut config = Self::default();
+        let preprocessed = preprocess(input);
+        let mut config = Self {
+            title: preprocessed.title,
+            ..Self::default()
+        };
 
-        // The lines before the first content line are the frontmatter, the
-        // directives and the comments. `Source` does not keep their text.
-        let source = Source::new(input);
-        let content_start = source.lines().next().map_or(0, |line| line.number - 1);
-        for line in input.lines().take(content_start) {
-            if line.trim_start().starts_with("%%{") {
-                config.apply_directive(line);
-            } else {
-                config.apply_frontmatter_line(line);
-            }
+        for line in preprocessed.raw_config.iter().flat_map(|raw| raw.lines()) {
+            config.apply_frontmatter_line(line);
         }
-
-        let header = source
+        for directive in &preprocessed.raw_directives {
+            config.apply_directive(directive);
+        }
+        let header = preprocessed
+            .text
             .lines()
-            .map(|line| line.text.trim())
+            .map(str::trim)
             .find(|text| text.to_lowercase().starts_with("gitgraph"));
         if let Some(header) = header {
             config.apply_header(header);
@@ -121,14 +120,8 @@ impl GitGraphConfig {
     }
 
     fn apply_frontmatter_line(&mut self, line: &str) {
-        // `title:` only appears at top level of the frontmatter; the other
-        // keys only appear inside `config.gitGraph`, so a flat scan is safe.
-        if let Some(value) = yaml_value(line, "title") {
-            let value = clean_value(value);
-            if !value.is_empty() {
-                self.title = Some(value);
-            }
-        } else if let Some(value) = yaml_value(line, "mainBranchName") {
+        // The options are only in `config.gitGraph`, so a flat scan is safe.
+        if let Some(value) = yaml_value(line, "mainBranchName") {
             let value = clean_value(value);
             if !value.is_empty() {
                 self.main_branch_name = value;
@@ -247,6 +240,52 @@ mod tests {
         let input = "%%{init: {'gitGraph': {'mainBranchName': 'trunk'}}}%%\ngitGraph\n  commit";
         let config = GitGraphConfig::from_input(input);
         assert_eq!(config.main_branch_name, "trunk");
+    }
+
+    #[test]
+    fn test_directive_on_the_header_line() {
+        let input = "%%{init: {'gitGraph': {'mainBranchName': 'trunk'}}}%% gitGraph TB:\n  commit";
+        let config = GitGraphConfig::from_input(input);
+        assert_eq!(config.main_branch_name, "trunk");
+        assert_eq!(config.direction, Some(Direction::TopDown));
+    }
+
+    #[test]
+    fn test_directive_lines_are_not_yaml() {
+        let input = "%%{init: {\n title: 'x',\n 'theme':'base'\n}}%%\ngitGraph\n  commit";
+        assert_eq!(GitGraphConfig::from_input(input).title, None);
+
+        let input = "%%{init: {gitGraph: {\n mainBranchName: 'trunk',\n}}}%%\ngitGraph\n  commit";
+        let config = GitGraphConfig::from_input(input);
+        assert_eq!(config.main_branch_name, "trunk");
+    }
+
+    #[test]
+    fn test_directive_after_the_header() {
+        let input = "gitGraph\n%%{init: {'gitGraph': {'mainBranchName': 'trunk'}}}%%\n  commit";
+        let config = GitGraphConfig::from_input(input);
+        assert_eq!(config.main_branch_name, "trunk");
+    }
+
+    #[test]
+    fn test_only_options_in_config_are_read() {
+        for (frontmatter, branch) in [
+            ("config:\n  gitGraph:\n    mainBranchName: trunk", "trunk"),
+            (
+                "  config :\n    gitGraph:\n      mainBranchName: trunk",
+                "trunk",
+            ),
+            ("mainBranchName: trunk", "main"),
+            ("gitGraph:\n  mainBranchName: trunk", "main"),
+        ] {
+            let input = format!("---\n{frontmatter}\n---\ngitGraph\n  commit");
+            let config = GitGraphConfig::from_input(&input);
+            assert_eq!(config.main_branch_name, branch, "{frontmatter:?}");
+        }
+
+        let input = "---\ntitle: Top\nconfig:\n  title: Nested\n---\ngitGraph\n  commit";
+        let config = GitGraphConfig::from_input(input);
+        assert_eq!(config.title.as_deref(), Some("Top"));
     }
 
     #[test]

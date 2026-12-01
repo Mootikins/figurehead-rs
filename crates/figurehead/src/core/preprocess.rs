@@ -133,6 +133,8 @@ fn normalize_line_endings(input: &str) -> String {
 /// This rule accepts more than mermaid's `frontMatterRegex`:
 /// - Blank lines or a byte order mark can come before the block.
 /// - The `---` delimiters can have indentation.
+/// - A `---` with the same indentation as the opening one closes the block.
+///   If there is none, a `---` with other indentation closes it.
 /// - If there is no closing `---`, the first `...` line (the YAML end marker)
 ///   closes the block.
 ///
@@ -144,15 +146,21 @@ fn extract_frontmatter(text: &str) -> (String, Option<Frontmatter>) {
         .position(|line| !line.trim().is_empty())
         .filter(|&open| lines[open].trim() == "---");
     let close = open.and_then(|open| {
-        let find = |end| (open + 1..lines.len()).find(|&i| lines[i].trim() == end);
-        find("---").or_else(|| find("..."))
+        let mut rest = open + 1..lines.len();
+        rest.clone()
+            .find(|&i| lines[i].trim_end() == lines[open].trim_end())
+            .or_else(|| rest.clone().find(|&i| lines[i].trim() == "---"))
+            .or_else(|| rest.find(|&i| lines[i].trim() == "..."))
     });
     let (Some(open), Some(close)) = (open, close) else {
         return (text.to_string(), None);
     };
 
-    // The YAML can have the same indentation as the opening delimiter.
-    let indent = lines[open].split("---").next().unwrap_or("");
+    // Top-level keys have the same indentation as the first YAML line.
+    let indent = lines[open + 1..close]
+        .iter()
+        .find(|line| !line.trim().is_empty())
+        .map_or("", |line| &line[..line.len() - line.trim_start().len()]);
     let yaml_lines: Vec<&str> = lines[open + 1..close]
         .iter()
         .map(|line| line.strip_prefix(indent).unwrap_or(line))
@@ -195,9 +203,8 @@ fn parse_frontmatter_yaml(lines: &[&str]) -> Frontmatter {
             if !value.is_empty() {
                 fm.display_mode = Some(value);
             }
-        } else if let Some(rest) = line.strip_prefix("config:") {
+        } else if let Some(inline) = top_level_value(line, "config") {
             in_config = true;
-            let inline = rest.trim();
             if !inline.is_empty() {
                 config_lines.push(inline.to_string());
             }
@@ -217,13 +224,14 @@ fn parse_frontmatter_yaml(lines: &[&str]) -> Frontmatter {
 
 /// Parse a top-level `key: value` scalar line, returning the unquoted value
 fn top_level_scalar(line: &str, key: &str) -> Option<String> {
-    let rest = line.strip_prefix(key)?;
-    let rest = rest.strip_prefix(':')?;
+    top_level_value(line, key).map(unquote)
+}
+
+/// Parse a top-level `key: value` line, returning the trimmed value
+fn top_level_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(key)?.trim_start().strip_prefix(':')?;
     // YAML requires a space (or end of line) after the colon
-    if !rest.is_empty() && !rest.starts_with(' ') && !rest.starts_with('\t') {
-        return None;
-    }
-    Some(unquote(rest.trim()))
+    (rest.is_empty() || rest.starts_with([' ', '\t'])).then(|| rest.trim())
 }
 
 /// Strip a single pair of matching surrounding quotes, if present
@@ -503,6 +511,34 @@ mod tests {
         assert_eq!(result.display_mode.as_deref(), Some("compact"));
         assert_eq!(result.title.as_deref(), Some("T"));
         assert_eq!(result.text, "\n\n\n\n\ngantt\n");
+    }
+
+    #[test]
+    fn dashes_with_other_indentation_do_not_close_frontmatter() {
+        let block = "---\ntitle: T\nconfig:\n  themeCSS: |\n    ---\n  theme: dark\n---\n";
+        for (input, body) in [
+            (format!("{block}pie\n"), "pie\n"),
+            (format!("\u{feff}{block}pie\n"), "pie\n"),
+            (
+                format!("  {}\n  pie\n", block.trim_end().replace('\n', "\n  ")),
+                "  pie\n",
+            ),
+        ] {
+            let result = preprocess(&input);
+            assert_eq!(result.title.as_deref(), Some("T"), "{input:?}");
+            assert_eq!(
+                result.raw_config.as_deref(),
+                Some("  themeCSS: |\n    ---\n  theme: dark")
+            );
+            assert_eq!(result.text, format!("{}{body}", "\n".repeat(7)));
+        }
+    }
+
+    #[test]
+    fn frontmatter_accepts_indented_keys_and_a_space_before_the_colon() {
+        let result = preprocess("---\n  title : T\n  config :\n    theme: dark\n---\npie\n");
+        assert_eq!(result.title.as_deref(), Some("T"));
+        assert_eq!(result.raw_config.as_deref(), Some("  theme: dark"));
     }
 
     #[test]
