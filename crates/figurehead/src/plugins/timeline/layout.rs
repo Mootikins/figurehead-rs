@@ -6,9 +6,8 @@
 //! Section headers span the columns of their periods within each band.
 
 use super::parser::TimelineDiagram;
-use crate::core::{split_breaks, wrap_label};
+use crate::core::{split_breaks, text_cells, wrap_label};
 use tracing::{debug, span, trace, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Maximum width of a band in character cells before wrapping
 pub const MAX_BAND_WIDTH: usize = 100;
@@ -83,7 +82,7 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
 /// Natural (unwrapped) display width of text, considering `<br>` segments
 fn natural_width(text: &str) -> usize {
     split_breaks(text)
-        .map(|segment| segment.trim().width())
+        .map(|segment| text_cells(segment.trim()))
         .max()
         .unwrap_or(0)
 }
@@ -262,7 +261,7 @@ mod tests {
         let col = &layout.bands[0].columns[0];
         assert!(col.events[0].len() > 1);
         for line in &col.events[0] {
-            assert!(UnicodeWidthStr::width(line.as_str()) <= MAX_CONTENT_WIDTH);
+            assert!(text_cells(line.as_str()) <= MAX_CONTENT_WIDTH);
         }
     }
 }

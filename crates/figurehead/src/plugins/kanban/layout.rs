@@ -4,9 +4,8 @@
 //! of columns wrap when the total width would exceed [`MAX_TOTAL_WIDTH`].
 
 use super::parser::KanbanBoard;
-use crate::core::wrap_label;
+use crate::core::{text_cells, wrap_label};
 use tracing::{debug, span, trace, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Maximum board width in character cells before wrapping column rows
 pub const MAX_TOTAL_WIDTH: usize = 100;
@@ -104,11 +103,8 @@ impl KanbanLayoutAlgorithm {
             .columns
             .iter()
             .flat_map(|c| {
-                std::iter::once(UnicodeWidthStr::width(c.title.as_str())).chain(
-                    c.cards
-                        .iter()
-                        .map(|card| UnicodeWidthStr::width(card.text.as_str())),
-                )
+                std::iter::once(text_cells(c.title.as_str()))
+                    .chain(c.cards.iter().map(|card| text_cells(card.text.as_str())))
             })
             .max()
             .unwrap_or(MIN_CARD_TEXT_WIDTH);
@@ -234,7 +230,7 @@ mod tests {
         let card = &layout.rows[0].columns[0].cards[0];
         assert!(card.text_lines.len() > 1);
         for line in &card.text_lines {
-            assert!(UnicodeWidthStr::width(line.as_str()) <= layout.card_text_width);
+            assert!(text_cells(line.as_str()) <= layout.card_text_width);
         }
     }
 

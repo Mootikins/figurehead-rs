@@ -3,9 +3,9 @@
 //! Calculates positions for participants, messages, notes, block frames,
 //! grouping boxes and activation bars.
 
+use crate::core::text_cells;
 use anyhow::Result;
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 use super::database::{
     Message, NotePosition, Participant, ParticipantKind, SequenceDatabase, SequenceItem,
@@ -131,7 +131,7 @@ impl SequenceLayoutAlgorithm {
     /// Actors reserve two extra columns for the "☺ " glyph prefix drawn
     /// in unicode mode.
     fn participant_width(&self, participant: &Participant) -> usize {
-        let label_width = UnicodeWidthStr::width(participant.label.as_str());
+        let label_width = text_cells(participant.label.as_str());
         let actor_extra = match participant.kind {
             ParticipantKind::Actor => 2,
             ParticipantKind::Participant => 0,
@@ -162,7 +162,7 @@ impl SequenceLayoutAlgorithm {
     fn max_line_width(lines: &[String]) -> usize {
         lines
             .iter()
-            .map(|l| UnicodeWidthStr::width(l.as_str()))
+            .map(|l| text_cells(l.as_str()))
             .max()
             .unwrap_or(0)
     }
@@ -580,11 +580,11 @@ impl SequenceLayoutAlgorithm {
                 SequenceItem::BlockStart { kind, label } => {
                     let depth = frame_stack.len();
                     let keyword = kind.keyword();
-                    let label_len = UnicodeWidthStr::width(keyword)
+                    let label_len = text_cells(keyword)
                         + if label.is_empty() {
                             0
                         } else {
-                            UnicodeWidthStr::width(label.as_str()) + 1
+                            text_cells(label.as_str()) + 1
                         };
                     frame_width_req = frame_width_req.max(2 * frame_inset(depth) + label_len + 8);
                     frame_stack.push((
@@ -604,7 +604,7 @@ impl SequenceLayoutAlgorithm {
                 SequenceItem::BlockDivider { label } => {
                     if let Some((frame, depth)) = frame_stack.last_mut() {
                         frame.dividers.push((y, label.clone()));
-                        let label_len = UnicodeWidthStr::width(label.as_str());
+                        let label_len = text_cells(label.as_str());
                         frame_width_req =
                             frame_width_req.max(2 * frame_inset(*depth) + label_len + 8);
                         y += 1;
@@ -682,7 +682,7 @@ impl SequenceLayoutAlgorithm {
         let mut total_width = content_max_x + 3 + extra_right;
         total_width = total_width.max(frame_width_req);
         if let Some(t) = &title {
-            total_width = total_width.max(UnicodeWidthStr::width(t.as_str()) + 2);
+            total_width = total_width.max(text_cells(t.as_str()) + 2);
         }
 
         // Assign frame x extents now that the width is known

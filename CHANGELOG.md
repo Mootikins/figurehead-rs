@@ -113,14 +113,24 @@ examples from the official mermaid syntax docs render successfully.
   text do not move or cover the borders of state notes at the top level, the
   quadrant frame, or C4 boxes.
 - Flowchart subgraph titles show wide characters, and long titles do not cover
-  the corners. A `<br>` in a title becomes a space. As in other text, a
-  character without a width, such as a combining accent or a Thai vowel mark, or
-  a tab is not drawn.
+  the corners. A `<br>` in a title becomes a space.
+- Text keeps its marks: Thai and Hindi vowel signs, accents, joined emoji and
+  flags stay complete. A cut or an overwrite keeps or removes a character with
+  all its marks. A mark without a base gets a no-break space as its base.
+- Layout, drawing and cuts use one width rule: the sum of the character widths
+  (`wcwidth`). Terminals that show a joined emoji in 2 cells, or a VS16 emoji
+  such as ❤️ in 2 cells, can show the border after it in a different column.
+- In all diagram types, a tab in measured or drawn text is one space. Other
+  control characters, and format characters such as direction controls, are not
+  drawn in boxes, columns and labels that Figurehead measures.
+- Composite states keep the wide text of their titles, labels and notes. Before,
+  each wide character could erase the one before it.
+- Flowchart shapes center labels that are not ASCII by cells, not by bytes.
+  A trapezoid with such a label does not cause a crash.
 - In a sequence diagram, if the last section of a block is empty, its label is
   not drawn. Before, the end of a label wider than the block could show after
   the bottom border.
-- XY charts place and cut category names by display width. Titles still count
-  characters.
+- XY charts place and cut category names and center titles by display width.
 - `Orchestrator::all_plugins` and `with_all_plugins` detect all types.
   `flowchart` and `with_flowchart_plugins` detect flowcharts. A call to
   `register_default_detectors` is not necessary after these constructors, but
@@ -148,7 +158,8 @@ examples from the official mermaid syntax docs render successfully.
   databases in declaration order, not a `HashMap`. To find one composite
   state, use `composite`.
 - **Breaking:** the `width`, `height` and `grid` fields of `AsciiCanvas` are
-  private. Use `width()`, `height()` and `get_char`.
+  private. Use `width()`, `height()` and `get_char`. `set_char` does not draw a
+  character that has no width.
 - The CLI matches color labels only against the text of the diagram. Before, a
   label such as `38` could match inside a color code and break it. A label does
   not match inside a longer label that has a color.

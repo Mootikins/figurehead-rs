@@ -8,8 +8,8 @@ use tracing::{debug, info, span, trace, Level};
 use super::layout::wrap_node_label;
 use super::{FlowchartDatabase, FlowchartLayoutAlgorithm, PositionedNode, PositionedSubgraph};
 use crate::core::{
-    AsciiCanvas, BoxChars, CharacterSet, Database, DiamondStyle, EdgeType, LayoutAlgorithm,
-    NodeShape, Rect, Renderer,
+    text_cells, AsciiCanvas, BoxChars, CharacterSet, Database, DiamondStyle, EdgeType,
+    LayoutAlgorithm, NodeShape, Rect, Renderer,
 };
 
 /// Flowchart ASCII renderer
@@ -109,7 +109,7 @@ impl FlowchartRenderer {
         let (x, y, w) = (subgraph.x, subgraph.y, subgraph.width);
         // The layout keeps space for this text between the corners
         let title = format!(" {} ", subgraph.title);
-        let left = w.saturating_sub(AsciiCanvas::text_cells(&title)) / 2;
+        let left = w.saturating_sub(text_cells(&title)) / 2;
         canvas.set_char(x, y, chars.top_left);
         canvas.draw_horizontal_line(x + 1, y, w - 2, chars.horizontal);
         canvas.set_char(x + w - 1, y, chars.top_right);
@@ -123,8 +123,6 @@ impl FlowchartRenderer {
         label: &str,
         chars: BoxChars,
     ) {
-        use unicode_width::UnicodeWidthStr;
-
         let x = node.x;
         let y = node.y;
         let w = node.width;
@@ -149,7 +147,7 @@ impl FlowchartRenderer {
         let start_y = y + (h.saturating_sub(total_lines)) / 2;
 
         for (i, line) in lines.iter().enumerate() {
-            let line_width = UnicodeWidthStr::width(line.as_str());
+            let line_width = text_cells(line.as_str());
             let label_x = x + (w.saturating_sub(line_width)) / 2;
             let label_y = start_y + i;
             if label_y > y && label_y < y + h - 1 {
@@ -199,7 +197,7 @@ impl FlowchartRenderer {
         let mid_y = y + h / 2;
         canvas.set_char(x, mid_y, '<');
         canvas.set_char(x + w - 1, mid_y, '>');
-        let label_x = x + (w.saturating_sub(label.len())) / 2;
+        let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
         canvas.draw_text(label_x.max(x + 1), mid_y, label);
 
         // Upper and lower slants
@@ -261,7 +259,7 @@ impl FlowchartRenderer {
             canvas.set_char(x, y + row, wall);
             canvas.set_char(x + w - 1, y + row, wall);
         }
-        let label_x = x + (w.saturating_sub(label.len())) / 2;
+        let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
         canvas.draw_text(label_x.max(x + 1), label_y, label);
 
         // Bottom rim mirrors top
@@ -307,7 +305,7 @@ impl FlowchartRenderer {
             }
 
             if row == h / 2 {
-                let label_x = left_x + (w.saturating_sub(label.len())) / 2;
+                let label_x = left_x + (w.saturating_sub(text_cells(label))) / 2;
                 canvas.draw_text(label_x.max(left_x + 1), row_y, label);
             }
         }
@@ -338,7 +336,7 @@ impl FlowchartRenderer {
             canvas.set_char(left_x, y + row, '/');
             canvas.set_char(right_x, y + row, '\\');
             if row == h / 2 {
-                let label_x = left_x + (right_x.saturating_sub(left_x) + 1 - label.len()) / 2;
+                let label_x = left_x + (right_x + 1).saturating_sub(left_x + text_cells(label)) / 2;
                 canvas.draw_text(label_x.max(left_x + 1), y + row, label);
             }
         }
@@ -382,7 +380,7 @@ impl FlowchartRenderer {
                 let mid_y = y + h / 2;
                 canvas.set_char(x, mid_y, vert);
                 canvas.set_char(x + w - 1, mid_y, vert);
-                let label_x = x + (w.saturating_sub(label.len())) / 2;
+                let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
                 canvas.draw_text(label_x.max(x + 1), mid_y, label);
 
                 // Bottom row
@@ -433,7 +431,7 @@ impl FlowchartRenderer {
                 // Middle row: triangle points and label
                 canvas.set_char(x, mid_y, '◁');
                 canvas.set_char(x + w - 1, mid_y, '▷');
-                let label_x = x + (w.saturating_sub(label.len())) / 2;
+                let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
                 canvas.draw_text(label_x.max(x + 1), mid_y, label);
 
                 // Bottom row: overlines with ╲╱ cap
@@ -479,7 +477,7 @@ impl FlowchartRenderer {
                     // Middle row: brackets and label
                     canvas.set_char(x, mid_y, '⧼');
                     canvas.set_char(x + w - 1, mid_y, '⧽');
-                    let label_x = x + (w.saturating_sub(label.len())) / 2;
+                    let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
                     canvas.draw_text(label_x.max(x + 1), mid_y, label);
 
                     // Bottom bar: overlines with ⟍⟋ cap
@@ -512,7 +510,7 @@ impl FlowchartRenderer {
                     // Middle row with brackets and label
                     canvas.set_char(x, mid_y, '⧼');
                     canvas.set_char(x + w - 1, mid_y, '⧽');
-                    let label_x = x + (w.saturating_sub(label.len())) / 2;
+                    let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
                     canvas.draw_text(label_x.max(x + 1), mid_y, label);
 
                     // Lower contracting rows - staggered
@@ -555,7 +553,7 @@ impl FlowchartRenderer {
                 // Middle row with label
                 canvas.set_char(x, mid_y, '<');
                 canvas.set_char(x + w - 1, mid_y, '>');
-                let label_x = x + (w.saturating_sub(label.len())) / 2;
+                let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
                 canvas.draw_text(label_x.max(x + 1), mid_y, label);
 
                 // Lower contracting rows (between middle and bottom point)
@@ -599,7 +597,7 @@ impl FlowchartRenderer {
 
         // Label
         let label_y = y + h / 2;
-        let label_x = x + (w.saturating_sub(label.len())) / 2;
+        let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
         canvas.draw_text(label_x.max(x + 1), label_y, label);
 
         // Bottom
@@ -617,8 +615,6 @@ impl FlowchartRenderer {
 
     /// Stadium (pill) shape: rounded corners with parenthesis sides
     fn draw_stadium(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str) {
-        use unicode_width::UnicodeWidthStr;
-
         let x = node.x;
         let y = node.y;
         let w = node.width;
@@ -647,7 +643,7 @@ impl FlowchartRenderer {
         let lines = wrap_node_label(label, MAX_LABEL_WIDTH);
         let start_y = y + (h.saturating_sub(lines.len())) / 2;
         for (i, line) in lines.iter().enumerate() {
-            let line_width = UnicodeWidthStr::width(line.as_str());
+            let line_width = text_cells(line.as_str());
             let label_x = x + (w.saturating_sub(line_width)) / 2;
             let label_y = start_y + i;
             if label_y > y && label_y < y + h - 1 {
@@ -692,7 +688,7 @@ impl FlowchartRenderer {
 
         // Label
         let label_y = y + h / 2;
-        let label_x = x + (w.saturating_sub(label.len())) / 2;
+        let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
         canvas.draw_text(label_x.max(x + 2), label_y, label);
 
         // Bottom
@@ -734,7 +730,7 @@ impl FlowchartRenderer {
             }
 
             if row == h / 2 {
-                let label_x = left_x + (w.saturating_sub(label.len())) / 2;
+                let label_x = left_x + (w.saturating_sub(text_cells(label))) / 2;
                 canvas.draw_text(label_x.max(left_x + 1), row_y, label);
             }
         }
@@ -767,7 +763,7 @@ impl FlowchartRenderer {
             canvas.set_char(left_x, y + row, '\\');
             canvas.set_char(right_x, y + row, '/');
             if row == h / 2 {
-                let label_x = left_x + (right_x.saturating_sub(left_x) + 1 - label.len()) / 2;
+                let label_x = left_x + (right_x + 1).saturating_sub(left_x + text_cells(label)) / 2;
                 canvas.draw_text(label_x.max(left_x + 1), y + row, label);
             }
         }
@@ -1176,14 +1172,12 @@ impl FlowchartRenderer {
         direction: crate::core::Direction,
         obstacles: &[(usize, usize, usize, usize)],
     ) {
-        use unicode_width::UnicodeWidthStr;
-
         let waypoints = &edge.waypoints;
         if waypoints.len() < 2 || label.is_empty() {
             return;
         }
 
-        let w = UnicodeWidthStr::width(label);
+        let w = text_cells(label);
         let wi = w as isize;
         let (x1, y1) = waypoints[0];
         let (xn, yn) = waypoints[waypoints.len() - 1];

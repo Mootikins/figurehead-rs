@@ -16,8 +16,8 @@
 //! without frontmatter, directives, comments or CRLF pass through with their
 //! line content unchanged, so existing plugin behavior is preserved.
 
+use super::text_cells;
 use tracing::{debug, span, trace, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Result of preprocessing mermaid markup
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -101,10 +101,10 @@ pub fn prepend_title(output: &str, title: Option<&str>) -> String {
         _ => return output.to_string(),
     };
 
-    let title_width = UnicodeWidthStr::width(title);
+    let title_width = text_cells(title);
     let max_line_width = output
         .lines()
-        .map(|line| UnicodeWidthStr::width(line.trim_end()))
+        .map(|line| text_cells(line.trim_end()))
         .max()
         .unwrap_or(0);
     let padding = max_line_width.saturating_sub(title_width) / 2;

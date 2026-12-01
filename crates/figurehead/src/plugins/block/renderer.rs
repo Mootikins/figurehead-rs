@@ -7,9 +7,10 @@
 
 use super::database::{ArrowDir, ArrowHead, BlockDiagram, BlockShape};
 use super::layout::{BlockLayout, PlacedBlock};
-use crate::core::{wrap_label, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect, RenderConfig};
+use crate::core::{
+    text_cells, wrap_label, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect, RenderConfig,
+};
 use tracing::{debug, span, warn, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Maximum label width before wrapping (matches the layout module)
 const MAX_LABEL_WIDTH: usize = 26;
@@ -68,9 +69,9 @@ impl BlockRenderer {
         let chars = BoxChars::double(self.style);
         canvas.draw_frame(Rect::new(p.x, p.y, p.w, p.h), &chars);
         let title = label.trim();
-        if !title.is_empty() && p.w > UnicodeWidthStr::width(title) + 4 {
+        if !title.is_empty() && p.w > text_cells(title) + 4 {
             let text = format!(" {title} ");
-            let tx = p.x + (p.w - UnicodeWidthStr::width(text.as_str())) / 2;
+            let tx = p.x + (p.w - text_cells(text.as_str())) / 2;
             canvas.draw_text(tx, p.y, &text);
         }
     }
@@ -203,7 +204,7 @@ impl BlockRenderer {
             if ly <= p.y || ly >= p.y + p.h - 1 {
                 continue;
             }
-            let lw = UnicodeWidthStr::width(line.as_str());
+            let lw = text_cells(line.as_str());
             let lx = p.x + (p.w.saturating_sub(lw)) / 2;
             canvas.draw_text(lx.max(p.x + 1), ly, line);
         }

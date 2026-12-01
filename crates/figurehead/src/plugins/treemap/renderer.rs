@@ -6,9 +6,10 @@
 //! an ellipsis cell. A legend below lists values that could not be shown.
 
 use super::layout::{format_value, Region, RegionKind, TreemapLayout};
-use crate::core::{truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, RenderConfig};
+use crate::core::{
+    text_cells, truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, RenderConfig,
+};
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Renderer for treemap layouts
 pub struct TreemapRenderer {
@@ -38,7 +39,7 @@ impl TreemapRenderer {
 
         let mut out = String::new();
         if let Some(title) = title.filter(|t| !t.is_empty()) {
-            let pad = layout.width.saturating_sub(title.width()) / 2;
+            let pad = layout.width.saturating_sub(text_cells(title)) / 2;
             out.push_str(&" ".repeat(pad));
             out.push_str(title);
             out.push('\n');
@@ -84,7 +85,7 @@ impl TreemapRenderer {
                 let mut label = region.label.clone();
                 if let Some(v) = region.value {
                     let with_value = format!("{}: {}", label, format_value(v));
-                    if with_value.width() + 2 <= interior_w {
+                    if text_cells(&with_value) + 2 <= interior_w {
                         label = with_value;
                     }
                 }
@@ -180,7 +181,7 @@ mod tests {
             CharacterSet::Unicode,
         );
         for line in out.lines() {
-            assert!(line.width() <= layout::WIDTH, "line too wide: {line}");
+            assert!(text_cells(line) <= layout::WIDTH, "line too wide: {line}");
         }
     }
 }

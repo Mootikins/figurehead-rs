@@ -7,10 +7,9 @@
 //! of mermaid's renderer.
 
 use super::database::{BlockDiagram, BlockShape};
-use crate::core::wrap_label;
+use crate::core::{text_cells, wrap_label};
 use std::collections::HashMap;
 use tracing::{debug, span, trace, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Horizontal gap between grid cells
 const H_GAP: usize = 2;
@@ -183,7 +182,7 @@ fn natural_size(
     let size = match &block.shape {
         BlockShape::Composite => {
             let grid = build_grid(diagram, idx, sizes);
-            let label_w = UnicodeWidthStr::width(block.label.as_str());
+            let label_w = text_cells(block.label.as_str());
             let mut w = grid.inner_width() + 4; // border + padding
             if label_w > 0 {
                 w = w.max(label_w + 6);
@@ -194,14 +193,14 @@ fn natural_size(
         BlockShape::Space => (MIN_CELL_WIDTH, MIN_ROW_HEIGHT),
         BlockShape::BlockArrow(_) => {
             let label = block.label.trim();
-            let lw = UnicodeWidthStr::width(label);
+            let lw = text_cells(label);
             ((lw + 8).max(9), MIN_ROW_HEIGHT)
         }
         shape => {
             let lines = wrap_label(&block.label, MAX_LABEL_WIDTH);
             let text_w = lines
                 .iter()
-                .map(|l| UnicodeWidthStr::width(l.as_str()))
+                .map(|l| text_cells(l.as_str()))
                 .max()
                 .unwrap_or(0);
             let text_h = lines.len().max(1);

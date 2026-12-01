@@ -16,9 +16,8 @@
 //! rule. The character set (ascii vs unicode) comes from [`RenderConfig`].
 
 use super::layout::{KanbanColumnLayout, KanbanLayout};
-use crate::core::{AsciiCanvas, BoxChars, Rect, RenderConfig};
+use crate::core::{text_cells, AsciiCanvas, BoxChars, Rect, RenderConfig};
 use tracing::{debug, span, trace, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Renderer for kanban boards
 #[derive(Debug, Default)]
@@ -82,7 +81,7 @@ impl KanbanRenderer {
         // Title (centered)
         let mut cy = y + 1;
         for line in &column.title_lines {
-            let line_width = UnicodeWidthStr::width(line.as_str());
+            let line_width = text_cells(line.as_str());
             let offset = 1 + (width - 2).saturating_sub(line_width) / 2;
             canvas.draw_text(x + offset, cy, line);
             cy += 1;

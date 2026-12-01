@@ -8,11 +8,10 @@
 
 use super::database::SankeyDiagram;
 use super::layout::assign_stages;
-use crate::core::{CharacterSet, RenderConfig};
+use crate::core::{pad_text, text_cells, CharacterSet, RenderConfig};
 use anyhow::Result;
 use std::cmp::Ordering;
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Renderer for sankey diagrams
 pub struct SankeyRenderer {
@@ -94,7 +93,7 @@ impl SankeyRenderer {
         let src_width = diagram
             .links
             .iter()
-            .map(|l| UnicodeWidthStr::width(l.source.as_str()))
+            .map(|l| text_cells(l.source.as_str()))
             .max()
             .unwrap_or(0);
         let val_width = diagram
@@ -118,11 +117,11 @@ impl SankeyRenderer {
 
             let c = thickness(link.value);
             let value_text = format_value(link.value);
-            let src_pad = " ".repeat(src_width - UnicodeWidthStr::width(link.source.as_str()));
+            let source = pad_text(&link.source, src_width);
             let fill: String = std::iter::repeat_n(c, val_width - value_text.len() + 2).collect();
             lines.push(format!(
-                "{}{} {}{}{}{}{}{} {}",
-                link.source, src_pad, c, c, value_text, fill, c, chars.arrow, link.target
+                "{} {}{}{}{}{}{} {}",
+                source, c, c, value_text, fill, c, chars.arrow, link.target
             ));
         }
 
@@ -133,11 +132,7 @@ impl SankeyRenderer {
             let mut ordered: Vec<&str> = nodes.clone();
             ordered.sort_by_key(|&name| (stages[name], node_order(name)));
 
-            let node_width = ordered
-                .iter()
-                .map(|n| UnicodeWidthStr::width(*n))
-                .max()
-                .unwrap_or(0);
+            let node_width = ordered.iter().map(|n| text_cells(n)).max().unwrap_or(0);
             let fmt_total = |total: Option<&f64>| match total {
                 Some(v) => format_value(*v),
                 None => "-".to_string(),
@@ -156,11 +151,9 @@ impl SankeyRenderer {
             lines.push(String::new());
             lines.push("Node totals".to_string());
             for name in ordered {
-                let pad = " ".repeat(node_width - UnicodeWidthStr::width(name));
                 lines.push(format!(
-                    "  {}{}  in {:>iw$}  out {:>ow$}",
-                    name,
-                    pad,
+                    "  {}  in {:>iw$}  out {:>ow$}",
+                    pad_text(name, node_width),
                     fmt_total(totals_in.get(name)),
                     fmt_total(totals_out.get(name)),
                     iw = in_width,

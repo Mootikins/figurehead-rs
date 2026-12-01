@@ -8,7 +8,7 @@
 
 use super::database::{C4Boundary, C4Diagram, C4Element, C4Item, C4Rel, C4Type};
 use super::layout::{self, Block};
-use crate::core::{wrap_label, AsciiCanvas, BoxChars, LineChars, Rect, RenderConfig};
+use crate::core::{text_cells, wrap_label, AsciiCanvas, BoxChars, LineChars, Rect, RenderConfig};
 use crate::plugins::class::router::{self, Dir, Pass};
 use std::collections::HashMap;
 use tracing::{debug, info, span, warn, Level};
@@ -54,7 +54,7 @@ impl C4Renderer {
             canvas.draw_text(0, y0 + i, line);
         }
         if let Some(title) = &diagram.title {
-            let len = AsciiCanvas::text_cells(title);
+            let len = text_cells(title);
             let center = root.width.max(len) / 2;
             canvas.draw_text(center - len / 2, 0, title);
         }
@@ -515,7 +515,7 @@ impl C4Renderer {
         if label.is_empty() {
             return;
         }
-        let len = AsciiCanvas::text_cells(label);
+        let len = text_cells(label);
         let mid = (y_start + y_end) / 2;
         for dy in offsets(y_end.saturating_sub(y_start) + 1) {
             let y = mid as i64 + dy;
@@ -561,7 +561,7 @@ impl C4Renderer {
         y: usize,
         label: &str,
     ) -> bool {
-        let len = AsciiCanvas::text_cells(label);
+        let len = text_cells(label);
         let start_x = x.saturating_sub(len / 2);
         // Ring search around the point: nearby rows first, sliding the label
         // horizontally to find a fully free strip.

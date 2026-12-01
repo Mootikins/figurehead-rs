@@ -8,10 +8,10 @@
 //! are fitted around the bounding boxes of their members.
 
 use super::database::{icon_tag, ArchDatabase, Side};
+use crate::core::text_cells;
 use anyhow::Result;
 use std::collections::{HashMap, VecDeque};
 use tracing::{debug, span, trace, warn, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Kind of a placed node
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +125,7 @@ impl ArchLayoutAlgorithm {
             .edges()
             .iter()
             .filter_map(|e| e.title.as_deref())
-            .map(UnicodeWidthStr::width)
+            .map(text_cells)
             .max()
             .unwrap_or(0);
         let hgap = (self.hgap + 2 * depth).max(max_title + 4);
@@ -177,7 +177,7 @@ fn node_specs(db: &ArchDatabase) -> Vec<NodeSpec> {
             Some(t) if !t.is_empty() => format!("({}) {}", t, label),
             _ => label,
         };
-        let width = UnicodeWidthStr::width(content.as_str()) + 4; // borders + padding
+        let width = text_cells(content.as_str()) + 4; // borders + padding
         specs.push(NodeSpec {
             id: svc.id.clone(),
             kind: NodeKind::Service,

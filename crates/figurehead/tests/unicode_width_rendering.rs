@@ -284,7 +284,7 @@ fn xychart_emoji_labels_do_not_touch_and_keep_the_axis_straight() {
     .unwrap();
     let axis: Vec<usize> = output
         .lines()
-        .filter_map(|line| line.find(['┤', '└']).map(|at| line[..at].width()))
+        .filter_map(|line| line.find(['┤', '└']).map(|at| cells(&line[..at])))
         .collect();
     assert_eq!(axis, [17; 3], "{output}");
 }
@@ -367,12 +367,7 @@ fn flowchart_subgraph_title_keeps_its_text_and_the_corners() {
         "❤️❤️❤️❤️",
         "one<br>two",
     ] {
-        // The canvas does not keep characters without a width.
-        let expected: String = title
-            .replace("<br>", " ")
-            .chars()
-            .filter(|c| UnicodeWidthChar::width(*c) != Some(0))
-            .collect();
+        let expected = title.replace("<br>", " ");
         // In the first box, the title sets the width. In the second, the nodes do.
         for nodes in ["A", "A[A wide node label] ~~~ B[A wide node label]"] {
             let output =
@@ -389,4 +384,139 @@ fn flowchart_subgraph_title_keeps_its_text_and_the_corners() {
             );
         }
     }
+}
+
+/// Thai, Hindi, an accent, emoji with ZWJ, VS16, skin tone and flag, Arabic, CJK
+const MARKED_TEXTS: [&str; 9] = [
+    "ที่นี่",
+    "हिन्दी",
+    "cafe\u{301}",
+    "👨\u{200d}👩\u{200d}👧",
+    "❤️",
+    "👋🏽",
+    "🇫🇷🇯🇵",
+    "سلام",
+    "日本語",
+];
+
+#[test]
+fn each_diagram_type_keeps_complete_text() {
+    for text in MARKED_TEXTS {
+        for source in [
+            format!("graph LR\n A[{text}] -->|{text}| B\n"),
+            format!("graph TD\n subgraph s[\"{text}\"]\n A\n end"),
+            format!("sequenceDiagram\n participant A as {text}\n loop {text}\n A->>B: {text}\n end\n note over A: {text}"),
+            format!("classDiagram\n A --> B : {text}\n note for A \"{text}\""),
+            format!("stateDiagram-v2\n state \"{text}\" as s\n s --> t : {text}\n note right of s : {text}"),
+            format!("stateDiagram-v2\n state \"{text}\" as s {{\n a --> b : {text}\n note right of a : {text}\n }}"),
+            format!("erDiagram\n A ||--o{{ B : \"{text}\""),
+            format!("pie\n \"{text}\" : 3"),
+            format!("gantt\n dateFormat YYYY-MM-DD\n section {text}\n {text} :2026-01-01, 3d"),
+            format!("mindmap\n root(({text}))\n  {text}"),
+            format!("timeline\n section S\n {text} : {text}"),
+            format!("kanban\n c[{text}]\n  t[{text}]"),
+            format!("treemap-beta\n \"{text}\": 10"),
+            format!("sankey-beta\n{text},B,3"),
+            format!("journey\n section {text}\n {text}: 5: Me"),
+            format!("packet-beta\n0-15: \"{text}\""),
+            format!("quadrantChart\n quadrant-1 {text}\n {text}: [0.3, 0.3]"),
+            format!("xychart-beta\n x-axis [\"{text}\", \"a long name\"]\n bar [3, 5]"),
+            format!("xychart-beta horizontal\n x-axis [\"{text}\", b]\n bar [3, 5]"),
+            format!("block-beta\n a[\"{text}\"]"),
+            format!("C4Context\n Person(a, \"{text}\")"),
+            format!("architecture-beta\n service a(server)[{text}]"),
+        ] {
+            let output = figurehead::render(&source).unwrap();
+            let found = output.matches(text).count();
+            let expected = source.matches(text).count();
+            assert!(found >= expected, "{found} of {expected} {text:?}\n{source}\n{output}");
+        }
+    }
+}
+
+#[test]
+fn boxes_of_text_with_marks_are_rectangular() {
+    for text in MARKED_TEXTS {
+        for source in [
+            format!("graph TD\n A[{text}]"),
+            format!("graph TD\n A([{text}])"),
+            format!("classDiagram\n class A[\"{text}\"]"),
+            format!("stateDiagram-v2\n state \"{text}{text}{text}\" as s"),
+            format!("stateDiagram-v2\n state \"{text}{text}{text}\" as s {{\n a\n }}"),
+            format!("mindmap\n root(({text}))"),
+            format!("packet-beta\n0-15: \"{text}\""),
+            // A mark without a base gets a no-break space
+            format!("graph TD\n A[\"\u{301}{text}\"]"),
+            format!("mindmap\n root((\u{301}{text}))"),
+            format!("packet-beta\n0-15: \"\u{301}{text}\""),
+        ] {
+            let output = figurehead::render(&source).unwrap();
+            let lines: Vec<&str> = output
+                .lines()
+                .filter(|line| line.contains(['│', '║', '┌', '╔', '└', '╚', '(', '╭', '╰', '├']))
+                .collect();
+            assert!(lines.len() >= 3, "{output}");
+            assert_same_width(&lines, &output);
+        }
+    }
+}
+
+#[test]
+fn flowchart_shapes_center_wide_labels() {
+    // Each of these shapes used the number of bytes
+    for (open, close) in [
+        ("{", "}"),
+        ("((", "))"),
+        ("(((", ")))"),
+        ("{{", "}}"),
+        ("[(", ")]"),
+        (">", "]"),
+        ("[/", "/]"),
+        ("[\\", "\\]"),
+        ("[/", "\\]"),
+        ("[\\", "/]"),
+    ] {
+        for text in ["日本語のラベル", "ที่นี่ที่นี่ที่นี่", "हिन्दी"]
+        {
+            let render = |label: &str| {
+                figurehead::render(&format!("graph TD\n A{open}{label}{close}")).unwrap()
+            };
+            let ascii = "x".repeat(cells(text));
+            let output = render(text);
+            assert!(output.contains(text), "{open} {output}");
+            assert_eq!(output.replace(text, &ascii), render(&ascii), "{open}");
+        }
+    }
+}
+
+#[test]
+fn state_composite_keeps_wide_text_and_borders() {
+    let note = "日本語のノート";
+    for body in [
+        format!("a --> b : {note}\n note right of a : {note}"),
+        format!("a\n --\n b\n note right of b : {note}"),
+        format!("state \"{note}\" as inner {{\n a\n note right of a : {note}\n }}"),
+    ] {
+        let source = format!("stateDiagram-v2\n state \"{note}\" as s {{\n {body}\n }}");
+        let output = figurehead::render(&source).unwrap();
+        assert_eq!(
+            output.matches(note).count(),
+            source.matches(note).count(),
+            "{output}"
+        );
+        let lines: Vec<&str> = output.lines().collect();
+        assert_same_width(&lines, &output);
+    }
+}
+
+#[test]
+fn cuts_keep_the_marks_with_their_base() {
+    let cut = |source: &str| figurehead::render(source).unwrap();
+    // Three cells hold two characters of Hindi text, because each has a vowel sign
+    let output = cut("packet-beta\n0-1: \"दीदी\"\n2-15: \"x\"");
+    assert!(output.contains("│दी │"), "{output}");
+    let output = cut("packet-beta\n0-1: \"👨\u{200d}👩\u{200d}👧\"\n2-15: \"x\"");
+    assert!(output.contains("│   │"), "{output}");
+    let output = cut("packet-beta\n0-1: \"e\u{301}e\u{301}e\u{301}e\u{301}\"\n2-15: \"x\"");
+    assert!(output.contains("│e\u{301}e\u{301}e\u{301}│"), "{output}");
 }

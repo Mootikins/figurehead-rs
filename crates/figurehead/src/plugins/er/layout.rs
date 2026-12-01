@@ -4,9 +4,9 @@
 //! routes relationship edges between them with cardinality markers and
 //! labels expressed as canvas texts.
 
+use crate::core::{pad_text, text_cells};
 use anyhow::Result;
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 use super::database::{Attribute, Cardinality, ErDatabase, ErDirection};
 
@@ -61,12 +61,6 @@ pub struct ErLayoutResult {
 /// ER diagram layout algorithm
 pub struct ErLayoutAlgorithm;
 
-/// Pad a string with spaces to the given display width
-fn pad(s: &str, width: usize) -> String {
-    let w = UnicodeWidthStr::width(s);
-    format!("{}{}", s, " ".repeat(width.saturating_sub(w)))
-}
-
 /// Format attribute rows with aligned type/name/keys/comment columns
 fn format_attr_rows(attrs: &[Attribute]) -> Vec<String> {
     if attrs.is_empty() {
@@ -74,18 +68,18 @@ fn format_attr_rows(attrs: &[Attribute]) -> Vec<String> {
     }
     let type_w = attrs
         .iter()
-        .map(|a| UnicodeWidthStr::width(a.attr_type.as_str()))
+        .map(|a| text_cells(a.attr_type.as_str()))
         .max()
         .unwrap_or(0);
     let name_w = attrs
         .iter()
-        .map(|a| UnicodeWidthStr::width(a.name.as_str()))
+        .map(|a| text_cells(a.name.as_str()))
         .max()
         .unwrap_or(0);
     let keys_strs: Vec<String> = attrs.iter().map(|a| a.keys.join(",")).collect();
     let keys_w = keys_strs
         .iter()
-        .map(|k| UnicodeWidthStr::width(k.as_str()))
+        .map(|k| text_cells(k.as_str()))
         .max()
         .unwrap_or(0);
 
@@ -93,10 +87,14 @@ fn format_attr_rows(attrs: &[Attribute]) -> Vec<String> {
         .iter()
         .zip(&keys_strs)
         .map(|(a, keys)| {
-            let mut row = format!("{} {}", pad(&a.attr_type, type_w), pad(&a.name, name_w));
+            let mut row = format!(
+                "{} {}",
+                pad_text(&a.attr_type, type_w),
+                pad_text(&a.name, name_w)
+            );
             if keys_w > 0 {
                 row.push(' ');
-                row.push_str(&pad(keys, keys_w));
+                row.push_str(&pad_text(keys, keys_w));
             }
             if let Some(comment) = &a.comment {
                 row.push_str(&format!(" \"{}\"", comment));
@@ -124,7 +122,7 @@ fn centered_label_x(lo: usize, hi: usize, tw: usize) -> usize {
 /// corner characters.
 fn horizontal_run_label(label: &str, sx: usize, tx: usize, hrow: usize) -> (String, usize, usize) {
     let text = format!(" {} ", label);
-    let tw = UnicodeWidthStr::width(text.as_str());
+    let tw = text_cells(text.as_str());
     let (lo, hi) = (sx.min(tx), sx.max(tx));
     if hi - lo + 1 >= tw + 2 {
         (text, centered_label_x(lo, hi, tw), hrow)
@@ -197,10 +195,10 @@ impl ErLayoutAlgorithm {
                 let rows = format_attr_rows(&e.attributes);
                 let content_w = rows
                     .iter()
-                    .map(|r| UnicodeWidthStr::width(r.as_str()))
+                    .map(|r| text_cells(r.as_str()))
                     .max()
                     .unwrap_or(0)
-                    .max(UnicodeWidthStr::width(display.as_str()));
+                    .max(text_cells(display.as_str()));
                 let width = content_w + 4; // borders + 1 space padding each side
                 let height = 3 + if rows.is_empty() { 0 } else { rows.len() + 1 };
                 (display, rows, width, height)
@@ -471,7 +469,7 @@ impl ErLayoutAlgorithm {
                     texts.push((e.lower_card.marker().to_string(), tx + 2, lb.y - 1));
                     if let Some(label) = &e.label {
                         let text = format!(" {} ", label);
-                        let tw = UnicodeWidthStr::width(text.as_str());
+                        let tw = text_cells(text.as_str());
                         texts.push((text, centered_label_x(sx, chx, tw), hrow1));
                     }
                 }
@@ -552,7 +550,7 @@ impl ErLayoutAlgorithm {
         let alloc: Vec<(usize, usize, usize)> = edges
             .iter()
             .map(|e| {
-                let label_w = e.label.as_deref().map(UnicodeWidthStr::width).unwrap_or(0);
+                let label_w = e.label.as_deref().map(text_cells).unwrap_or(0);
                 match e.kind {
                     EdgeKind::SameLevel | EdgeKind::Adjacent => {
                         let g = col_of[e.upper];
@@ -690,12 +688,12 @@ impl ErLayoutAlgorithm {
                     points = vec![(right, ey), (vcol, ey), (vcol, ty), (lb.x - 1, ty)];
                     junctions.push((right - 1, ey, JunctionSide::Right));
                     junctions.push((lb.x, ty, JunctionSide::Left));
-                    let to_w = UnicodeWidthStr::width(to_marker.as_str());
+                    let to_w = text_cells(to_marker.as_str());
                     texts.push((from_marker, right + 1, ey));
                     texts.push((to_marker, lb.x.saturating_sub(1 + to_w), ty));
                     if let Some(label) = &e.label {
                         let text = format!(" {} ", label);
-                        let tw = UnicodeWidthStr::width(text.as_str());
+                        let tw = text_cells(text.as_str());
                         if ey == ty {
                             let mid = (right + lb.x) / 2;
                             texts.push((text, mid.saturating_sub(tw / 2), ey));
@@ -726,12 +724,12 @@ impl ErLayoutAlgorithm {
                     ];
                     junctions.push((right - 1, ey, JunctionSide::Right));
                     junctions.push((lb.x, ty, JunctionSide::Left));
-                    let to_w = UnicodeWidthStr::width(to_marker.as_str());
+                    let to_w = text_cells(to_marker.as_str());
                     texts.push((from_marker, right + 1, ey));
                     texts.push((to_marker, lb.x.saturating_sub(1 + to_w), ty));
                     if let Some(label) = &e.label {
                         let text = format!(" {} ", label);
-                        let tw = UnicodeWidthStr::width(text.as_str());
+                        let tw = text_cells(text.as_str());
                         let (lo, hi) = (vcol1.min(vcol2), vcol1.max(vcol2));
                         texts.push((text, centered_label_x(lo, hi, tw), ch_y));
                     }
@@ -931,7 +929,7 @@ mod tests {
         // Tightest fitting run (run == text width + 2) with an even-width
         // padded label used to start exactly on the left corner cell.
         let (text, lx, _) = horizontal_run_label("xx", 2, 7, 0);
-        let tw = UnicodeWidthStr::width(text.as_str());
+        let tw = text_cells(text.as_str());
         assert!(lx > 2, "label must not cover the corner at x=2 (lx={})", lx);
         assert!(
             lx + tw - 1 < 7,

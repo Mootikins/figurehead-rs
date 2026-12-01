@@ -6,9 +6,8 @@
 //! plus a legend header row naming each curve and a scale footer.
 
 use super::database::RadarChart;
-use crate::core::{CharacterSet, RenderConfig};
+use crate::core::{pad_text, text_cells, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Width of each value bar in characters
 const BAR_WIDTH: usize = 10;
@@ -59,7 +58,7 @@ impl RadarRenderer {
         let axis_width = chart
             .axes
             .iter()
-            .map(|a| UnicodeWidthStr::width(a.display()))
+            .map(|a| text_cells(a.display()))
             .max()
             .unwrap_or(0);
 
@@ -83,26 +82,20 @@ impl RadarRenderer {
             .curves
             .iter()
             .zip(&value_widths)
-            .map(|(c, vw)| (BAR_WIDTH + 2 + vw).max(UnicodeWidthStr::width(c.display())))
+            .map(|(c, vw)| (BAR_WIDTH + 2 + vw).max(text_cells(c.display())))
             .collect();
 
         // Legend header row: curve names above their columns
         if chart.show_legend {
             let mut header = " ".repeat(axis_width + 2);
             for (curve, col_w) in chart.curves.iter().zip(&column_widths) {
-                let name = curve.display();
-                let pad = col_w - UnicodeWidthStr::width(name);
-                header.push_str(name);
-                header.push_str(&" ".repeat(pad + 2));
+                header.push_str(&pad_text(curve.display(), col_w + 2));
             }
             lines.push(header.trim_end().to_string());
         }
 
         for (axis_index, axis) in chart.axes.iter().enumerate() {
-            let mut line = String::new();
-            let name = axis.display();
-            line.push_str(name);
-            line.push_str(&" ".repeat(axis_width - UnicodeWidthStr::width(name) + 2));
+            let mut line = pad_text(axis.display(), axis_width + 2);
             for ((curve, vw), col_w) in chart.curves.iter().zip(&value_widths).zip(&column_widths) {
                 let value = curve.values.get(axis_index).copied().flatten();
                 let filled = match value {
@@ -125,7 +118,7 @@ impl RadarRenderer {
                     .chain(std::iter::repeat_n(track_char, BAR_WIDTH - filled))
                     .collect();
                 let cell = format!("{}  {:>vw$}", bar, value_text, vw = vw);
-                let pad = col_w - UnicodeWidthStr::width(cell.as_str());
+                let pad = col_w - text_cells(cell.as_str());
                 line.push_str(&cell);
                 line.push_str(&" ".repeat(pad + 2));
             }

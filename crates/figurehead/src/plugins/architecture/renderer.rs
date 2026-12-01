@@ -7,11 +7,10 @@
 
 use super::database::Side;
 use super::layout::{ArchLayout, NodeKind, PlacedGroup, PlacedNode};
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect};
+use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect};
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Renderer for architecture diagram layouts
 pub struct ArchRenderer {
@@ -64,7 +63,7 @@ impl ArchRenderer {
         // Label embedded in the top border: ╔═ (cloud) API ═╗
         if !group.label.is_empty() {
             let label = format!(" {} ", group.label);
-            let width = UnicodeWidthStr::width(label.as_str());
+            let width = text_cells(label.as_str());
             if width + 2 <= w {
                 canvas.draw_text(x + 2, y, &label);
             } else {

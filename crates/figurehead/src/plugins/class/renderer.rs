@@ -3,7 +3,6 @@
 //! Renders class diagrams to ASCII art (Unicode or plain ASCII character sets).
 
 use anyhow::Result;
-use unicode_width::UnicodeWidthStr;
 
 use super::database::{ClassDatabase, HeadKind, LineStyle};
 use super::layout::{
@@ -11,7 +10,7 @@ use super::layout::{
     PositionedRelationship,
 };
 use super::router::{self, Dir, Pass};
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet, Rect};
+use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet, Rect};
 
 fn in_obstacle(obstacles: &[Rect], x: usize, y: usize) -> bool {
     obstacles.iter().any(|r| r.contains_point(x, y))
@@ -129,7 +128,7 @@ impl ClassRenderer {
         width: usize,
         text: &str,
     ) {
-        let text_width = UnicodeWidthStr::width(text);
+        let text_width = text_cells(text);
         let padding = (width.saturating_sub(text_width)) / 2;
         canvas.draw_text(x + padding, y, text);
     }
@@ -313,7 +312,7 @@ impl ClassRenderer {
                 canvas.draw_text(left_x + 1, y, card);
             }
             if let Some(card) = right_card {
-                let len = card.chars().count();
+                let len = text_cells(card);
                 let start = right_x.saturating_sub(1 + len);
                 canvas.draw_text(start, y, card);
             }
@@ -353,7 +352,7 @@ impl ClassRenderer {
                     (rel.to_x, rel.from_x)
                 };
                 let mid_x = (left_x + right_x) / 2;
-                let label_start = mid_x.saturating_sub(label.chars().count() / 2);
+                let label_start = mid_x.saturating_sub(text_cells(label) / 2);
                 canvas.draw_text(label_start, y.saturating_sub(1), label);
             } else {
                 // Vertical edge: draw the label beside the line at its midpoint
@@ -631,7 +630,7 @@ impl ClassRenderer {
             let mid = n / 2;
             let (x, y) = path[mid];
             if seg_dir(mid).is_horizontal() {
-                let start = x.saturating_sub(label.chars().count() / 2);
+                let start = x.saturating_sub(text_cells(label) / 2);
                 canvas.draw_text(start, y.saturating_sub(1), label);
             } else {
                 canvas.draw_text(x + 2, y, label);

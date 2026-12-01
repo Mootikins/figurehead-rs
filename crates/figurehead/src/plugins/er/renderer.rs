@@ -5,10 +5,9 @@
 
 use anyhow::Result;
 use tracing::{span, Level};
-use unicode_width::UnicodeWidthStr;
 
 use super::layout::{ErLayoutResult, JunctionSide, PlacedEdge, PlacedEntity};
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet, Rect};
+use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet, Rect};
 
 /// Line drawing characters for relationship edges
 struct EdgeChars {
@@ -103,7 +102,7 @@ impl ErRenderer {
         canvas.clear_inside(frame);
 
         // Name header (centered)
-        let name_w = UnicodeWidthStr::width(entity.display.as_str());
+        let name_w = text_cells(entity.display.as_str());
         let pad = (entity.width - 2).saturating_sub(name_w) / 2;
         canvas.draw_text(x + 1 + pad, y + 1, &entity.display);
         for (i, row) in entity.attr_rows.iter().enumerate() {

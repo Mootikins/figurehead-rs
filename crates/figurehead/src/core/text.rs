@@ -2,7 +2,190 @@
 //!
 //! This module contains common text manipulation functions used across plugins.
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthChar;
+
+/// Ranges of characters that use a cell but belong to the character before
+/// them. They are the marks (Unicode 16 category M) with a width, the Thai and
+/// Lao vowels U+0E33 and U+0EB3, and the emoji skin tones. A range can include
+/// characters with no width, and unassigned characters.
+#[rustfmt::skip]
+const SPACING_MARKS: &[(char, char)] = &[
+    ('\u{897}', '\u{897}'), ('\u{903}', '\u{903}'), ('\u{93b}', '\u{93b}'), ('\u{93e}', '\u{94f}'),
+    ('\u{982}', '\u{983}'), ('\u{9bf}', '\u{9cc}'), ('\u{a03}', '\u{a03}'), ('\u{a3e}', '\u{a40}'),
+    ('\u{a83}', '\u{a83}'), ('\u{abe}', '\u{acc}'), ('\u{b02}', '\u{b03}'), ('\u{b40}', '\u{b4c}'),
+    ('\u{bbf}', '\u{bcc}'), ('\u{c01}', '\u{c03}'), ('\u{c41}', '\u{c44}'), ('\u{c82}', '\u{c83}'),
+    ('\u{cbe}', '\u{cc4}'), ('\u{cf3}', '\u{cf3}'), ('\u{d02}', '\u{d03}'), ('\u{d3f}', '\u{d4c}'),
+    ('\u{d82}', '\u{d83}'), ('\u{dd0}', '\u{dde}'), ('\u{df2}', '\u{df3}'), ('\u{e33}', '\u{e33}'),
+    ('\u{eb3}', '\u{eb3}'), ('\u{f3e}', '\u{f3f}'), ('\u{f7f}', '\u{f7f}'), ('\u{102b}', '\u{103c}'),
+    ('\u{1056}', '\u{1057}'), ('\u{1062}', '\u{1064}'), ('\u{1067}', '\u{106d}'), ('\u{1083}', '\u{108c}'),
+    ('\u{108f}', '\u{108f}'), ('\u{109a}', '\u{109c}'), ('\u{1715}', '\u{1715}'), ('\u{1734}', '\u{1734}'),
+    ('\u{17b6}', '\u{17c8}'), ('\u{1923}', '\u{1938}'), ('\u{1a19}', '\u{1a1a}'), ('\u{1a55}', '\u{1a72}'),
+    ('\u{1b04}', '\u{1b04}'), ('\u{1b3e}', '\u{1b44}'), ('\u{1b82}', '\u{1b82}'), ('\u{1ba1}', '\u{1baa}'),
+    ('\u{1be7}', '\u{1bf3}'), ('\u{1c24}', '\u{1c35}'), ('\u{1ce1}', '\u{1ce1}'), ('\u{1cf7}', '\u{1cf7}'),
+    ('\u{2d7f}', '\u{2d7f}'), ('\u{a823}', '\u{a827}'), ('\u{a880}', '\u{a881}'), ('\u{a8b4}', '\u{a8c3}'),
+    ('\u{a952}', '\u{a953}'), ('\u{a983}', '\u{a983}'), ('\u{a9b4}', '\u{a9c0}'), ('\u{aa2f}', '\u{aa34}'),
+    ('\u{aa4d}', '\u{aa4d}'), ('\u{aa7b}', '\u{aa7d}'), ('\u{aaeb}', '\u{aaef}'), ('\u{aaf5}', '\u{aaf5}'),
+    ('\u{abe3}', '\u{abea}'), ('\u{abec}', '\u{abec}'), ('\u{10d69}', '\u{10d6d}'), ('\u{10efc}', '\u{10efc}'),
+    ('\u{11000}', '\u{11002}'), ('\u{11082}', '\u{11082}'), ('\u{110b0}', '\u{110b8}'), ('\u{1112c}', '\u{1112c}'),
+    ('\u{11145}', '\u{11146}'), ('\u{11182}', '\u{11182}'), ('\u{111b3}', '\u{111c0}'), ('\u{111ce}', '\u{111ce}'),
+    ('\u{1122c}', '\u{11235}'), ('\u{112e0}', '\u{112e2}'), ('\u{11302}', '\u{11303}'), ('\u{1133f}', '\u{1134d}'),
+    ('\u{11362}', '\u{11363}'), ('\u{113b8}', '\u{113d0}'), ('\u{113d2}', '\u{113d2}'), ('\u{113e1}', '\u{113e2}'),
+    ('\u{11435}', '\u{11445}'), ('\u{114b1}', '\u{114c1}'), ('\u{115b0}', '\u{115be}'), ('\u{11630}', '\u{1163e}'),
+    ('\u{116ac}', '\u{116b6}'), ('\u{11720}', '\u{11726}'), ('\u{1182c}', '\u{11838}'), ('\u{11931}', '\u{11942}'),
+    ('\u{119d1}', '\u{119df}'), ('\u{119e4}', '\u{119e4}'), ('\u{11a39}', '\u{11a39}'), ('\u{11a57}', '\u{11a58}'),
+    ('\u{11a97}', '\u{11a97}'), ('\u{11c2f}', '\u{11c2f}'), ('\u{11c3e}', '\u{11c3e}'), ('\u{11ca9}', '\u{11cb4}'),
+    ('\u{11d8a}', '\u{11d96}'), ('\u{11ef5}', '\u{11ef6}'), ('\u{11f03}', '\u{11f03}'), ('\u{11f34}', '\u{11f41}'),
+    ('\u{11f5a}', '\u{11f5a}'), ('\u{1611e}', '\u{1612f}'), ('\u{16f51}', '\u{16f87}'), ('\u{16ff0}', '\u{16ff1}'),
+    ('\u{1d166}', '\u{1d166}'), ('\u{1d16d}', '\u{1d16d}'), ('\u{1e5ee}', '\u{1e5ef}'), ('\u{1f3fb}', '\u{1f3ff}'),
+];
+
+const ZERO_WIDTH_JOINER: char = '\u{200d}';
+
+/// The base of a mark at the start of a text or after a space. Renderers see a
+/// normal space as an empty cell, and can draw a line through it.
+const EMPTY_BASE: char = '\u{a0}';
+
+/// ASCII and box characters, which are never part of the unit before them.
+/// This check is much faster than the width table.
+#[inline]
+fn is_plain(c: char) -> bool {
+    matches!(c, ' '..='~' | '─'..='◼')
+}
+
+/// The number of cells for one character. Control characters, and marks and
+/// other characters with no width, use 0 cells.
+#[inline]
+pub(crate) fn char_cells(c: char) -> usize {
+    if is_plain(c) {
+        1
+    } else {
+        c.width().unwrap_or(0)
+    }
+}
+
+/// Characters that are not drawn: control characters, and format characters
+/// that are not part of a letter. Direction controls can move box borders.
+fn is_ignored(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{61c}'
+                | '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{feff}'
+        )
+}
+
+/// True if `c` belongs to the character before it.
+fn is_mark(c: char) -> bool {
+    char_cells(c) == 0
+        || SPACING_MARKS
+            .binary_search_by(|&(first, last)| {
+                if last < c {
+                    std::cmp::Ordering::Less
+                } else if first > c {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .is_ok()
+}
+
+/// Split text into units, and give the number of cells for each unit. This one
+/// function decides how text becomes cells: layout, drawing and cuts all use it.
+///
+/// A unit is a character with its marks, a joined emoji, or a flag. A cut, or
+/// an overwrite of one cell, keeps or removes the full unit. A space does not
+/// take marks. A tab becomes a space. A mark that has no base gets one when
+/// [`push_unit`] writes it.
+///
+/// The width of a unit is the sum of its character widths. Terminals do not
+/// agree on the width of joined emoji and of VS16 emoji. This sum is the
+/// `wcwidth` rule, and it does not depend on the text around a unit. Thus lines
+/// that are joined later keep their width, which `str::width` does not ensure.
+pub(crate) fn text_units(text: &str) -> impl Iterator<Item = (&str, usize)> {
+    let is_flag = |c| matches!(c, '\u{1f1e6}'..='\u{1f1ff}');
+    let mut rest = text;
+    std::iter::from_fn(move || loop {
+        let mut chars = rest.chars();
+        let first = chars.next()?;
+        let after = chars.as_str();
+        let mut len = first.len_utf8();
+        // Nested state diagrams read long border rows many times.
+        if is_plain(first) && chars.next().is_none_or(is_plain) {
+            let unit = &rest[..len];
+            rest = after;
+            return Some((unit, 1));
+        }
+        if first == '\t' {
+            rest = &rest[len..];
+            return Some((" ", 1));
+        }
+        if is_ignored(first) {
+            rest = &rest[len..];
+            continue;
+        }
+        // A mark with no base gets a base of one cell.
+        let mut cells = char_cells(first).max(1);
+        let mut last = first;
+        for c in rest[len..].chars() {
+            if first == ' ' || is_plain(c) || is_ignored(c) {
+                break;
+            }
+            let second_flag_letter = len == 4 && is_flag(last) && is_flag(c);
+            if !(is_mark(c) || last == ZERO_WIDTH_JOINER || second_flag_letter) {
+                break;
+            }
+            cells += char_cells(c);
+            len += c.len_utf8();
+            last = c;
+        }
+        let (unit, after) = rest.split_at(len);
+        rest = after;
+        return Some((unit, cells));
+    })
+}
+
+/// Add a unit from [`text_units`] to `out`. A mark that has no base gets a
+/// no-break space as its base.
+pub(crate) fn push_unit(out: &mut String, unit: &str) {
+    if unit.chars().next().is_some_and(|c| char_cells(c) == 0) {
+        out.push(EMPTY_BASE);
+    }
+    out.push_str(unit);
+}
+
+/// True if [`text_units`] gives one unit of one cell for each character. Most
+/// text is like this, and a check is faster than the units.
+pub(crate) fn is_plain_text(text: &str) -> bool {
+    text.chars().all(is_plain)
+}
+
+/// The number of cells that the canvas uses for `text`
+pub(crate) fn text_cells(text: &str) -> usize {
+    if is_plain_text(text) {
+        text.chars().count()
+    } else {
+        text_units(text).map(|(_, cells)| cells).sum()
+    }
+}
+
+/// Write `text` as the canvas draws it. Then add spaces until it uses `width` cells.
+pub(crate) fn pad_text(text: &str, width: usize) -> String {
+    let mut out = String::with_capacity(text.len().max(width));
+    let mut used = 0;
+    for (unit, cells) in text_units(text) {
+        push_unit(&mut out, unit);
+        used += cells;
+    }
+    out.extend(std::iter::repeat_n(' ', width.saturating_sub(used)));
+    out
+}
 
 /// Remove an ASCII prefix, in any letter case. The caller checks what follows.
 pub(crate) fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
@@ -128,24 +311,24 @@ fn named_entity(name: &str) -> Option<char> {
     })
 }
 
-/// If `str::width` of the text is more than `max` columns, cut the text and add
-/// `end`. After a cut, `str::width` and the sum of the character widths are both
-/// at most `max`. If `end` is too wide, it is cut too.
+/// If the text uses more than `max` cells, cut it between two units and add
+/// `end`. If `end` is too wide, it is cut too. The result is the text as the
+/// canvas draws it, and it uses at most `max` cells.
 pub(crate) fn truncate_to_width(text: &str, max: usize, end: &str) -> String {
-    if text.width() <= max {
-        return text.to_string();
+    if text_cells(text) <= max {
+        return pad_text(text, 0);
     }
     let end = truncate_to_width(end, max, "");
-    let cut = |len: usize| format!("{}{end}", &text[..len]);
-    let lengths: Vec<usize> = text.char_indices().map(|(i, _)| i).skip(1).collect();
-    // `str::width` reads the full text, so a check of each length is too slow.
-    let count = lengths.partition_point(|&len| {
-        let result = cut(len);
-        // `str::width` also counts a control character as 1.
-        let sum: usize = result.chars().map(|c| c.width().unwrap_or(1)).sum();
-        sum.max(result.width()) <= max
-    });
-    cut(if count == 0 { 0 } else { lengths[count - 1] })
+    let mut room = max - text_cells(&end);
+    let mut out = String::new();
+    for (unit, cells) in text_units(text) {
+        if cells > room {
+            break;
+        }
+        room -= cells;
+        push_unit(&mut out, unit);
+    }
+    out + &end
 }
 
 /// Wrap text to fit within a maximum width, breaking on word boundaries.
@@ -161,7 +344,7 @@ pub(crate) fn truncate_to_width(text: &str, max: usize, end: &str) -> String {
 /// assert_eq!(lines, vec!["This is a", "long label"]);
 /// ```
 pub fn wrap_label(label: &str, max_width: usize) -> Vec<String> {
-    if max_width == 0 || UnicodeWidthStr::width(label) <= max_width {
+    if max_width == 0 || text_cells(label) <= max_width {
         return vec![label.to_string()];
     }
 
@@ -170,7 +353,7 @@ pub fn wrap_label(label: &str, max_width: usize) -> Vec<String> {
     let mut current_width = 0;
 
     for word in label.split_whitespace() {
-        let word_width = UnicodeWidthStr::width(word);
+        let word_width = text_cells(word);
 
         if current_width == 0 {
             // First word on line
@@ -279,31 +462,141 @@ mod tests {
             ("日本語", 3, "", "日"),
             ("日本語", 1, "", ""),
             ("日本語", 1, "日", ""),
-            // A control character uses 1 column
-            ("a\tbc", 3, ".", "a\t."),
-            // With VS16, `str::width` is more than the sum of the characters
-            ("❤️❤️❤️", 6, "", "❤️❤️❤️"),
-            ("❤️❤️❤️", 5, "", "❤️❤️❤"),
-            ("❤️❤️❤️", 5, "…", "❤️❤️…"),
-            // With ZWJ and lam-alef, the sum of the characters is more
-            ("👨\u{200d}👩x", 3, "", "👨\u{200d}👩x"),
-            ("👨\u{200d}👩xy", 3, "", "👨\u{200d}"),
+            // A tab is a space, and other control characters are not drawn
+            ("a\tbc", 3, ".", "a ."),
+            ("a\u{1b}\u{202e}b", 2, ".", "ab"),
+            // The text keeps all its marks, or none of the unit
+            ("e\u{301}e\u{301}x", 2, "", "e\u{301}e\u{301}"),
+            ("दीदी", 3, "", "दी"),
+            ("दीदी", 1, "", ""),
+            ("\u{301}ab", 2, "", "\u{a0}\u{301}a"),
+            ("❤️❤️❤️", 3, "", "❤️❤️❤️"),
+            ("❤️❤️❤️", 2, "", "❤️❤️"),
+            ("❤️❤️❤️", 2, "…", "❤️…"),
+            ("👨\u{200d}👩x", 3, "", ""),
             ("👨\u{200d}👩xyz", 4, "", "👨\u{200d}👩"),
-            ("لالا", 2, "", "لالا"),
-            ("لالاx", 2, "", "لا"),
-            ("لالاx", 2, ".", "ل."),
+            ("🇫🇷🇯🇵", 3, "", "🇫🇷"),
+            ("لالا", 4, "", "لالا"),
+            ("لالاx", 4, ".", "لال."),
         ];
         for (text, max, end, expected) in cases {
             let result = truncate_to_width(text, max, end);
             assert_eq!(result, expected, "{text:?}, {max}, {end:?}");
-            assert!(result.width() <= max);
+            assert!(text_cells(&result) <= max);
         }
 
         // The time must not grow with the square of the length.
         let long = format!("ab{}", "\u{301}".repeat(200_000));
         assert_eq!(truncate_to_width(&long, 1, ""), "a");
         let long = format!("{}bc", "\u{301}".repeat(200_000));
-        assert_eq!(truncate_to_width(&long, 1, "").width(), 1);
+        assert_eq!(text_cells(&truncate_to_width(&long, 1, "")), 1);
+    }
+
+    #[test]
+    fn text_units_keep_marks_with_their_base() {
+        let units = |text| text_units(text).collect::<Vec<_>>();
+        assert_eq!(units("ที่นี่"), [("ที่", 1), ("นี่", 1)]);
+        assert_eq!(units("हिन्दी"), [("हि", 2), ("न्", 1), ("दी", 2)]);
+        assert_eq!(units("นำ"), [("นำ", 2)]);
+        assert_eq!(
+            units("e\u{301}日\u{301}─"),
+            [("e\u{301}", 1), ("日\u{301}", 2), ("─", 1)]
+        );
+        assert_eq!(
+            units("👨\u{200d}👩\u{200d}👧x"),
+            [("👨\u{200d}👩\u{200d}👧", 6), ("x", 1)]
+        );
+        assert_eq!(units("❤️👋🏽"), [("❤️", 1), ("👋🏽", 4)]);
+        assert_eq!(units("🇫🇷🇯🇵🇫"), [("🇫🇷", 2), ("🇯🇵", 2), ("🇫", 1)]);
+        // Each letter of a ligature uses its own cell
+        assert_eq!(units("لا"), [("ل", 1), ("ا", 1)]);
+        // A joiner does not join a space or a border
+        assert_eq!(units("👨\u{200d}│"), [("👨\u{200d}", 2), ("│", 1)]);
+        // Text with no base, and characters that are not drawn
+        assert_eq!(units("\u{301}\u{302}a"), [("\u{301}\u{302}", 1), ("a", 1)]);
+        assert_eq!(units(" \u{301}"), [(" ", 1), ("\u{301}", 1)]);
+        assert_eq!(
+            units("a\t\u{1b}\n\u{202e}\u{feff}b"),
+            [("a", 1), (" ", 1), ("b", 1)]
+        );
+        assert!(units("").is_empty());
+    }
+
+    #[test]
+    fn drawn_text_has_the_same_cells_when_it_is_read_again() {
+        for text in [
+            "\u{301}a \u{302}b\t\u{303}",
+            "दीहिन्दी",
+            "👨\u{200d}👩 ❤️ 🇫🇷🇯",
+            "\u{93f}x",
+        ] {
+            let drawn = pad_text(text, 0);
+            assert_eq!(text_cells(&drawn), text_cells(text), "{text:?}");
+            assert_eq!(pad_text(&drawn, 0), drawn, "{text:?}");
+            let marks = |s: &str| {
+                s.chars()
+                    .filter(|&c| !is_ignored(c) && is_mark(c))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(marks(&drawn), marks(text));
+            assert_eq!(
+                pad_text(text, 20)
+                    .chars()
+                    .rev()
+                    .take_while(|c| *c == ' ')
+                    .count(),
+                20 - text_cells(text)
+            );
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn cuts_wraps_and_drawing_use_the_same_cells(
+            text in "[ab \t\u{1b}─日é\u{301}\u{e33}\u{e35}नि\u{94d}ल\u{93f}ا👨👩❤\u{fe0f}\u{200d}\u{200b}\u{202e}🏽🇫🇷]{0,24}",
+            max in 0usize..12,
+        ) {
+            let drawn = pad_text(&text, 0);
+            assert_eq!(text_cells(&drawn), text_cells(&text));
+            assert_eq!(pad_text(&drawn, 0), drawn);
+            let mut canvas = crate::core::AsciiCanvas::new(1, 1);
+            canvas.draw_text(0, 0, &format!("|{text}|"));
+            assert_eq!(canvas.width(), text_cells(&format!("|{text}|")));
+            assert_eq!(canvas.to_string(), pad_text(&format!("|{text}|"), 0));
+
+            let cut = truncate_to_width(&text, max, "");
+            assert!(text_cells(&cut) <= max && drawn.starts_with(&cut));
+            let rest = drawn[cut.len()..].chars().next();
+            assert!(!rest.is_some_and(|c| char_cells(c) == 0));
+            for line in wrap_label(&text, max.max(1)) {
+                assert!(text_cells(&line) <= max.max(1) || !line.contains(' '));
+            }
+        }
+    }
+
+    #[test]
+    fn each_plain_character_is_one_unit() {
+        let plain: String = ('\0'..=char::MAX).filter(|&c| is_plain(c)).collect();
+        for c in plain.chars() {
+            assert_eq!(c.width(), Some(1), "{c:?}");
+            assert!(SPACING_MARKS.iter().all(|r| !(r.0..=r.1).contains(&c)));
+        }
+        assert!(is_plain_text(&plain));
+        assert!(text_units(&plain).all(|(unit, cells)| (unit.chars().count(), cells) == (1, 1)));
+        assert_eq!(text_units(&plain).count(), text_cells(&plain));
+    }
+
+    #[test]
+    fn spacing_marks_are_in_order() {
+        assert!(SPACING_MARKS.iter().all(|(first, last)| first <= last));
+        assert!(SPACING_MARKS.windows(2).all(|pair| pair[0].1 < pair[1].0));
+        // A cut must not separate these from the letter before them
+        for c in ['\u{93f}', '\u{940}', '\u{e33}', '\u{1f3fd}', '\u{16f87}'] {
+            assert!(is_mark(c), "{c:?}");
+        }
+        for c in ['a', 'क', 'น', '日', '│', '❤', '👩'] {
+            assert!(!is_mark(c), "{c:?}");
+        }
     }
 
     #[test]

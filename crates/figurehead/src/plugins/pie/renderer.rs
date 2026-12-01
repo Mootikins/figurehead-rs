@@ -6,10 +6,9 @@
 //! order.
 
 use super::database::PieChart;
-use crate::core::{CharacterSet, RenderConfig};
+use crate::core::{pad_text, text_cells, CharacterSet, RenderConfig};
 use std::cmp::Ordering;
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Maximum bar length in characters (the largest slice gets this width)
 const BAR_WIDTH: usize = 30;
@@ -42,7 +41,7 @@ impl PieRenderer {
         let max_value = slices.first().map(|s| s.value).unwrap_or(0.0);
         let label_width = slices
             .iter()
-            .map(|s| UnicodeWidthStr::width(s.label.as_str()))
+            .map(|s| text_cells(s.label.as_str()))
             .max()
             .unwrap_or(0);
 
@@ -71,12 +70,10 @@ impl PieRenderer {
                 bar_len = 1;
             }
 
-            let pad = label_width - UnicodeWidthStr::width(slice.label.as_str());
             let bar: String = std::iter::repeat_n(bar_char, bar_len).collect();
             let mut line = format!(
-                "{}{}  {}{}  {:>5.1}%",
-                slice.label,
-                " ".repeat(pad),
+                "{}  {}{}  {:>5.1}%",
+                pad_text(&slice.label, label_width),
                 bar,
                 " ".repeat(BAR_WIDTH - bar_len),
                 pct

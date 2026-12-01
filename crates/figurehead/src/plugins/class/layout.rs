@@ -3,9 +3,9 @@
 //! Calculates positions for class boxes in a grid layout, honoring an
 //! optional direction statement, namespace groupings and notes.
 
+use crate::core::text_cells;
 use anyhow::Result;
 use std::collections::HashMap;
-use unicode_width::UnicodeWidthStr;
 
 use super::database::{Class, ClassDatabase, ClassDirection, Member};
 
@@ -207,18 +207,18 @@ impl ClassLayoutAlgorithm {
 
     fn class_info<'a>(&self, class: &'a Class) -> ClassInfo<'a> {
         let display_name = translate_generics(class.display_name());
-        let mut max_width = UnicodeWidthStr::width(display_name.as_str());
+        let mut max_width = text_cells(display_name.as_str());
 
         if let Some(annotation) = &class.annotation {
             // «annotation» adds 2 characters
-            max_width = max_width.max(UnicodeWidthStr::width(annotation.as_str()) + 2);
+            max_width = max_width.max(text_cells(annotation.as_str()) + 2);
         }
 
         let attrs: Vec<String> = class.attributes.iter().map(Self::format_member).collect();
         let methods: Vec<String> = class.methods.iter().map(Self::format_member).collect();
 
         for line in attrs.iter().chain(methods.iter()) {
-            max_width = max_width.max(UnicodeWidthStr::width(line.as_str()));
+            max_width = max_width.max(text_cells(line.as_str()));
         }
 
         let width = max_width + self.box_padding * 2 + 2; // +2 for borders
@@ -306,21 +306,13 @@ impl ClassLayoutAlgorithm {
         // Horizontal spacing between boxes must fit cardinality and edge labels
         let mut spacing = self.box_spacing;
         for rel in database.relationships() {
-            let from_len = rel
-                .from_cardinality
-                .as_deref()
-                .map(|c| c.chars().count())
-                .unwrap_or(0);
-            let to_len = rel
-                .to_cardinality
-                .as_deref()
-                .map(|c| c.chars().count())
-                .unwrap_or(0);
+            let from_len = rel.from_cardinality.as_deref().map(text_cells).unwrap_or(0);
+            let to_len = rel.to_cardinality.as_deref().map(text_cells).unwrap_or(0);
             if from_len + to_len > 0 {
                 spacing = spacing.max(from_len + to_len + 4);
             }
             if let Some(label) = &rel.label {
-                spacing = spacing.max(label.chars().count() + 2);
+                spacing = spacing.max(text_cells(label) + 2);
             }
         }
 
@@ -377,7 +369,7 @@ impl ClassLayoutAlgorithm {
             let max_y_end = placed.iter().map(|c| c.y + c.height).max().unwrap_or(0);
 
             if let Some(name) = ns_name {
-                let title_width = UnicodeWidthStr::width(name) + 6;
+                let title_width = text_cells(name) + 6;
                 let frame_width = (max_x_end + 2).max(title_width);
                 let frame_height = max_y_end - *y_cursor + 1;
                 ns_boxes.push(PositionedNamespace {
@@ -505,7 +497,7 @@ impl ClassLayoutAlgorithm {
                 let text_width = note
                     .lines
                     .iter()
-                    .map(|l| UnicodeWidthStr::width(l.as_str()))
+                    .map(|l| text_cells(l.as_str()))
                     .max()
                     .unwrap_or(0);
                 let width = text_width + self.box_padding * 2 + 2;

@@ -9,12 +9,10 @@ use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, info, span, trace, Level};
 
-use unicode_width::UnicodeWidthStr;
-
 use super::database::CommitType;
 use super::layout::{GitGraphLayoutAlgorithm, GitGraphLayoutResult};
 use super::GitGraphDatabase;
-use crate::core::{AsciiCanvas, CharacterSet, LayoutAlgorithm, Renderer};
+use crate::core::{text_cells, AsciiCanvas, CharacterSet, LayoutAlgorithm, Renderer};
 
 /// Direction bits for line cells
 const UP: u8 = 1;
@@ -209,7 +207,7 @@ impl Renderer<GitGraphDatabase> for GitGraphRenderer {
 
         // Frontmatter title: centered line above the diagram
         if let Some(title) = database.title() {
-            let title_width = UnicodeWidthStr::width(title);
+            let title_width = text_cells(title);
             let pad = layout.width.saturating_sub(title_width) / 2;
             output = format!("{}{}\n\n{}", " ".repeat(pad), title, output);
         }

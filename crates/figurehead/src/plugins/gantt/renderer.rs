@@ -9,9 +9,8 @@
 
 use super::database::{GanttDatabase, Task};
 use super::date::{format_iso, format_month_day, iso_weekday, MINUTES_PER_DAY};
-use crate::core::{truncate_to_width, CharacterSet, RenderConfig};
+use crate::core::{pad_text, text_cells, truncate_to_width, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Maximum total output width in columns
 const MAX_WIDTH: usize = 120;
@@ -110,8 +109,8 @@ impl GanttRenderer {
         let mut name_w = 0usize;
         for row in &rows {
             let w = match row {
-                Row::Section(name) => name.width(),
-                Row::Task(task) => task.name.width() + indent,
+                Row::Section(name) => text_cells(name),
+                Row::Task(task) => text_cells(&task.name) + indent,
             };
             name_w = name_w.max(w);
         }
@@ -199,7 +198,7 @@ impl GanttRenderer {
         let total_width = left_w + width;
         let mut lines: Vec<String> = Vec::new();
         if let Some(title) = &db.title {
-            let tw = title.width();
+            let tw = text_cells(title);
             let pad = total_width.saturating_sub(tw) / 2;
             lines.push(format!("{}{}", " ".repeat(pad), title));
             lines.push(String::new());
@@ -216,8 +215,8 @@ impl GanttRenderer {
                     format!("{}{}", " ".repeat(indent), text)
                 }
             };
-            let pad = " ".repeat(left_w.saturating_sub(name.width()));
-            lines.push(format!("{name}{pad}{}", cells.iter().collect::<String>()));
+            let name = pad_text(&name, left_w);
+            lines.push(format!("{name}{}", cells.iter().collect::<String>()));
         }
 
         // --- Legend ---
@@ -463,9 +462,9 @@ mod tests {
         );
         for line in out.lines() {
             assert!(
-                line.width() <= MAX_WIDTH,
+                text_cells(line) <= MAX_WIDTH,
                 "line too wide ({}): {line}",
-                line.width()
+                text_cells(line)
             );
         }
     }

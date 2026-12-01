@@ -7,9 +7,8 @@
 
 use super::database::{format_number, Orientation, Series, SeriesKind, XyChartDatabase};
 use super::layout::{vertical_geometry, ValueScale, HORIZONTAL_PLOT_WIDTH};
-use crate::core::{truncate_to_width, CharacterSet, RenderConfig};
+use crate::core::{text_cells, truncate_to_width, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Drawing characters, selected by [`CharacterSet`]
 struct Glyphs {
@@ -183,7 +182,7 @@ fn render_vertical(db: &XyChartDatabase, g: &Glyphs) -> String {
     let total = geo.total_width();
 
     if let Some(title) = &db.title {
-        out.push(format!("{title:^total$}"));
+        out.push(centered(title, total));
         out.push(String::new());
     }
     if let Some(y_title) = &db.y_axis.title {
@@ -213,18 +212,18 @@ fn render_vertical(db: &XyChartDatabase, g: &Glyphs) -> String {
     let mut labels = String::new();
     for (i, cat) in cats.iter().enumerate().take(geo.n) {
         let text = truncate_to_width(cat, geo.slot.saturating_sub(1).max(1), "");
-        let len = text.width();
+        let len = text_cells(&text);
         let center = geo.slot_center(i);
         let start = center
             .saturating_sub(len / 2)
             .min(plot_width.saturating_sub(len));
-        let pad = start.saturating_sub(labels.width());
+        let pad = start.saturating_sub(text_cells(&labels));
         labels.push_str(&format!("{:pad$}{text}", ""));
     }
     out.push(format!("{:>w$}  {labels}", ""));
 
     if let Some(x_title) = db.x_axis.title() {
-        out.push(format!("{x_title:^total$}"));
+        out.push(centered(x_title, total));
     }
     if let Some(entries) = legend(db, g) {
         out.push(String::new());
@@ -243,7 +242,7 @@ fn render_horizontal(db: &XyChartDatabase, g: &Glyphs) -> String {
 
     let label_w = cats
         .iter()
-        .map(|c| UnicodeWidthStr::width(c.as_str()).min(16))
+        .map(|c| text_cells(c.as_str()).min(16))
         .max()
         .unwrap_or(1);
 
@@ -275,7 +274,7 @@ fn render_horizontal(db: &XyChartDatabase, g: &Glyphs) -> String {
     let total = label_w + 2 + width;
 
     if let Some(title) = &db.title {
-        out.push(format!("{title:^total$}"));
+        out.push(centered(title, total));
         out.push(String::new());
     }
     if let Some(x_title) = db.x_axis.title() {
@@ -285,7 +284,7 @@ fn render_horizontal(db: &XyChartDatabase, g: &Glyphs) -> String {
     for (i, cat) in cats.iter().enumerate().take(n) {
         let cat = truncate_to_width(cat, label_w, "");
         // `{:>label_w$}` counts characters, not columns.
-        let pad = label_w.saturating_sub(cat.width());
+        let pad = label_w.saturating_sub(text_cells(&cat));
         let mut first = true;
         for sg in &series_glyphs {
             let Some(&v) = sg.series.values.get(i) else {
@@ -336,7 +335,7 @@ fn render_horizontal(db: &XyChartDatabase, g: &Glyphs) -> String {
     out.push(format!("{:>label_w$}  {ticks}", ""));
 
     if let Some(y_title) = &db.y_axis.title {
-        out.push(format!("{y_title:^total$}"));
+        out.push(centered(y_title, total));
     }
     if let Some(entries) = legend(db, g) {
         out.push(String::new());
@@ -344,6 +343,12 @@ fn render_horizontal(db: &XyChartDatabase, g: &Glyphs) -> String {
     }
 
     finish(out)
+}
+
+/// Center text. `{:^width$}` counts characters, not cells.
+fn centered(text: &str, width: usize) -> String {
+    let pad = width.saturating_sub(text_cells(text)) / 2;
+    format!("{}{text}", " ".repeat(pad))
 }
 
 /// Trim trailing whitespace and join lines

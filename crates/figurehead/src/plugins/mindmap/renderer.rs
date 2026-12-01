@@ -8,9 +8,8 @@
 
 use super::database::{MindmapDatabase, MindmapNode};
 use super::parser::NodeShape;
-use crate::core::{BoxChars, CharacterSet, RenderConfig};
+use crate::core::{pad_text, text_cells, BoxChars, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Renderer for mindmap trees
 #[derive(Debug)]
@@ -74,7 +73,7 @@ impl MindmapRenderer {
         let box_h = box_rows.len();
         let box_w = box_rows
             .iter()
-            .map(|r| UnicodeWidthStr::width(r.as_str()))
+            .map(|r| text_cells(r.as_str()))
             .max()
             .unwrap_or(0);
 
@@ -212,12 +211,12 @@ impl MindmapRenderer {
         let width = node
             .label
             .iter()
-            .map(|l| UnicodeWidthStr::width(l.as_str()))
+            .map(|l| text_cells(l.as_str()))
             .max()
             .unwrap_or(0);
 
         if !is_boxed(node.shape) {
-            let rows: Vec<String> = node.label.clone();
+            let rows: Vec<String> = node.label.iter().map(|l| pad_text(l, 0)).collect();
             let anchor = (rows.len() - 1) / 2;
             return (rows, anchor);
         }
@@ -227,12 +226,10 @@ impl MindmapRenderer {
         let bar: String = std::iter::repeat_n(chars.horizontal, width + 2).collect();
         rows.push(format!("{}{}{}", chars.top_left, bar, chars.top_right));
         for line in &node.label {
-            let pad = width - UnicodeWidthStr::width(line.as_str());
             rows.push(format!(
-                "{} {}{} {}",
+                "{} {} {}",
                 chars.left,
-                line,
-                " ".repeat(pad),
+                pad_text(line, width),
                 chars.right
             ));
         }
@@ -341,7 +338,7 @@ fn is_boxed(shape: NodeShape) -> bool {
 
 /// Pad a row with spaces so its display width reaches `col`
 fn pad_to(row: &mut String, col: usize) {
-    let width = UnicodeWidthStr::width(row.as_str());
+    let width = text_cells(row.as_str());
     for _ in width..col {
         row.push(' ');
     }

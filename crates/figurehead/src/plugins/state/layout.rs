@@ -3,7 +3,7 @@
 //! Positions states and transitions for rendering.
 
 use super::database::{StateDatabase, StateKind, END_TERMINAL, START_TERMINAL};
-use crate::core::{LayoutAlgorithm, NodeShape};
+use crate::core::{text_cells, LayoutAlgorithm, NodeShape};
 use anyhow::Result;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -181,7 +181,7 @@ impl StateLayoutAlgorithm {
         match shape {
             NodeShape::Terminal => (self.terminal_size, self.terminal_size),
             _ => {
-                let label_width = label.chars().count();
+                let label_width = text_cells(label);
                 let width = (label_width + self.padding * 2).max(self.min_state_width);
                 (width, self.state_height)
             }
@@ -462,7 +462,7 @@ impl StateLayoutAlgorithm {
                 };
                 if fp.abs_diff(tp) == 1 {
                     if let Some(label) = &edge.label {
-                        let needed = label.chars().count() + 4;
+                        let needed = text_cells(label) + 4;
                         let gap = fp.min(tp);
                         if gap < gaps.len() && gaps[gap] < needed {
                             gaps[gap] = needed;

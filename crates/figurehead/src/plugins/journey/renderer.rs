@@ -19,10 +19,9 @@
 //! ```
 
 use super::database::{JourneyDatabase, JourneySection, JourneyTask};
-use crate::core::{wrap_label, AsciiCanvas, BoxChars, CharacterSet, Rect};
+use crate::core::{text_cells, wrap_label, AsciiCanvas, BoxChars, CharacterSet, Rect};
 use anyhow::Result;
 use tracing::{info, span, trace, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Maximum text width inside a task box before wrapping
 const MAX_TEXT_WIDTH: usize = 18;
@@ -69,7 +68,7 @@ fn measure_task(task: &JourneyTask) -> TaskContent {
         .iter()
         .chain(std::iter::once(&score_line))
         .chain(actor_lines.iter())
-        .map(|l| UnicodeWidthStr::width(l.as_str()))
+        .map(|l| text_cells(l.as_str()))
         .max()
         .unwrap_or(1);
 
@@ -92,7 +91,7 @@ fn measure_lane(section: &JourneySection) -> LaneLayout {
 
     if let Some(label) = &section.name {
         // top border needs room for `┌─ label ` plus at least one filler char
-        let label_min = UnicodeWidthStr::width(label.as_str()) + 6;
+        let label_min = text_cells(label.as_str()) + 6;
         width = width.max(label_min);
     }
     width = width.max(4);

@@ -9,9 +9,8 @@
 //! a legend below the diagram.
 
 use super::database::TreemapDatabase;
-use crate::core::Rect;
+use crate::core::{text_cells, Rect};
 use tracing::{debug, span, trace, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Total diagram width in character cells
 pub const WIDTH: usize = 78;
@@ -237,8 +236,8 @@ fn layout_node(
         // Leaf cell: name on one row, value on the next when there is room.
         let interior_w = rect.w.saturating_sub(2);
         let value_text = format_value(value);
-        let show_value = rect.h >= 4 && value_text.width() <= interior_w;
-        let name_fits = node.name.width() <= interior_w && rect.h >= 3;
+        let show_value = rect.h >= 4 && text_cells(&value_text) <= interior_w;
+        let name_fits = text_cells(&node.name) <= interior_w && rect.h >= 3;
         if !show_value || !name_fits {
             layout.legend.push((node.name.clone(), value));
         }

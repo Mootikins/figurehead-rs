@@ -15,11 +15,10 @@
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{info, span, trace, Level};
-use unicode_width::UnicodeWidthStr;
 
 use super::database::EdgeKind;
 use super::GitGraphDatabase;
-use crate::core::{Database, Direction, LayoutAlgorithm};
+use crate::core::{text_cells, Database, Direction, LayoutAlgorithm};
 
 /// A laid-out commit glyph plus its label anchor
 #[derive(Debug, Clone)]
@@ -142,7 +141,7 @@ fn prepare(database: &GitGraphDatabase) -> Prepared<'_> {
 
     let mut label_widths = vec![0usize; n];
     for &id in &seq {
-        label_widths[slot[id]] = UnicodeWidthStr::width(database.display_label(id).as_str());
+        label_widths[slot[id]] = text_cells(database.display_label(id).as_str());
     }
 
     Prepared {
@@ -162,7 +161,7 @@ fn layout_horizontal(database: &GitGraphDatabase, prep: &Prepared) -> GitGraphLa
     let gutter = if show_branches {
         prep.lanes
             .iter()
-            .map(|name| UnicodeWidthStr::width(name.as_str()))
+            .map(|name| text_cells(name.as_str()))
             .max()
             .unwrap_or(0)
             + 2
@@ -293,7 +292,7 @@ fn layout_vertical(database: &GitGraphDatabase, prep: &Prepared) -> GitGraphLayo
     let mut x = 0usize;
     for (i, name) in prep.lanes.iter().enumerate() {
         let name_w = if show_branches {
-            UnicodeWidthStr::width(name.as_str())
+            text_cells(name.as_str())
         } else {
             0
         };

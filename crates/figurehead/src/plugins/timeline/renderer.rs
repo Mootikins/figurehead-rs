@@ -20,10 +20,10 @@
 
 use super::layout::{Band, TimelineLayout};
 use crate::core::{
-    truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect, RenderConfig,
+    text_cells, truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect,
+    RenderConfig,
 };
 use tracing::{debug, span, trace, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Renderer for timeline diagrams
 #[derive(Debug, Default)]
@@ -132,7 +132,7 @@ fn draw_box(
     let frame = Rect::new(x, y, width, lines.len() + 2);
     canvas.draw_frame(frame, chars);
     for (cy, line) in (y + 1..).zip(lines) {
-        let line_width = UnicodeWidthStr::width(line.as_str());
+        let line_width = text_cells(line.as_str());
         let offset = if center {
             1 + inner.saturating_sub(line_width) / 2
         } else {

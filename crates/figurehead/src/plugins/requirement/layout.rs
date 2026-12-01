@@ -5,10 +5,9 @@
 
 use anyhow::Result;
 use std::collections::HashSet;
-use unicode_width::UnicodeWidthStr;
 
 use super::database::{Direction, Node, RequirementDatabase};
-use crate::core::wrap_label;
+use crate::core::{text_cells, wrap_label};
 
 /// Maximum content width for wrapped `text:` fields
 const MAX_FIELD_WIDTH: usize = 40;
@@ -139,9 +138,9 @@ impl RequirementLayoutAlgorithm {
 
     /// Box dimensions for the given content
     fn dimensions(&self, name: &str, tag: &str, fields: &[String]) -> (usize, usize) {
-        let mut max_width = UnicodeWidthStr::width(name).max(UnicodeWidthStr::width(tag));
+        let mut max_width = text_cells(name).max(text_cells(tag));
         for field in fields {
-            max_width = max_width.max(UnicodeWidthStr::width(field.as_str()));
+            max_width = max_width.max(text_cells(field.as_str()));
         }
         let width = max_width + self.box_padding * 2 + 2; // + borders
 
@@ -482,7 +481,7 @@ impl RequirementLayoutAlgorithm {
         }
 
         // Label beside the vertical run (or on the horizontal jog)
-        let label_len = UnicodeWidthStr::width(label);
+        let label_len = text_cells(label);
         let (label_center, label_on_line) = if sx != tx && sx.abs_diff(tx) > label_len + 3 {
             ((sx.min(tx) + sx.abs_diff(tx) / 2, mid_y), true)
         } else {

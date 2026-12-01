@@ -7,7 +7,7 @@
 use tracing::{debug, span, trace, Level};
 
 use super::database::QuadrantDatabase;
-use crate::core::AsciiCanvas;
+use crate::core::text_cells;
 
 /// Default interior half-width of one quadrant (interior width = 2*hw + 1)
 const DEFAULT_HALF_WIDTH: usize = 29;
@@ -72,7 +72,7 @@ pub fn layout(db: &QuadrantDatabase) -> QuadrantLayoutResult {
         .quadrant_labels
         .iter()
         .flatten()
-        .map(|l| AsciiCanvas::text_cells(l))
+        .map(|l| text_cells(l))
         .max()
         .unwrap_or(0);
     let half_w = DEFAULT_HALF_WIDTH.max(widest_label + 4);
@@ -105,7 +105,7 @@ pub fn layout(db: &QuadrantDatabase) -> QuadrantLayoutResult {
             (false, true) => half_h + 1,
             (false, false) => half_h + 1 + half_h / 2,
         };
-        let len = AsciiCanvas::text_cells(text);
+        let len = text_cells(text);
         let x = center_x
             .saturating_sub(len / 2)
             .min(width.saturating_sub(len));
@@ -131,7 +131,7 @@ pub fn layout(db: &QuadrantDatabase) -> QuadrantLayoutResult {
     // Place point labels with collision nudging
     let mut points = Vec::new();
     for (point, &(px, py)) in db.points.iter().zip(&markers) {
-        let len = AsciiCanvas::text_cells(&point.name);
+        let len = text_cells(&point.name);
         let (label_x, label_y) = place_label(px, py, len, width, height, &occupied, &is_line);
         mark(&mut occupied, label_x, label_y, len);
         trace!(name = %point.name, px, py, label_x, label_y, "Placed point");

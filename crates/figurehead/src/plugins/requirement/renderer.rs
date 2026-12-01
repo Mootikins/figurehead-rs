@@ -4,12 +4,11 @@
 //! edges to ASCII or Unicode text.
 
 use anyhow::Result;
-use unicode_width::UnicodeWidthStr;
 
 use super::layout::{
     ArrowDirection, CornerKind, PositionedNode, PositionedRelationship, RequirementLayoutResult,
 };
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect};
+use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect};
 
 /// Requirement diagram renderer
 pub struct RequirementRenderer {
@@ -23,7 +22,7 @@ impl RequirementRenderer {
 
     /// Draw text centered within a box's content width
     fn draw_centered(canvas: &mut AsciiCanvas, x: usize, y: usize, width: usize, text: &str) {
-        let text_width = UnicodeWidthStr::width(text);
+        let text_width = text_cells(text);
         let padding = width.saturating_sub(text_width) / 2;
         canvas.draw_text(x + padding, y, text);
     }
@@ -99,7 +98,7 @@ impl RequirementRenderer {
         } else {
             rel.label.clone()
         };
-        let width = UnicodeWidthStr::width(text.as_str());
+        let width = text_cells(text.as_str());
         let start_x = rel.label_center.0.saturating_sub(width / 2);
         canvas.draw_text(start_x, rel.label_center.1, &text);
     }

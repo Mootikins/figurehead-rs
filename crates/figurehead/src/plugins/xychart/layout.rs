@@ -4,8 +4,8 @@
 //! geometry (slot widths, tick rows, label gutters) for the vertical chart.
 
 use super::database::{format_number, SeriesKind, XyChartDatabase};
+use crate::core::text_cells;
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Width in characters of one bar column
 pub const BAR_WIDTH: usize = 2;
@@ -128,7 +128,7 @@ pub fn vertical_geometry(db: &XyChartDatabase) -> VerticalGeometry {
     let label_max = db
         .categories()
         .iter()
-        .map(|c| UnicodeWidthStr::width(c.as_str()).min(MAX_LABEL_WIDTH))
+        .map(|c| text_cells(c.as_str()).min(MAX_LABEL_WIDTH))
         .max()
         .unwrap_or(1);
     let slot = bar_area.max(label_max).max(1) + 2;
@@ -139,7 +139,7 @@ pub fn vertical_geometry(db: &XyChartDatabase) -> VerticalGeometry {
         .collect();
     let y_label_width = ticks
         .iter()
-        .map(|(_, l)| UnicodeWidthStr::width(l.as_str()))
+        .map(|(_, l)| text_cells(l.as_str()))
         .max()
         .unwrap_or(1);
 

@@ -7,7 +7,8 @@
 use super::database::{NotePosition, StateDatabase, StateKind, START_TERMINAL};
 use super::layout::{Orientation, PositionedTransition, StateLayoutAlgorithm, StateLayoutResult};
 use crate::core::{
-    wrap_label, AsciiCanvas, BoxChars, CharacterSet, Database, NodeShape, Rect, Renderer,
+    pad_text, text_cells, wrap_label, AsciiCanvas, BoxChars, CharacterSet, Database, NodeShape,
+    Rect, Renderer,
 };
 use anyhow::Result;
 use std::collections::HashMap;
@@ -113,15 +114,11 @@ impl StateRenderer {
         canvas.draw_divider(rect, rect.y + 2, &chars);
 
         // Blit the child sub-diagram centered inside the box
-        let body_width = body.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        let body_width = body.iter().map(|l| text_cells(l)).max().unwrap_or(0);
         let inner_width = rect.w.saturating_sub(2);
         let x_offset = rect.x + 1 + inner_width.saturating_sub(body_width) / 2;
         for (row, line) in body.iter().enumerate() {
-            for (col, c) in line.chars().enumerate() {
-                if c != ' ' {
-                    canvas.set_char(x_offset + col, rect.y + 3 + row, c);
-                }
-            }
+            canvas.draw_text(x_offset, rect.y + 3 + row, line);
         }
     }
 
@@ -210,7 +207,7 @@ impl StateRenderer {
             if let Some(lbl) = label {
                 if !lbl.is_empty() {
                     let label_x = (from_x + to_x) / 2;
-                    let label_start = label_x.saturating_sub(lbl.chars().count() / 2);
+                    let label_start = label_x.saturating_sub(text_cells(lbl) / 2);
                     canvas.draw_text(label_start, mid_y.saturating_sub(1), lbl);
                 }
             }
@@ -289,7 +286,7 @@ impl StateRenderer {
                 if !lbl.is_empty() {
                     let label_x = (from_x + to_x) / 2;
                     canvas.draw_text(
-                        label_x.saturating_sub(lbl.chars().count() / 2),
+                        label_x.saturating_sub(text_cells(lbl) / 2),
                         mid_y.saturating_sub(1),
                         lbl,
                     );
@@ -339,7 +336,7 @@ impl StateRenderer {
             canvas.set_char(arrow_x, to_y, arrow);
             if let Some(lbl) = label {
                 if !lbl.is_empty() {
-                    let len = lbl.chars().count();
+                    let len = text_cells(lbl);
                     let mid = (from_x + arrow_x) / 2;
                     if len + 2 < h_end.saturating_sub(h_start) {
                         // Label fits inline on the line itself
@@ -410,7 +407,7 @@ impl StateRenderer {
                 if !lbl.is_empty() {
                     let mid = (from_x + mid_x) / 2;
                     canvas.draw_text(
-                        mid.saturating_sub(lbl.chars().count() / 2),
+                        mid.saturating_sub(text_cells(lbl) / 2),
                         from_y.saturating_sub(1),
                         lbl,
                     );
@@ -655,11 +652,7 @@ impl StateRenderer {
         if let Some(lbl) = label {
             if !lbl.is_empty() {
                 let mid = (x_min + x_max) / 2;
-                canvas.draw_text(
-                    mid.saturating_sub(lbl.chars().count() / 2),
-                    channel_y + 1,
-                    lbl,
-                );
+                canvas.draw_text(mid.saturating_sub(text_cells(lbl) / 2), channel_y + 1, lbl);
             }
         }
     }
@@ -734,7 +727,7 @@ impl StateRenderer {
                 if !lbl.is_empty() {
                     let mid = (fx + fw + tx) / 2;
                     canvas.draw_text(
-                        mid.saturating_sub(lbl.chars().count() / 2),
+                        mid.saturating_sub(text_cells(lbl) / 2),
                         sy.saturating_sub(1),
                         lbl,
                     );
@@ -945,7 +938,7 @@ impl StateRenderer {
             // Draw label above the corner
             if let Some(lbl) = label {
                 if !lbl.is_empty() {
-                    let label_start = to_x.saturating_sub(lbl.chars().count() / 2);
+                    let label_start = to_x.saturating_sub(text_cells(lbl) / 2);
                     canvas.draw_text(label_start, junction_y.saturating_sub(1), lbl);
                 }
             }
@@ -1041,12 +1034,7 @@ impl StateRenderer {
                 // `wrap_label` keeps the spaces of text that fits on one line.
                 let text = note.text.split_whitespace().collect::<Vec<_>>().join(" ");
                 let lines = wrap_label(&text, NOTE_WRAP_WIDTH);
-                let width = lines
-                    .iter()
-                    .map(|l| AsciiCanvas::text_cells(l))
-                    .max()
-                    .unwrap_or(0)
-                    + 4;
+                let width = lines.iter().map(|l| text_cells(l)).max().unwrap_or(0) + 4;
                 let height = lines.len() + 2;
                 Some(NotePlan {
                     lines,
@@ -1245,7 +1233,7 @@ impl StateRenderer {
                 t.label
                     .as_deref()
                     .filter(|l| !l.is_empty())
-                    .map(|l| t.from_x + 2 + l.chars().count())
+                    .map(|l| t.from_x + 2 + text_cells(l))
             })
             .max()
             .unwrap_or(0);
@@ -1260,7 +1248,7 @@ impl StateRenderer {
             next_channel += 3 + trans
                 .label
                 .as_deref()
-                .map(|l| l.chars().count() + 1)
+                .map(|l| text_cells(l) + 1)
                 .unwrap_or(0);
         }
         let channel_end = next_channel;
@@ -1556,12 +1544,12 @@ impl StateRenderer {
             } else {
                 rendered.lines().map(String::from).collect()
             };
-            let body_width = body.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            let body_width = body.iter().map(|l| text_cells(l)).max().unwrap_or(0);
             let body_height = body.len();
             let title_width = database
                 .get_node(id)
-                .map(|n| n.label.chars().count())
-                .unwrap_or_else(|| id.chars().count());
+                .map(|n| text_cells(&n.label))
+                .unwrap_or_else(|| text_cells(id));
             let width = (body_width.max(title_width) + 4).max(8);
             let height = if body.is_empty() { 3 } else { body_height + 4 };
             trace!(
@@ -1584,7 +1572,7 @@ impl StateRenderer {
         let divider = if self.is_unicode() { '┆' } else { ':' };
         let widths: Vec<usize> = bodies
             .iter()
-            .map(|b| b.iter().map(|l| l.chars().count()).max().unwrap_or(0))
+            .map(|b| b.iter().map(|l| text_cells(l)).max().unwrap_or(0))
             .collect();
         let height = bodies.iter().map(|b| b.len()).max().unwrap_or(0);
 
@@ -1598,9 +1586,7 @@ impl StateRenderer {
                     line.push(' ');
                 }
                 let cell = body.get(row).map(String::as_str).unwrap_or("");
-                line.push_str(cell);
-                let pad = widths[i].saturating_sub(cell.chars().count());
-                line.push_str(&" ".repeat(pad));
+                line.push_str(&pad_text(cell, widths[i]));
             }
             rows.push(line.trim_end().to_string());
         }
@@ -1622,8 +1608,8 @@ impl StateRenderer {
         // Render frontmatter title (if any) as a centered heading
         match database.title() {
             Some(title) if !body.is_empty() => {
-                let body_width = body.lines().map(|l| l.chars().count()).max().unwrap_or(0);
-                let pad = body_width.saturating_sub(title.chars().count()) / 2;
+                let body_width = body.lines().map(text_cells).max().unwrap_or(0);
+                let pad = body_width.saturating_sub(text_cells(title)) / 2;
                 Ok(format!("{}{}\n\n{}", " ".repeat(pad), title, body))
             }
             Some(title) => Ok(title.to_string()),

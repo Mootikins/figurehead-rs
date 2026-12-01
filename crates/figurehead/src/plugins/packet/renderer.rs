@@ -6,9 +6,8 @@
 
 use super::database::PacketDiagram;
 use super::layout::{layout, PacketRow};
-use crate::core::{CharacterSet, RenderConfig};
+use crate::core::{pad_text, text_cells, truncate_to_width, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthChar;
 
 /// Box-drawing characters for one character set
 struct PacketChars {
@@ -176,39 +175,20 @@ fn border_line(above: Option<u64>, below: Option<u64>, chars: &PacketChars) -> S
     line
 }
 
-/// Build a row's content line: field separators plus centered labels
+/// Build a row's content line: field separators plus centered labels. The
+/// fields of a row have no gaps between them.
 fn content_line(row: &PacketRow, chars: &PacketChars) -> String {
-    let width = (2 * row.bits + 1) as usize;
-    let mut cells = vec![' '; width];
+    let mut line = String::new();
     for seg in &row.segments {
-        cells[(2 * seg.start) as usize] = chars.bar;
-        cells[(2 * (seg.end + 1)) as usize] = chars.bar;
-        let inner_start = (2 * seg.start + 1) as usize;
         let inner_width = (2 * (seg.end - seg.start + 1) - 1) as usize;
-        let label = truncate_to_width(&seg.label, inner_width);
-        let label_width: usize = label.chars().filter_map(UnicodeWidthChar::width).sum();
-        let mut col = inner_start + (inner_width.saturating_sub(label_width)) / 2;
-        for ch in label.chars() {
-            cells[col] = ch;
-            col += UnicodeWidthChar::width(ch).unwrap_or(1);
-        }
+        let label = truncate_to_width(&seg.label, inner_width, "");
+        let pad = (inner_width - text_cells(&label)) / 2;
+        line.push(chars.bar);
+        line.push_str(&" ".repeat(pad));
+        line.push_str(&pad_text(&label, inner_width - pad));
     }
-    cells.into_iter().collect()
-}
-
-/// Truncate a label to fit `max_width` terminal columns
-fn truncate_to_width(label: &str, max_width: usize) -> String {
-    let mut result = String::new();
-    let mut used = 0;
-    for ch in label.chars() {
-        let w = UnicodeWidthChar::width(ch).unwrap_or(1);
-        if used + w > max_width {
-            break;
-        }
-        result.push(ch);
-        used += w;
-    }
-    result
+    line.push(chars.bar);
+    line
 }
 
 #[cfg(test)]
