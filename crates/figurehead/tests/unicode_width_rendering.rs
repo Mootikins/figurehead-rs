@@ -524,15 +524,30 @@ fn cuts_keep_the_marks_with_their_base() {
 }
 
 /// Each diagram type, with `§` in the title and in the labels
-const ALL_TYPES: [(&str, &str); 24] = [
+const ALL_TYPES: [(&str, &str); 30] = [
     ("architecture", "architecture-beta\n group g(cloud)[§]\n service a(server)[§] in g\n service b(server)[§] in g\n a:R -- L:b"),
     ("block", "block-beta\n columns 2\n a[\"§\"] b((\"§\"))\n block:g[\"§\"]\n c{\"§\"}\n end\n a -- \"§\" --> b"),
     ("c4", "C4Context\n title §\n Boundary(b, \"§\") {\n Person(p, \"§\", \"§\")\n System(s, \"§\")\n }\n Rel(p, s, \"§\")"),
     ("class", "classDiagram\n class A[\"§\"]\n A \"1\" --> \"2\" B : §\n note for A \"§\""),
-    ("er", "erDiagram\n A[\"§\"] ||--o{ B : \"§\"\n A {\n string name PK \"§\"\n }\n B {\n int id \"§\"\n }"),
+    (
+        "er",
+        "erDiagram\n A ||--o{ B : \"§\"\n A ||--o{ C : \"§\"\n B ||--o{ D : \"§\"\n A ||--o{ D : \"§\"\n A[\"§\"] {\n string name PK \"§\"\n }\n B[\"§\"]",
+    ),
+    (
+        "er lr",
+        "erDiagram\n direction LR\n A ||--o{ B : \"§\"\n B ||--o{ C : \"§\"\n A ||--o{ C : \"§\"\n A[\"§\"] {\n string name PK \"§\"\n }",
+    ),
     ("flowchart", "graph TD\n subgraph s[\"§\"]\n A[\"§\"] -->|\"§\"| B{\"§\"}\n end"),
     ("gantt", "gantt\n title §\n dateFormat YYYY-MM-DD\n section §\n § :a, 2026-01-01, 9d"),
     ("gitgraph", "gitGraph\n commit id: \"§\" tag: \"§\"\n branch dev\n commit id: \"y§\""),
+    (
+        "gitgraph branches",
+        "gitGraph\n commit\n branch \"§\"\n commit id: \"§\"\n branch \"§\"\n commit",
+    ),
+    (
+        "gitgraph branches tb",
+        "gitGraph TB:\n commit id: \"§\"\n branch \"§\"\n commit id: \"§\"\n branch \"§\"\n commit",
+    ),
     ("info", "info"),
     ("journey", "journey\n title §\n section §\n §: 5: §"),
     ("kanban", "kanban\n a[\"§\"]\n  b[\"§\"]@{ assigned: \"§\" }\n c[Done]\n  d[\"§\"]"),
@@ -544,6 +559,18 @@ const ALL_TYPES: [(&str, &str); 24] = [
     ("requirement", "requirementDiagram\n requirement r {\n id: 1\n text: \"§\"\n }\n element e {\n type: \"§\"\n }\n e - satisfies -> r"),
     ("sankey", "sankey-beta\n\"§\",\"B\",10\n\"B\",\"z§\",5\n\"q\",\"§y\",3"),
     ("sequence", "sequenceDiagram\n title §\n participant A as §\n actor B as §\n loop §\n A->>B: §\n end\n Note over A: §\n A->>A: §"),
+    (
+        "sequence block label",
+        "sequenceDiagram\n loop § § §\n A->>B: x\n end",
+    ),
+    (
+        "sequence divider label",
+        "sequenceDiagram\n alt x\n A->>B: x\n else § § §\n B->>A: y\n end",
+    ),
+    (
+        "sequence title",
+        "sequenceDiagram\n title § § §\n A->>B: x",
+    ),
     ("state", "stateDiagram-v2\n state \"§\" as s {\n state \"§\" as a\n a --> b : §\n note right of a : §\n }\n s --> t : §"),
     ("timeline", "timeline\n title §\n section §\n § : § : §\n 2003 : b"),
     ("treemap", "treemap-beta\ntitle §\n\"§\"\n    \"§\": 12\n    \"z\": 8"),
@@ -551,10 +578,74 @@ const ALL_TYPES: [(&str, &str); 24] = [
     ("xychart horizontal", "xychart-beta horizontal\n title \"§\"\n x-axis \"§\" [\"§\", \"b\"]\n y-axis \"§\" 0 --> 9\n bar \"§\" [1, 5]"),
 ];
 
-/// Render a template from [`ALL_TYPES`] with `text`, also as the frontmatter title
-fn render_type(template: &str, text: &str) -> String {
-    let source = format!("---\ntitle: §\n---\n{template}").replace('§', text);
-    figurehead::render(&source).unwrap_or_else(|error| panic!("{error}\n{source}"))
+/// ER attribute types and names cannot have control characters, so only the
+/// cell rule test uses this template
+const ER_ATTRIBUTES: (&str, &str) = (
+    "er attributes",
+    "erDiagram\n A {\n § § PK \"x\"\n int id PK \"y\"\n }",
+);
+
+/// Stops the test when it gets a log line
+struct PanicOnWrite;
+
+impl std::io::Write for PanicOnWrite {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        panic!("unexpected warning: {}", String::from_utf8_lossy(line));
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Run `render`, and panic if it logs a warning. Parsers log a warning when
+/// they skip a statement. Without this check, a skipped label can pass.
+fn without_warnings<T>(render: impl FnOnce() -> T) -> T {
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .with_writer(|| PanicOnWrite)
+        .finish();
+    tracing::subscriber::with_default(subscriber, render)
+}
+
+/// Put `text` in each `§` of a template, and in the frontmatter title. Each one
+/// ends with a different letter. Check that the output has each one as `drawn`,
+/// because some parsers skip text and do not log a warning.
+fn render_type(template: &str, text: &str, drawn: &str) -> String {
+    let template = format!("---\ntitle: §\n---\n{template}");
+    let mut parts = template.split('§');
+    let mut source = parts.next().unwrap_or_default().to_string();
+    let letters: Vec<char> = ('A'..='Z')
+        .zip(parts)
+        .map(|(letter, part)| {
+            source.push_str(&format!("{text}{letter}{part}"));
+            letter
+        })
+        .collect();
+    assert_eq!(letters.len(), template.matches('§').count());
+    let output = without_warnings(|| figurehead::render(&source))
+        .unwrap_or_else(|error| panic!("{error}\n{source}"));
+    for letter in letters {
+        let label = format!("{drawn}{letter}");
+        assert!(
+            output.contains(&label),
+            "{label:?} is not in the output:\n{source}\n{output}"
+        );
+    }
+    output
+}
+
+#[test]
+#[should_panic(expected = "skipping unparseable er statement")]
+fn table_tests_fail_if_a_parser_logs_skipped_input() {
+    render_type("erDiagram\n A[\"§\"] ||--o{ B : \"§\"\n C[\"§\"]", "x", "x");
+}
+
+#[test]
+#[should_panic(expected = "is not in the output")]
+fn table_tests_fail_if_a_label_is_missing() {
+    render_type("pie\n accTitle: §\n \"§\" : 1", "x", "x");
 }
 
 #[test]
@@ -576,7 +667,9 @@ fn no_raw_control_or_direction_character_reaches_the_output() {
         assert!(output.contains(drawn), "{name}: {output:?}");
     };
     for (name, template) in ALL_TYPES {
-        check(name, &render_type(template, text));
+        // A quote before a label is the base of its first mark.
+        let label = drawn.trim_start_matches('\u{a0}');
+        check(name, &render_type(template, text, label));
     }
     // Some types write only the title if there is nothing to draw. A treemap
     // writes a legend for the names that do not fit.
@@ -591,13 +684,13 @@ fn no_raw_control_or_direction_character_reaches_the_output() {
     ] {
         check(
             source,
-            &figurehead::render(&source.replace('§', text)).unwrap(),
+            &without_warnings(|| figurehead::render(&source.replace('§', text))).unwrap(),
         );
     }
     // `render` removes the frontmatter, so use the state pipeline directly
     for body in ["", "\n a --> b"] {
         let source = format!("---\ntitle: {text}\n---\nstateDiagram-v2{body}");
-        let output = StatePipeline.process(&source, &Default::default());
+        let output = without_warnings(|| StatePipeline.process(&source, &Default::default()));
         check("state", &output.unwrap());
     }
 }
@@ -611,10 +704,9 @@ fn each_diagram_type_uses_the_cell_rule() {
         "لا".repeat(6),
     ] {
         let ascii = "x".repeat(cells(&text));
-        for (name, template) in ALL_TYPES {
-            let output = render_type(template, &text);
-            assert!(output.contains(&text), "{name}:\n{output}");
-            let expected = render_type(template, &ascii);
+        for (name, template) in ALL_TYPES.into_iter().chain([ER_ATTRIBUTES]) {
+            let output = render_type(template, &text, &text);
+            let expected = render_type(template, &ascii, &ascii);
             assert_eq!(output.replace(&text, &ascii), expected, "{name}:\n{output}");
         }
     }
