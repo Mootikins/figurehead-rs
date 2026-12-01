@@ -72,6 +72,12 @@ examples from the official mermaid syntax docs render successfully.
   - Component filtering: Ability to filter logs by specific components using RUST_LOG syntax
 
 ### Changed
+- `PreprocessResult::text` keeps one blank line for each line that `preprocess`
+  removes, and it keeps the blank lines at the start. Thus the line numbers in
+  error messages agree with the input.
+- Frontmatter delimiters can have indentation. If there is no closing `---`,
+  a `...` line closes the block. The block can follow a byte order mark.
+  Figurehead now shows the title of such a block for all diagram types.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 

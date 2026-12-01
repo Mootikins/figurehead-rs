@@ -9,6 +9,9 @@
 //! 4. Strip `%%` comment lines (except directive lines containing `%%{`)
 //! 5. Trim trailing whitespace on each line
 //!
+//! Each removed line stays as a blank line. Thus the line numbers of the
+//! cleaned text and of the input are the same.
+//!
 //! The cleaned text is what detectors and parsers should receive. Inputs
 //! without frontmatter, directives, comments or CRLF pass through with their
 //! line content unchanged, so existing plugin behavior is preserved.
@@ -19,7 +22,7 @@ use unicode_width::UnicodeWidthStr;
 /// Result of preprocessing mermaid markup
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PreprocessResult {
-    /// Cleaned diagram text (frontmatter, directives, and comments removed)
+    /// Cleaned diagram text. Frontmatter, directives and comments are blank lines.
     pub text: String,
     /// Diagram title from frontmatter (`title:`), if present
     pub title: Option<String>,
@@ -35,7 +38,7 @@ pub struct PreprocessResult {
 ///
 /// See the module docs for the exact pipeline. This function never fails:
 /// malformed frontmatter or directives degrade gracefully (frontmatter without
-/// a closing `---` is left in place; an unterminated `%%{` directive consumes
+/// an end delimiter is left in place; an unterminated `%%{` directive consumes
 /// to the end of input, matching mermaid's `directiveRegex`).
 ///
 /// # Example
@@ -46,7 +49,7 @@ pub struct PreprocessResult {
 /// let result = preprocess(input);
 /// assert_eq!(result.title.as_deref(), Some("My Chart"));
 /// assert_eq!(result.raw_directives.len(), 1);
-/// assert_eq!(result.text, "flowchart TD\n  A --> B\n");
+/// assert_eq!(result.text, "\n\n\n\nflowchart TD\n\n  A --> B\n");
 /// ```
 pub fn preprocess(input: &str) -> PreprocessResult {
     let preprocess_span = span!(Level::DEBUG, "preprocess", input_len = input.len());
@@ -63,11 +66,8 @@ pub fn preprocess(input: &str) -> PreprocessResult {
     // Step 3: directives
     let (text, raw_directives) = extract_directives(&text);
 
-    // Step 4: comment lines (mermaid cleanupComments)
-    let text = strip_comment_lines(&text);
-
-    // Step 5: trim trailing whitespace per line, drop leading blank lines
-    let text = tidy_whitespace(&text);
+    // Steps 4 and 5: comment lines (mermaid cleanupComments) and trailing whitespace
+    let text = clean_lines(&text);
 
     let (title, display_mode, raw_config) = match frontmatter {
         Some(fm) => (fm.title, fm.display_mode, fm.raw_config),
@@ -128,57 +128,38 @@ fn normalize_line_endings(input: &str) -> String {
     }
 }
 
-/// Extract a Jekyll-style frontmatter block delimited by `---` lines.
+/// Extract a Jekyll-style frontmatter block at the top of the text.
 ///
-/// Mirrors mermaid's `frontMatterRegex` (`^-{3}\s*\n(.*?)\n-{3}\s*\n+`):
-/// delimiters must start at column 0 and may have trailing whitespace.
-/// As a terminal-friendly tolerance, leading blank lines before the opening
-/// delimiter are permitted. Without a closing delimiter the text is returned
-/// unchanged.
+/// This rule accepts more than mermaid's `frontMatterRegex`:
+/// - Blank lines or a byte order mark can come before the block.
+/// - The `---` delimiters can have indentation.
+/// - If there is no closing `---`, the first `...` line (the YAML end marker)
+///   closes the block.
+///
+/// Without an end delimiter, the text does not change.
 fn extract_frontmatter(text: &str) -> (String, Option<Frontmatter>) {
-    let mut lines = text.split('\n').enumerate().peekable();
-
-    // Tolerate leading blank lines before the opening delimiter
-    let mut open_idx = None;
-    for (idx, line) in lines.by_ref() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        if is_frontmatter_delimiter(line) {
-            open_idx = Some(idx);
-        }
-        break;
-    }
-
-    let Some(open_idx) = open_idx else {
-        return (text.to_string(), None);
-    };
-
-    let all_lines: Vec<&str> = text.split('\n').collect();
-    let close_idx = all_lines
+    let lines: Vec<&str> = text.trim_start_matches('\u{feff}').split('\n').collect();
+    let open = lines
         .iter()
-        .enumerate()
-        .skip(open_idx + 1)
-        .find(|(_, line)| is_frontmatter_delimiter(line))
-        .map(|(idx, _)| idx);
-
-    let Some(close_idx) = close_idx else {
-        // No closing delimiter: not frontmatter, leave input untouched
+        .position(|line| !line.trim().is_empty())
+        .filter(|&open| lines[open].trim() == "---");
+    let close = open.and_then(|open| {
+        let find = |end| (open + 1..lines.len()).find(|&i| lines[i].trim() == end);
+        find("---").or_else(|| find("..."))
+    });
+    let (Some(open), Some(close)) = (open, close) else {
         return (text.to_string(), None);
     };
 
-    let yaml_lines = &all_lines[open_idx + 1..close_idx];
-    let frontmatter = parse_frontmatter_yaml(yaml_lines);
-    let remainder = all_lines[close_idx + 1..].join("\n");
+    // The YAML can have the same indentation as the opening delimiter.
+    let indent = lines[open].split("---").next().unwrap_or("");
+    let yaml_lines: Vec<&str> = lines[open + 1..close]
+        .iter()
+        .map(|line| line.strip_prefix(indent).unwrap_or(line))
+        .collect();
+    let remainder = "\n".repeat(close + 1) + &lines[close + 1..].join("\n");
 
-    (remainder, Some(frontmatter))
-}
-
-fn is_frontmatter_delimiter(line: &str) -> bool {
-    // Must start at column 0 with exactly three dashes, optionally followed
-    // by whitespace (mermaid: /^-{3}\s*$/ per line).
-    let trimmed = line.trim_end();
-    trimmed == "---"
+    (remainder, Some(parse_frontmatter_yaml(&yaml_lines)))
 }
 
 /// Hand-parse the tiny YAML subset mermaid supports in frontmatter:
@@ -258,7 +239,8 @@ fn unquote(value: &str) -> String {
 }
 
 /// Extract `%%{ ... }%%` directives, returning the text with directives
-/// removed plus the raw directive contents in source order.
+/// removed plus the raw directive contents in source order. The line breaks
+/// in a directive stay in the text.
 ///
 /// Like mermaid's `directiveRegex`, an unterminated `%%{` consumes to the end
 /// of the input.
@@ -273,6 +255,7 @@ fn extract_directives(text: &str) -> (String, Vec<String>) {
         match body.find("}%%") {
             Some(end) => {
                 directives.push(body[..end].trim().to_string());
+                out.extend(body[..end].matches('\n'));
                 rest = &body[end + 3..];
             }
             None => {
@@ -286,37 +269,23 @@ fn extract_directives(text: &str) -> (String, Vec<String>) {
     (out, directives)
 }
 
-/// Remove `%%` comment lines that are not directives.
+/// Make each `%%` comment line blank, and trim trailing whitespace on the others.
 ///
 /// Mirrors mermaid's `cleanupComments` (`/^\s*%%(?!{)[^\n]+\n?/gm`), plus one
 /// tolerance: a bare `%%` line is also removed (mermaid's grammars accept it,
 /// but not all figurehead parsers do).
-fn strip_comment_lines(text: &str) -> String {
-    let mut kept: Vec<&str> = Vec::new();
-    for line in text.split('\n') {
-        let trimmed = line.trim_start();
-        let is_comment = trimmed.starts_with("%%") && !trimmed.starts_with("%%{");
-        if !is_comment {
-            kept.push(line);
-        }
-    }
-    kept.join("\n")
-}
-
-/// Trim trailing whitespace on each line and drop leading blank lines
-/// (mermaid's `cleanupComments` ends with `trimStart()`).
-fn tidy_whitespace(text: &str) -> String {
-    let had_trailing_newline = text.ends_with('\n');
-    let mut result: String = text
-        .split('\n')
-        .map(str::trim_end)
+fn clean_lines(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("%%") && !trimmed.starts_with("%%{") {
+                ""
+            } else {
+                line.trim_end()
+            }
+        })
         .collect::<Vec<_>>()
-        .join("\n");
-    result = result.trim_start_matches('\n').to_string();
-    if had_trailing_newline && !result.ends_with('\n') {
-        result.push('\n');
-    }
-    result
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -376,7 +345,7 @@ mod tests {
         let input = "---\ntitle: My Chart\n---\nflowchart TD\n  A --> B\n";
         let result = preprocess(input);
         assert_eq!(result.title.as_deref(), Some("My Chart"));
-        assert_eq!(result.text, "flowchart TD\n  A --> B\n");
+        assert_eq!(result.text, "\n\n\nflowchart TD\n  A --> B\n");
     }
 
     #[test]
@@ -411,7 +380,7 @@ mod tests {
             result.raw_config.as_deref(),
             Some("  theme: dark\n  fontSize: 12")
         );
-        assert_eq!(result.text, "classDiagram\n  class Animal\n");
+        assert_eq!(result.text, "\n\n\n\n\n\nclassDiagram\n  class Animal\n");
     }
 
     #[test]
@@ -427,7 +396,7 @@ mod tests {
         let input = "---  \ntitle: Padded\n---\t\ngraph TD\nA-->B\n";
         let result = preprocess(input);
         assert_eq!(result.title.as_deref(), Some("Padded"));
-        assert_eq!(result.text, "graph TD\nA-->B\n");
+        assert_eq!(result.text, "\n\n\ngraph TD\nA-->B\n");
     }
 
     #[test]
@@ -435,7 +404,7 @@ mod tests {
         let input = "\n\n---\ntitle: Tolerant\n---\ngraph TD\nA-->B\n";
         let result = preprocess(input);
         assert_eq!(result.title.as_deref(), Some("Tolerant"));
-        assert_eq!(result.text, "graph TD\nA-->B\n");
+        assert_eq!(result.text, "\n\n\n\n\ngraph TD\nA-->B\n");
     }
 
     #[test]
@@ -449,11 +418,77 @@ mod tests {
     }
 
     #[test]
-    fn indented_dashes_are_not_frontmatter() {
-        let input = "  ---\ntitle: Nope\n  ---\ngraph TD\nA-->B\n";
+    fn frontmatter_can_be_indented() {
+        let input = "  ---\n  title: Yes\n  config:\n    theme: dark\n  ---\ngraph TD\n";
         let result = preprocess(input);
-        assert_eq!(result.title, None);
-        assert!(result.text.contains("title: Nope"));
+        assert_eq!(result.title.as_deref(), Some("Yes"));
+        assert_eq!(result.raw_config.as_deref(), Some("  theme: dark"));
+        assert_eq!(result.text, "\n\n\n\n\ngraph TD\n");
+
+        let result = preprocess("  ---\ntitle: Mixed\n---\ngraph TD\n");
+        assert_eq!(result.title.as_deref(), Some("Mixed"));
+    }
+
+    #[test]
+    fn indented_frontmatter_keys_are_relative_to_the_block() {
+        let input = "    ---\n    config:\n      title: Nested\n      theme: dark\n    title: Top\n    displayMode: compact\n    ---\n    graph TD\n";
+        let result = preprocess(input);
+        assert_eq!(result.title.as_deref(), Some("Top"));
+        assert_eq!(result.display_mode.as_deref(), Some("compact"));
+        assert_eq!(
+            result.raw_config.as_deref(),
+            Some("  title: Nested\n  theme: dark")
+        );
+        assert_eq!(result.text, "\n\n\n\n\n\n\n    graph TD\n");
+    }
+
+    #[test]
+    fn only_the_first_text_line_can_open_frontmatter() {
+        for input in [
+            "graph LR\n---\ntitle: No\n---\nA --- B\n",
+            "graph LR\n  ---\n  title: No\n  ---\n  A --- B\n",
+            "graph LR\nA\n---\nB\n...\n",
+            // A delimiter has no other text on its line.
+            "--- text\ntitle: No\n---\ngraph LR\n",
+            "  --- text\n  title: No\n  ---\ngraph LR\n",
+            "----\ntitle: No\n----\ngraph LR\n",
+            "A --- B\ntitle: No\n---\n",
+        ] {
+            let result = preprocess(input);
+            assert_eq!(result.title, None, "{input:?}");
+            assert_eq!(result.text, input);
+        }
+    }
+
+    #[test]
+    fn frontmatter_without_end_delimiter_does_not_change() {
+        for input in [
+            "---\ntitle: No\ngraph LR\nA --- B\n",
+            "  ---\n  title: No\n  graph LR\n  A --- B\n",
+            "---\ntitle: No\n--- text\n... text\ngraph LR\n",
+            "---",
+        ] {
+            let result = preprocess(input);
+            assert_eq!(result.title, None, "{input:?}");
+            assert_eq!(result.text, input);
+        }
+    }
+
+    #[test]
+    fn frontmatter_after_byte_order_mark() {
+        let result = preprocess("\u{feff}---\ntitle: BOM\n---\ngraph TD\n");
+        assert_eq!(result.title.as_deref(), Some("BOM"));
+        assert_eq!(result.text, "\n\n\ngraph TD\n");
+    }
+
+    #[test]
+    fn dots_close_frontmatter_only_without_closing_dashes() {
+        let result = preprocess("---\ntitle: Dots\n...\nkanban\n");
+        assert_eq!(result.title.as_deref(), Some("Dots"));
+        assert_eq!(result.text, "\n\n\nkanban\n");
+
+        let result = preprocess("---\ntitle: Dots\n...\n---\nkanban\n");
+        assert_eq!(result.text, "\n\n\n\nkanban\n");
     }
 
     #[test]
@@ -461,7 +496,7 @@ mod tests {
         let input = "---\n---\ngraph TD\nA-->B\n";
         let result = preprocess(input);
         assert_eq!(result.title, None);
-        assert_eq!(result.text, "graph TD\nA-->B\n");
+        assert_eq!(result.text, "\n\ngraph TD\nA-->B\n");
     }
 
     #[test]
@@ -491,7 +526,7 @@ mod tests {
         let input = "---\r\ntitle: CRLF Chart\r\n---\r\ngraph TD\r\nA-->B\r\n";
         let result = preprocess(input);
         assert_eq!(result.title.as_deref(), Some("CRLF Chart"));
-        assert_eq!(result.text, "graph TD\nA-->B\n");
+        assert_eq!(result.text, "\n\n\ngraph TD\nA-->B\n");
     }
 
     // --- directives ---
@@ -501,7 +536,7 @@ mod tests {
         let input = "%%{init: {\"theme\": \"dark\"}}%%\ngraph TD\nA-->B\n";
         let result = preprocess(input);
         assert_eq!(result.raw_directives, vec!["init: {\"theme\": \"dark\"}"]);
-        assert_eq!(result.text, "graph TD\nA-->B\n");
+        assert_eq!(result.text, "\ngraph TD\nA-->B\n");
     }
 
     #[test]
@@ -510,7 +545,7 @@ mod tests {
         let result = preprocess(input);
         assert_eq!(result.raw_directives.len(), 1);
         assert!(result.raw_directives[0].contains("forest"));
-        assert_eq!(result.text, "graph TD\nA-->B\n");
+        assert_eq!(result.text, "\n\n\n\n\ngraph TD\nA-->B\n");
     }
 
     #[test]
@@ -521,7 +556,7 @@ mod tests {
         assert_eq!(result.raw_directives.len(), 2);
         assert!(result.raw_directives[0].starts_with("init:"));
         assert_eq!(result.raw_directives[1], "wrap");
-        assert_eq!(result.text, "sequenceDiagram\nAlice->>Bob: Hi\n");
+        assert_eq!(result.text, "\n\nsequenceDiagram\nAlice->>Bob: Hi\n");
     }
 
     #[test]
@@ -547,14 +582,14 @@ mod tests {
     fn comment_lines_stripped() {
         let input = "sequenceDiagram\n  %% Alice->>Bob: old msg\n  Alice->>Bob: Hi\n";
         let result = preprocess(input);
-        assert_eq!(result.text, "sequenceDiagram\n  Alice->>Bob: Hi\n");
+        assert_eq!(result.text, "sequenceDiagram\n\n  Alice->>Bob: Hi\n");
     }
 
     #[test]
     fn bare_comment_marker_stripped() {
         let input = "graph TD\n%%\nA-->B\n";
         let result = preprocess(input);
-        assert_eq!(result.text, "graph TD\nA-->B\n");
+        assert_eq!(result.text, "graph TD\n\nA-->B\n");
     }
 
     #[test]
@@ -569,7 +604,7 @@ mod tests {
     fn leading_comment_before_header_stripped() {
         let input = "%% top comment\nclassDiagram\n  class Animal\n";
         let result = preprocess(input);
-        assert_eq!(result.text, "classDiagram\n  class Animal\n");
+        assert_eq!(result.text, "\nclassDiagram\n  class Animal\n");
     }
 
     // --- whitespace tidying ---
@@ -582,10 +617,10 @@ mod tests {
     }
 
     #[test]
-    fn leading_blank_lines_removed() {
+    fn leading_blank_lines_kept() {
         let input = "\n\n\ngraph TD\nA-->B\n";
         let result = preprocess(input);
-        assert_eq!(result.text, "graph TD\nA-->B\n");
+        assert_eq!(result.text, "\n\n\ngraph TD\nA-->B\n");
     }
 
     // --- everything combined ---
@@ -596,7 +631,7 @@ mod tests {
         let result = preprocess(input);
         assert_eq!(result.title.as_deref(), Some("My Chart"));
         assert_eq!(result.raw_directives, vec!["init: {\"theme\":\"dark\"}"]);
-        assert_eq!(result.text, "flowchart TD\n  A --> B\n");
+        assert_eq!(result.text, "\n\n\n\nflowchart TD\n\n  A --> B\n");
     }
 
     #[test]

@@ -237,11 +237,67 @@ fn preprocess_api_exposes_metadata() {
     assert_eq!(result.display_mode.as_deref(), Some("compact"));
     assert_eq!(result.raw_config.as_deref(), Some("  theme: forest"));
     assert_eq!(result.raw_directives, vec!["init: {\"theme\":\"dark\"}"]);
-    assert_eq!(result.text, "graph TD\nA-->B\n");
+    assert_eq!(result.text, "\n\n\n\n\n\n\ngraph TD\nA-->B\n");
 }
 
 #[test]
 fn prepend_title_api_centers_title() {
     let titled = prepend_title("----------\n", Some("Hey"));
     assert_eq!(titled, "   Hey\n\n----------\n");
+}
+
+// --- indented frontmatter ---
+
+#[test]
+fn indented_frontmatter_gives_the_title_and_the_diagram() {
+    for body in [
+        "flowchart LR\n    A --> B\n",
+        "erDiagram\n    A ||--o{ B : has\n",
+        "gantt\n    Task :2024-01-01, 3d\n",
+        "pie\n    \"A\" : 1\n",
+        "stateDiagram-v2\n    A --> B\n",
+        "gitGraph\n    commit\n",
+    ] {
+        let diagram = orchestrator().process(body).unwrap();
+        let input = format!("\n    ---\n    title: My title\n    ---\n{body}");
+        let output = orchestrator().process(&input).unwrap();
+        let (title, rest) = output.split_once("\n\n").unwrap();
+        assert_eq!(title.trim(), "My title", "{body:?}");
+        assert_eq!(rest, diagram, "{body:?}");
+    }
+}
+
+#[test]
+fn dashes_in_a_diagram_are_not_frontmatter() {
+    let output = orchestrator()
+        .process("flowchart LR\n    A --- B\n    ---\n    title: No\n    ---\n    C --- D\n")
+        .unwrap();
+    for node in ["A", "B", "C", "D"] {
+        assert!(output.contains(&format!("│ {node} │")), "{output}");
+    }
+}
+
+// --- line numbers in errors ---
+
+/// Each input has an error on its last line, after text that `preprocess` removes.
+#[test]
+fn errors_give_the_line_number_of_the_original_input() {
+    for input in [
+        "pie\n\"a\": 1\n%% c1\n%% c2\nbogus\n",
+        "---\ntitle: T\n---\n%% c\npie\nbogus\n",
+        "%%{init:\n{\"a\":1}\n}%%\npacket\n0-3: \"a\"\nbogus\n",
+        "treemap-beta\n%% c\nbogus\n",
+        "mindmap\n%% c\n  root((x\n",
+        "gantt\n%% c\nfoo\n",
+        "xychart-beta\n%% c\nfoo\n",
+        "quadrantChart\n%% c\nfoo\n",
+        "%% c\nsankey-beta\na,b\n",
+    ] {
+        let expected = format!("line {}:", input.lines().count());
+        let error = orchestrator().process(input).unwrap_err().to_string();
+        assert!(
+            error.to_lowercase().contains(&expected),
+            "expected {expected:?} in {error:?} for {input:?}"
+        );
+    }
 }
