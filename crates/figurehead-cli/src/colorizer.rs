@@ -161,7 +161,7 @@ pub fn extract_styles(input: &str) -> StyleInfo {
     let mut info = StyleInfo::default();
 
     for line in input.lines() {
-        let trimmed = line.trim();
+        let trimmed = line.trim().trim_end_matches(';');
 
         // classDef className fill:#color
         if trimmed.starts_with("classDef ") {
@@ -175,10 +175,12 @@ pub fn extract_styles(input: &str) -> StyleInfo {
                 info.node_styles.insert(node_id, color);
             }
         }
-        // class nodeId className
+        // class nodeId1,nodeId2 className
         else if trimmed.starts_with("class ") {
-            if let Some((node_id, class_name)) = parse_class(trimmed) {
-                info.node_classes.insert(node_id, class_name);
+            if let Some((node_ids, class_name)) = parse_class(trimmed) {
+                for node_id in node_ids {
+                    info.node_classes.insert(node_id, class_name.clone());
+                }
             }
         }
         // Inline :::className syntax
@@ -218,13 +220,13 @@ fn parse_style(line: &str) -> Option<(String, String)> {
     None
 }
 
-/// Parse `class nodeId className` -> (nodeId, className)
-fn parse_class(line: &str) -> Option<(String, String)> {
+/// Parse `class nodeId1,nodeId2 className` -> ([nodeId1, nodeId2], className)
+fn parse_class(line: &str) -> Option<(Vec<String>, String)> {
     let parts: Vec<&str> = line.split_whitespace().collect();
     if parts.len() >= 3 {
-        let node_id = parts[1].trim_matches(',').to_string();
+        let node_ids = parts[1].split(',').map(str::to_string).collect();
         let class_name = parts[2].to_string();
-        return Some((node_id, class_name));
+        return Some((node_ids, class_name));
     }
     None
 }
@@ -511,6 +513,34 @@ mod tests {
         let input = "A[Start]:::highlight --> B";
         let styles = extract_styles(input);
         assert_eq!(styles.node_classes.get("A"), Some(&"highlight".to_string()));
+    }
+
+    #[test]
+    fn test_class_statement_with_comma_separated_nodes() {
+        let input = "graph LR\nA[Start] --> B[End]\nclassDef bad fill:#f00\nclass A,B bad";
+        let styles = extract_styles(input);
+        assert_eq!(styles.get_node_color("A"), Some("#f00"));
+        assert_eq!(styles.get_node_color("B"), Some("#f00"));
+
+        let result = colorize_output(input, "│Start│ │End│", &styles);
+        assert!(result.contains("\x1b[38;2;255;0;0mStart"), "{result:?}");
+        assert!(result.contains("\x1b[38;2;255;0;0mEnd"), "{result:?}");
+    }
+
+    #[test]
+    fn test_class_statement_rejects_space_after_comma() {
+        // Mermaid's flowchart grammar does not allow a space in the node list.
+        let styles = extract_styles("classDef bad fill:#f00\nclass A, B bad");
+        assert_eq!(styles.get_node_color("A"), None);
+        assert_eq!(styles.get_node_color("B"), None);
+    }
+
+    #[test]
+    fn test_style_statements_with_semicolons() {
+        let styles = extract_styles("classDef bad fill:#f00;\nclass A,B bad;\nstyle C fill:#0f0;");
+        assert_eq!(styles.get_node_color("A"), Some("#f00"));
+        assert_eq!(styles.get_node_color("B"), Some("#f00"));
+        assert_eq!(styles.get_node_color("C"), Some("#0f0"));
     }
 
     #[test]

@@ -129,7 +129,7 @@ Tested in:
 
 ### "Module not found"
 
-- Run `./build.sh` to generate the `pkg/` directory
+- Run `just wasm-build` to generate the `pkg/` directory
 - Check that `index.html` references the correct path to `pkg/figurehead.js`
 
 ### Build Errors

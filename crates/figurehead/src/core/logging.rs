@@ -133,7 +133,8 @@ impl LogFormat {
 ///
 /// * `level` - Optional log level string (trace|debug|info|warn|error).
 ///   If None, uses environment variable `FIGUREHEAD_LOG_LEVEL` or `RUST_LOG`,
-///   or defaults to `info`.
+///   or defaults to `info`. In native builds, a valid `RUST_LOG` overrides
+///   the selected level, unless that level is `off`.
 /// * `format` - Optional log format (compact|pretty|json).
 ///   If None, uses environment variable `FIGUREHEAD_LOG_FORMAT`,
 ///   or defaults to `compact`.
@@ -206,6 +207,7 @@ pub fn init_logging(
                     .with(filter)
                     .with(
                         fmt::Layer::default()
+                            .with_writer(std::io::stderr)
                             .with_target(false)
                             .with_level(true)
                             .with_file(false)
@@ -219,6 +221,7 @@ pub fn init_logging(
                     .with(filter)
                     .with(
                         fmt::Layer::default()
+                            .with_writer(std::io::stderr)
                             .with_target(true)
                             .with_level(true)
                             .with_file(true)
@@ -233,6 +236,7 @@ pub fn init_logging(
                     .with(filter)
                     .with(
                         fmt::Layer::default()
+                            .with_writer(std::io::stderr)
                             .with_target(true)
                             .with_level(true)
                             .with_file(true)

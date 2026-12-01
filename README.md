@@ -117,8 +117,8 @@ This helps with debugging diagram processing and understanding performance.
 
 - `trace`: Very detailed information for deep debugging
 - `debug`: Detailed information for debugging (recommended for development)
-- `info`: General informational messages (default)
-- `warn`: Warning messages
+- `info`: General informational messages
+- `warn`: Warning messages (CLI default)
 - `error`: Error messages only
 
 ### Log Formats
@@ -210,25 +210,22 @@ The core library is fully WASM-compatible and includes a web example:
 cargo install wasm-pack
 
 # Build for web
-cd examples/web
-./build.sh
+just wasm-build
 ```
 
 ### Running Web Example
 
 ```bash
 # Build WASM module
-cd examples/web
-./build.sh
+just wasm-build
 
 # Serve with Rust HTTP server
-cargo run --bin server
+cargo run --manifest-path examples/web-editor/Cargo.toml
 # Then visit http://localhost:8000/
 ```
 
 The web examples provide:
 - **Interactive Editor** (`index.html`): Full-featured editor with examples
-- **Live Editor** (`editor.html`): Minimal split-pane editor with real-time updates
 - Multiple character set styles
 - Parse-only mode to inspect diagram structure
 

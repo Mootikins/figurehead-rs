@@ -27,8 +27,7 @@ Since WASM modules require CORS headers, you need to serve the files via HTTP (n
 ```bash
 just web-server
 # Or: cargo run --manifest-path examples/web-editor/Cargo.toml
-# Then visit http://localhost:8000/ (shows editor.html by default)
-# Or visit http://localhost:8000/index.html for the full editor
+# Then visit http://localhost:8000/ (shows index.html)
 ```
 
 ### Build and Run Together
@@ -51,9 +50,6 @@ You can use any HTTP server that supports CORS. The server must:
 
 ## Examples
 
-### Live Editor (`editor.html`) - Default
-Minimal live editor with real-time updates as you type. Split-pane interface with input on the left and output on the right. Dark theme optimized for coding.
-
 ### Interactive Editor (`index.html`)
 Full-featured editor with examples, controls, and parse-only mode.
 
@@ -61,7 +57,7 @@ Full-featured editor with examples, controls, and parse-only mode.
 
 - **Render Diagrams**: Convert Mermaid.js syntax to ASCII art
 - **Multiple Styles**: Choose from Unicode, ASCII, Unicode Math, or Compact styles
-- **Live Updates**: Real-time rendering as you type (editor.html)
+- **Live Updates**: Real-time rendering as you type
 - **Parse Only**: Parse diagrams and see node/edge counts without rendering (index.html)
 - **Example Diagrams**: Quick-load example diagrams to try (index.html)
 

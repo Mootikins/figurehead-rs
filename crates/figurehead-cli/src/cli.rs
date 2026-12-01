@@ -29,11 +29,11 @@ pub struct Cli {
     pub verbose: bool,
 
     /// Set log level (trace|debug|info|warn|error)
-    #[arg(long, value_enum, default_value_t = LogLevel::Info)]
+    #[arg(long, global = true, value_enum, default_value_t = LogLevel::Warn)]
     pub log_level: LogLevel,
 
     /// Set log format (compact|pretty|json)
-    #[arg(long, value_enum, default_value_t = LogFormat::Compact)]
+    #[arg(long, global = true, value_enum, default_value_t = LogFormat::Compact)]
     pub log_format: LogFormat,
 }
 
@@ -788,5 +788,24 @@ mod tests {
         let cli = Cli::try_parse_from(args).unwrap();
 
         assert!(cli.verbose);
+    }
+
+    #[test]
+    fn test_log_options_before_and_after_subcommand() {
+        let options = ["--log-level", "debug", "--log-format", "pretty"];
+        let before = [&["figurehead"], &options[..], &["convert"]].concat();
+        let after = [&["figurehead", "convert"], &options[..]].concat();
+
+        for args in [before, after] {
+            let cli = Cli::try_parse_from(&args).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+            assert_eq!(cli.log_level, LogLevel::Debug, "{args:?}");
+            assert_eq!(cli.log_format, LogFormat::Pretty, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn test_default_log_level_is_warn() {
+        let cli = Cli::try_parse_from(["figurehead", "convert"]).unwrap();
+        assert_eq!(cli.log_level, LogLevel::Warn);
     }
 }

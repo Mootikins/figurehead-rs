@@ -6,17 +6,16 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 fn main() -> std::io::Result<()> {
     let port = std::env::var("PORT").unwrap_or_else(|_| "8000".to_string());
     let addr = format!("0.0.0.0:{}", port);
     let listener = TcpListener::bind(&addr)?;
 
-    println!("Figurehead web server running on http://localhost:{}", port);
+    println!("Figurehead web server listens on all interfaces, port {}", port);
     println!("Available pages:");
-    println!("  http://localhost:{}/index.html - Interactive editor", port);
-    println!("  http://localhost:{}/editor.html - Live editor", port);
+    println!("  /index.html - Interactive editor (also at /)");
     println!("Press Ctrl+C to stop");
 
     for stream in listener.incoming() {
@@ -35,24 +34,9 @@ fn main() -> std::io::Result<()> {
             .and_then(|line| line.split_whitespace().nth(1))
             .unwrap_or("/");
 
-        let (status, content_type, body) = match path {
-            "/" => serve_file("editor.html", "text/html"),
-            "/index.html" => serve_file("index.html", "text/html"),
-            "/editor.html" => serve_file("editor.html", "text/html"),
-            path if path.starts_with("/pkg/") => {
-                let file_path = path.trim_start_matches('/');
-                let content_type = if path.ends_with(".wasm") {
-                    "application/wasm"
-                } else if path.ends_with(".js") {
-                    "application/javascript"
-                } else if path.ends_with(".ts") {
-                    "application/typescript"
-                } else {
-                    "application/octet-stream"
-                };
-                serve_file(file_path, content_type)
-            }
-            _ => (
+        let (status, content_type, body) = match resolve_path(path) {
+            Some((file_path, content_type)) => serve_file(file_path, content_type),
+            None => (
                 "404 Not Found".to_string(),
                 "text/plain".to_string(),
                 format!("404 Not Found: {}", path).into_bytes(),
@@ -64,6 +48,32 @@ fn main() -> std::io::Result<()> {
     }
 
     Ok(())
+}
+
+/// Map a request path to a file in the web folder and its content type
+fn resolve_path(path: &str) -> Option<(&str, &'static str)> {
+    match path {
+        "/" | "/index.html" => Some(("index.html", "text/html")),
+        "/manifest.json" => Some(("manifest.json", "application/manifest+json")),
+        "/sw.js" => Some(("sw.js", "application/javascript")),
+        _ => {
+            // Check the part after `/pkg/`, so that `/pkg//etc/passwd` counts as absolute.
+            let pkg_path = Path::new(path.strip_prefix("/pkg/")?);
+            if !pkg_path.components().all(|c| matches!(c, Component::Normal(_))) {
+                return None;
+            }
+            let content_type = if path.ends_with(".wasm") {
+                "application/wasm"
+            } else if path.ends_with(".js") {
+                "application/javascript"
+            } else if path.ends_with(".ts") {
+                "application/typescript"
+            } else {
+                "application/octet-stream"
+            };
+            Some((&path[1..], content_type))
+        }
+    }
 }
 
 fn serve_file(path: &str, content_type: &str) -> (String, String, Vec<u8>) {
@@ -103,4 +113,56 @@ fn write_response(stream: &mut std::net::TcpStream, status: &str, content_type: 
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_pkg_paths_with_special_components() {
+        for path in [
+            "/pkg/../../outside.txt",
+            "/pkg/..",
+            "/pkg/sub/../../server.rs",
+            "/pkg/./figurehead.js",
+            "/pkg//etc/passwd",
+            "/pkg///etc/passwd",
+        ] {
+            assert_eq!(resolve_path(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn rejects_paths_without_a_route() {
+        for path in ["", "//etc/passwd", "/../outside.txt", "/pkg", "/server.rs", "/editor.html"] {
+            assert_eq!(resolve_path(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn resolves_pkg_files() {
+        for (path, expected) in [
+            ("/pkg/figurehead.js", ("pkg/figurehead.js", "application/javascript")),
+            ("/pkg/figurehead_bg.wasm", ("pkg/figurehead_bg.wasm", "application/wasm")),
+            ("/pkg/figurehead.d.ts", ("pkg/figurehead.d.ts", "application/typescript")),
+            ("/pkg/snippets/a/b.js", ("pkg/snippets/a/b.js", "application/javascript")),
+            ("/pkg/LICENSE", ("pkg/LICENSE", "application/octet-stream")),
+        ] {
+            assert_eq!(resolve_path(path), Some(expected), "{path}");
+        }
+    }
+
+    #[test]
+    fn resolves_app_files_that_exist() {
+        for (path, expected) in [
+            ("/", ("index.html", "text/html")),
+            ("/index.html", ("index.html", "text/html")),
+            ("/manifest.json", ("manifest.json", "application/manifest+json")),
+            ("/sw.js", ("sw.js", "application/javascript")),
+        ] {
+            assert_eq!(resolve_path(path), Some(expected), "{path}");
+            assert_eq!(serve_file(expected.0, expected.1).0, "200 OK", "{path}");
+        }
+    }
 }
