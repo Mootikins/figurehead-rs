@@ -87,9 +87,10 @@ impl AsciiCanvas {
     /// checks (`get_char(..) == ' '`) treat the cell as taken.
     pub const WIDE_CONTINUATION: char = '\0';
 
-    /// Round a row length up to an odd number of 64-byte cache lines. With
-    /// other lengths, many rows can use the same cache set. Then a vertical
-    /// line on a large canvas takes 2 to 4 times as long.
+    /// Round a row length up to an odd number of 64-byte cache lines. If the
+    /// row length is the width, large drawings take about 10 to 25% more time,
+    /// probably because many rows use the same cache sets. Normal drawings
+    /// show no difference.
     fn stride_for(width: usize) -> usize {
         (width.div_ceil(16) | 1).saturating_mul(16)
     }
