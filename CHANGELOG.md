@@ -147,6 +147,9 @@ examples from the official mermaid syntax docs render successfully.
 - **Breaking:** `StateDatabase::composites` gives a slice of IDs and
   databases in declaration order, not a `HashMap`. To find one composite
   state, use `composite`.
+- The CLI matches color labels only against the text of the diagram. Before, a
+  label such as `38` could match inside a color code and break it. A label does
+  not match inside a longer label that has a color.
 - `nodes`, `source_nodes` and `sink_nodes` of `GitGraphDatabase` give the
   commits in the order in which you add them.
 - Enhanced error reporting with structured logging context

@@ -454,48 +454,48 @@ fn extract_node_labels(line: &str) -> Vec<(String, String)> {
 
 /// Apply colors to output where label text appears
 ///
-/// Labels are sorted by length (longest first) to prevent partial matches.
-/// For example, if both "Start" and "Star" are labels, "Start" is replaced first.
+/// Labels are sorted by length (longest first), and colored text cannot
+/// overlap. For example, "Star" cannot match inside a colored "Start".
 fn colorize_by_labels(output: &str, label_colors: &HashMap<String, Color>) -> String {
-    // Sort labels by length (longest first) to avoid partial match issues
-    // e.g., "Start" should be matched before "Star"
-    let mut labels: Vec<_> = label_colors.iter().collect();
+    let mut labels: Vec<_> = label_colors
+        .iter()
+        .filter(|(label, _)| !label.is_empty())
+        .collect();
+    if labels.is_empty() {
+        return output.to_string();
+    }
     // The label breaks a tie, because the map order changes between runs
     labels.sort_by_key(|&(label, _)| (std::cmp::Reverse(label.len()), label));
 
-    let mut result = output.to_string();
-
-    for (label, color) in labels {
-        if label.is_empty() {
-            continue;
-        }
-        // Replace only the first occurrence per line to avoid over-colorization
-        // This handles the case where the same label appears multiple times
-        let colored = format!("{}", label.clone().with(*color));
-        result = replace_first_per_line(&result, label, &colored);
-    }
-
-    result
-}
-
-/// Replace only the first occurrence of `needle` in each line of `haystack`
-fn replace_first_per_line(haystack: &str, needle: &str, replacement: &str) -> String {
-    haystack
+    output
         .lines()
-        .map(|line| {
-            if let Some(pos) = line.find(needle) {
-                format!(
-                    "{}{}{}",
-                    &line[..pos],
-                    replacement,
-                    &line[pos + needle.len()..]
-                )
-            } else {
-                line.to_string()
-            }
-        })
+        .map(|line| colorize_line(line, &labels))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Color the first free match of each label in `line`
+fn colorize_line(line: &str, labels: &[(&String, &Color)]) -> String {
+    // Add the color codes last, so that a label cannot match them
+    let mut parts: Vec<(&str, Option<Color>)> = vec![(line, None)];
+    for &(label, &color) in labels {
+        let found = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, color))| color.is_none())
+            .find_map(|(i, (text, _))| Some((i, text.split_once(label.as_str())?)));
+        if let Some((i, (before, after))) = found {
+            let colored = (label.as_str(), Some(color));
+            parts.splice(i..=i, [(before, None), colored, (after, None)]);
+        }
+    }
+    parts
+        .into_iter()
+        .map(|(text, color)| match color {
+            Some(color) => text.with(color).to_string(),
+            None => text.to_string(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -578,25 +578,69 @@ mod tests {
         assert!(matches!(parse_color("Blue"), Some(Color::Blue)));
     }
 
-    #[test]
-    fn test_colorize_longest_label_first() {
-        // "Start" should be matched before "Star" even if HashMap order differs
-        let mut label_colors = HashMap::new();
-        label_colors.insert("Star".to_string(), Color::Red);
-        label_colors.insert("Start".to_string(), Color::Blue);
+    const RED: &str = "\x1b[38;2;255;0;0m";
+    const GREEN: &str = "\x1b[38;2;0;255;0m";
+    const END: &str = "\x1b[39m";
 
-        let output = "│Start│\n│Star│";
-        let result = colorize_by_labels(output, &label_colors);
-
-        // Both labels should be colorized independently
-        // "Start" should not be partially matched as "Star" + "t"
-        assert!(result.contains("\x1b[")); // Contains ANSI codes
+    /// Color `output` with red `a` and green `b` labels
+    fn colorize_two(a: &str, b: &str, output: &str) -> String {
+        let red = Color::Rgb { r: 255, g: 0, b: 0 };
+        let green = Color::Rgb { r: 0, g: 255, b: 0 };
+        let label_colors = HashMap::from([(a.to_string(), red), (b.to_string(), green)]);
+        colorize_by_labels(output, &label_colors)
     }
 
     #[test]
-    fn test_replace_first_per_line() {
-        let result = replace_first_per_line("A A A\nA A", "A", "X");
-        assert_eq!(result, "X A A\nX A");
+    fn test_labels_do_not_match_color_codes() {
+        let styles = "style A fill:#f00\nstyle B fill:#0f0";
+        let input = format!("flowchart LR\nA[38] --> B[25]\n{styles}");
+        assert_eq!(
+            colorize_output(&input, "│ 38 │ │ 25 │", &extract_styles(&input)),
+            format!("│ {RED}38{END} │ │ {GREEN}25{END} │")
+        );
+        let input = format!("flowchart LR\nB[25] --> A[38]\n{styles}");
+        assert_eq!(
+            colorize_output(&input, "│ 25 │ │ 38 │", &extract_styles(&input)),
+            format!("│ {GREEN}25{END} │ │ {RED}38{END} │")
+        );
+        for label in ["0", "m", "[", ";"] {
+            assert_eq!(
+                colorize_two("Start", label, &format!("Start {label}")),
+                format!("{RED}Start{END} {GREEN}{label}{END}")
+            );
+            assert_eq!(
+                colorize_two("Start", label, "Start"),
+                format!("{RED}Start{END}")
+            );
+        }
+    }
+
+    #[test]
+    fn test_longest_label_first_without_overlap() {
+        for (output, expected) in [
+            ("Start\nStar", format!("{RED}Start{END}\n{GREEN}Star{END}")),
+            ("Start Star", format!("{RED}Start{END} {GREEN}Star{END}")),
+            ("Star Start", format!("{GREEN}Star{END} {RED}Start{END}")),
+        ] {
+            assert_eq!(colorize_two("Start", "Star", output), expected);
+        }
+        // A shorter label cannot use the text of a longer label
+        assert_eq!(
+            colorize_two("xaba", "aba", "xababa"),
+            format!("{RED}xaba{END}ba")
+        );
+        assert_eq!(
+            colorize_two("xab", "aa", "xabaaa"),
+            format!("{RED}xab{END}{GREEN}aa{END}a")
+        );
+    }
+
+    #[test]
+    fn test_color_first_match_per_line() {
+        assert_eq!(
+            colorize_two("A", "B", "A A A\nA B"),
+            format!("{RED}A{END} A A\n{RED}A{END} {GREEN}B{END}")
+        );
     }
 
     fn parse_state(input: &str) -> StateDatabase {

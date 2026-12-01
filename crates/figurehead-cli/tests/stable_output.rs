@@ -83,6 +83,8 @@ fn colors_of_equal_labels_in_two_composites() {
 }
 
 #[test]
-fn colors_of_labels_with_equal_length() {
-    assert_stable("flowchart LR\n A[38] --> B[25]\n style A fill:#f00\n style B fill:#0f0\n");
+fn colors_of_overlapping_labels_with_equal_length() {
+    assert_stable(
+        "flowchart LR\n C[abc] --> A[ab] --> B[bc]\n style A fill:#f00\n style B fill:#0f0\n",
+    );
 }
