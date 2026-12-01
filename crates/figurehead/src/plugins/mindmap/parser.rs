@@ -5,7 +5,7 @@
 //! parser mirrors the jison lexer in
 //! `mermaid/packages/mermaid/src/diagrams/mindmap/parser/mindmap.jison`.
 
-use crate::core::wrap_label;
+use crate::core::{wrap_label, Source};
 use thiserror::Error;
 use tracing::{debug, span, trace, Level};
 
@@ -109,17 +109,19 @@ impl MindmapParser {
         let parse_span = span!(Level::INFO, "parse_mindmap", input_len = input.len());
         let _enter = parse_span.enter();
 
-        let lines: Vec<&str> = input.lines().map(|l| l.trim_end_matches('\r')).collect();
-        let mut i = skip_frontmatter(&lines);
+        // A markdown string can contain blank lines, so do not use `Source::lines`.
+        let source = Source::new(input);
+        let lines: Vec<&str> = source.text().lines().collect();
+        let mut i = 0;
 
-        // Locate the `mindmap` header (skipping blank/comment lines).
+        // Locate the `mindmap` header (skipping blank lines).
         let mut header_rest: Option<(usize, &str)> = None;
         loop {
             let Some(line) = lines.get(i) else {
                 return Err(MindmapParseError::MissingHeader);
             };
             let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with("%%") {
+            if trimmed.is_empty() {
                 i += 1;
                 continue;
             }
@@ -159,7 +161,7 @@ impl MindmapParser {
             let line = lines[i];
             let trimmed = line.trim();
             i += 1;
-            if trimmed.is_empty() || trimmed.starts_with("%%") {
+            if trimmed.is_empty() {
                 continue;
             }
             if trimmed.starts_with(":::") || trimmed.starts_with("::icon(") {
@@ -216,7 +218,7 @@ impl MindmapParser {
                     match lines.get(next_index + consumed) {
                         Some(next_line) => {
                             text.push('\n');
-                            text.push_str(next_line.trim_end_matches('\r'));
+                            text.push_str(next_line);
                             consumed += 1;
                         }
                         None => {
@@ -379,25 +381,6 @@ fn replace_br_tags(text: &str) -> String {
 /// Count leading whitespace characters (mermaid counts characters, tab = 1)
 fn leading_whitespace(line: &str) -> usize {
     line.chars().take_while(|c| c.is_whitespace()).count()
-}
-
-/// Skip a YAML frontmatter block (`---` ... `---`) at the top of the input,
-/// returning the index of the first line after it.
-fn skip_frontmatter(lines: &[&str]) -> usize {
-    let mut i = 0;
-    while i < lines.len() && lines[i].trim().is_empty() {
-        i += 1;
-    }
-    if i < lines.len() && lines[i].trim() == "---" {
-        let mut j = i + 1;
-        while j < lines.len() {
-            if lines[j].trim() == "---" {
-                return j + 1;
-            }
-            j += 1;
-        }
-    }
-    i
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ use super::database::{
     VerifyMethod,
 };
 use crate::core::chumsky_utils::{inline_whitespace, optional_whitespace};
+use crate::core::Source;
 use anyhow::Result;
 use chumsky::prelude::*;
 use chumsky::text::ident;
@@ -35,7 +36,13 @@ impl RequirementParser {
 
     /// Parse a complete requirement diagram into statements
     pub fn parse_diagram(&self, input: &str) -> Result<Vec<Statement>> {
-        let cleaned = preprocess(input);
+        // A `#` line is also a comment in this diagram type.
+        let cleaned = Source::new(input)
+            .lines()
+            .map(|line| line.text)
+            .filter(|text| !text.trim_start().starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n");
         let result = Self::diagram_parser()
             .parse(cleaned.as_str())
             .into_result()
@@ -284,39 +291,6 @@ impl Default for RequirementParser {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Strip YAML frontmatter, comment lines and carriage returns.
-///
-/// A central preprocessor normally handles these, but the plugin must
-/// tolerate them if it sees raw input.
-fn preprocess(input: &str) -> String {
-    let mut lines: Vec<&str> = input.lines().collect();
-
-    // Strip YAML frontmatter block delimited by `---` lines at the top
-    let first_content = lines
-        .iter()
-        .position(|l| !l.trim().is_empty())
-        .unwrap_or(lines.len());
-    if lines.get(first_content).map(|l| l.trim()) == Some("---") {
-        if let Some(close) = lines
-            .iter()
-            .skip(first_content + 1)
-            .position(|l| l.trim() == "---")
-        {
-            lines.drain(first_content..=first_content + 1 + close);
-        }
-    }
-
-    lines
-        .iter()
-        .map(|l| l.trim_end())
-        .filter(|l| {
-            let t = l.trim_start();
-            !t.starts_with("%%") && !t.starts_with('#')
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 #[cfg(test)]

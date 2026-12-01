@@ -24,7 +24,7 @@ pub use layout::{KanbanLayout, KanbanLayoutAlgorithm};
 pub use parser::{KanbanBoard, KanbanCard, KanbanColumn, KanbanParser};
 pub use renderer::KanbanRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
 use tracing::{info, span, Level};
 
@@ -39,9 +39,9 @@ impl DiagramPipeline for KanbanPipeline {
     }
 
     fn confidence(&self, input: &str) -> f64 {
-        match parser::first_meaningful_line(input) {
+        match Source::new(input).lines().next() {
             Some(line) => {
-                let header = line.split_whitespace().next().unwrap_or("");
+                let header = line.text.split_whitespace().next().unwrap_or("");
                 if KEYWORDS.iter().any(|k| header.eq_ignore_ascii_case(k)) {
                     0.9
                 } else {

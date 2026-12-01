@@ -12,6 +12,8 @@ use super::database::{
     ElementVariant,
 };
 use crate::core::chumsky_utils::inline_whitespace;
+use crate::core::{skip_accessibility, Source};
+use crate::plugins::pie::content_lines;
 use anyhow::Result;
 use chumsky::prelude::*;
 use tracing::{debug, info, span, trace, warn, Level};
@@ -50,11 +52,12 @@ impl C4Parser {
         let parse_span = span!(Level::INFO, "parse_c4", input_len = input.len());
         let _enter = parse_span.enter();
 
-        let lines = crate::plugins::pie::content_lines(input);
-        let mut iter = lines.iter();
+        let source = Source::new(input);
+        let mut lines = content_lines(&source);
 
-        let (_, header) = iter
+        let header = lines
             .next()
+            .map(|line| line.text)
             .ok_or_else(|| anyhow::anyhow!("empty c4 diagram"))?;
         let keyword = header.split_whitespace().next().unwrap_or("");
         let c4_type = C4Type::from_keyword(keyword)
@@ -69,26 +72,9 @@ impl C4Parser {
         let mut stack: Vec<C4Boundary> = vec![virtual_root()];
         // Boundary waiting for its `{` on a following line.
         let mut pending: Option<C4Boundary> = None;
-        // Inside an accDescr { ... } multiline block.
-        let mut skipping_acc_block = false;
 
-        for (line_no, line) in iter {
-            let mut rest = line.trim();
-
-            if skipping_acc_block {
-                if rest.contains('}') {
-                    skipping_acc_block = false;
-                }
-                continue;
-            }
-            // accDescr { ... } opens a brace block that must not be confused
-            // with a boundary block.
-            if rest.starts_with("accDescr") && rest.contains('{') {
-                if !rest.contains('}') {
-                    skipping_acc_block = true;
-                }
-                continue;
-            }
+        for line in skip_accessibility(lines) {
+            let (line_no, mut rest) = (line.number, line.text);
 
             // Consume leading structural braces.
             loop {

@@ -24,7 +24,7 @@ pub use layout::{TimelineLayout, TimelineLayoutAlgorithm};
 pub use parser::{TimelineDiagram, TimelineParser, TimelinePeriod, TimelineSection};
 pub use renderer::TimelineRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
 use tracing::{info, span, Level};
 
@@ -39,9 +39,9 @@ impl DiagramPipeline for TimelinePipeline {
     }
 
     fn confidence(&self, input: &str) -> f64 {
-        match parser::first_meaningful_line(input) {
+        match parser::content_lines(&Source::new(input)).next() {
             Some(line) => {
-                let header = line.split_whitespace().next().unwrap_or("");
+                let header = line.text.split_whitespace().next().unwrap_or("");
                 if KEYWORDS.iter().any(|k| header.eq_ignore_ascii_case(k)) {
                     0.9
                 } else {

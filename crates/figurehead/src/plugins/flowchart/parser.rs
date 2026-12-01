@@ -5,7 +5,7 @@
 
 use super::chumsky_parser::{ChumskyFlowchartParser, Edge, NodeRef, Statement, SubgraphHeader};
 use super::FlowchartDatabase;
-use crate::core::{Database, EdgeData, NodeData, Parser};
+use crate::core::{Database, EdgeData, NodeData, Parser, Source};
 use anyhow::Result;
 use std::cell::RefCell;
 use tracing::{debug, error, info, span, trace, warn, Level};
@@ -57,7 +57,8 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
         trace!("Starting flowchart parsing");
 
         let chumsky = ChumskyFlowchartParser::new();
-        let input = strip_frontmatter(input);
+        let source = Source::new(input);
+        let input = source.text();
 
         // First, try to extract the direction from the header
         let direction_span = span!(Level::DEBUG, "parse_direction");
@@ -145,44 +146,6 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
     fn can_parse(&self, input: &str) -> bool {
         CONNECTORS.iter().any(|connector| input.contains(connector))
     }
-}
-
-/// Strip a YAML frontmatter block (delimited by `---` lines) from the start
-/// of the input. The content is tolerated but ignored.
-fn strip_frontmatter(input: &str) -> &str {
-    let mut rest = input;
-    // Skip leading blank lines
-    let mut offset = 0;
-    for line in input.lines() {
-        if line.trim().is_empty() {
-            offset += line.len() + 1;
-        } else {
-            break;
-        }
-    }
-    if offset <= input.len() {
-        rest = &input[offset..];
-    }
-
-    let trimmed = rest.trim_start_matches('\u{feff}');
-    let first_line = trimmed.lines().next().unwrap_or("");
-    if first_line.trim_end_matches('\r').trim() != "---" {
-        return input;
-    }
-
-    // Find the closing --- line
-    let mut consumed = first_line.len() + 1;
-    for line in trimmed.lines().skip(1) {
-        let line_len = line.len() + 1;
-        if line.trim_end_matches('\r').trim() == "---" {
-            let end = (consumed + line_len).min(trimmed.len());
-            return &trimmed[end..];
-        }
-        consumed += line_len;
-    }
-
-    // Unterminated frontmatter: give up and return the original input
-    input
 }
 
 /// Split input into lines, treating unquoted `;` as a statement separator.
@@ -763,14 +726,6 @@ mod tests {
             statements,
             vec!["subgraph outer\nsubgraph inner\nA-->B\nend\nend"]
         );
-    }
-
-    #[test]
-    fn test_strip_frontmatter() {
-        let input = "---\ntitle: Node\nconfig:\n  look: neo\n---\ngraph TD\nA-->B";
-        let stripped = strip_frontmatter(input);
-        assert!(stripped.contains("graph TD"));
-        assert!(!stripped.contains("title: Node"));
     }
 
     #[test]

@@ -14,7 +14,7 @@
 //! `%%`/`#` comments, blank lines, `\r\n` endings, leading indentation and a
 //! YAML frontmatter block are all tolerated.
 
-use crate::core::strip_prefix_ignore_case;
+use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source, SourceLine};
 use anyhow::Result;
 use tracing::{debug, span, trace, warn, Level};
 
@@ -53,39 +53,11 @@ pub struct TimelinePeriod {
     pub events: Vec<String>,
 }
 
-/// Iterate over meaningful diagram lines: strips a leading YAML frontmatter
-/// block, `\r` endings, blank lines and `%%`/`#` comment lines.
-pub fn meaningful_lines(input: &str) -> impl Iterator<Item = &str> {
-    let mut in_frontmatter = false;
-    let mut seen_content = false;
-    input.lines().filter_map(move |raw| {
-        let line = raw.trim_end_matches('\r');
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        if in_frontmatter {
-            if trimmed == "---" || trimmed == "..." {
-                in_frontmatter = false;
-            }
-            return None;
-        }
-        if !seen_content && trimmed == "---" {
-            in_frontmatter = true;
-            return None;
-        }
-        if trimmed.starts_with("%%") || trimmed.starts_with('#') {
-            return None;
-        }
-        seen_content = true;
-        Some(line)
-    })
-}
-
-/// Return the first meaningful line of the input (frontmatter and comments
-/// skipped), used for detection.
-pub fn first_meaningful_line(input: &str) -> Option<&str> {
-    meaningful_lines(input).next()
+/// Lines that are not `#` comments
+pub(crate) fn content_lines(source: &Source) -> impl Iterator<Item = SourceLine<'_>> {
+    source
+        .lines()
+        .filter(|line| !line.text.trim_start().starts_with('#'))
 }
 
 /// Split a line on `:` followed by whitespace (the mermaid event separator).
@@ -136,17 +108,10 @@ impl TimelineParser {
 
         let mut diagram = TimelineDiagram::default();
         let mut seen_header = false;
-        let mut in_acc_descr_block = false;
+        let source = Source::new(input);
 
-        for line in meaningful_lines(input) {
-            let trimmed = line.trim();
-
-            if in_acc_descr_block {
-                if trimmed.contains('}') {
-                    in_acc_descr_block = false;
-                }
-                continue;
-            }
+        for line in skip_accessibility(content_lines(&source)) {
+            let trimmed = line.text.trim();
 
             if !seen_header {
                 let header = trimmed.split_whitespace().next().unwrap_or("");
@@ -174,17 +139,11 @@ impl TimelineParser {
                 debug!(section = name, "Parsed timeline section");
                 continue;
             }
-            // Accessibility statements: parse and ignore
-            if trimmed.to_ascii_lowercase().starts_with("acctitle") {
-                trace!("Ignoring accTitle");
-                continue;
-            }
-            if trimmed.to_ascii_lowercase().starts_with("accdescr") {
-                let rest = trimmed["accdescr".len()..].trim_start();
-                if rest.starts_with('{') && !rest.contains('}') {
-                    in_acc_descr_block = true;
-                }
-                trace!("Ignoring accDescr");
+            // Also ignore accessibility keywords without `:` or `{`
+            if ["accTitle", "accDescr"]
+                .iter()
+                .any(|keyword| strip_prefix_ignore_case(trimmed, keyword).is_some())
+            {
                 continue;
             }
 

@@ -9,7 +9,7 @@ use super::database::{
     ArrowType, BlockKind, Message, Note, NotePosition, Participant, ParticipantBox,
     ParticipantKind, SequenceDatabase, SequenceItem,
 };
-use crate::core::Parser;
+use crate::core::{Parser, Source};
 use anyhow::Result;
 use tracing::{debug, span, trace, warn, Level};
 
@@ -631,45 +631,14 @@ impl Parser<SequenceDatabase> for SequenceParser {
         trace!("Starting sequence parsing");
 
         let mut state = ParseState::default();
-        let mut lines = input.lines();
+        let source = Source::new(input);
 
-        // Tolerate a YAML frontmatter block delimited by --- at the top
-        let mut buffered: Vec<&str> = Vec::new();
-        let mut in_frontmatter = false;
-        let mut first_content_seen = false;
-        for line in &mut lines {
-            let trimmed = line.trim();
-            if !first_content_seen {
-                if trimmed.is_empty() {
-                    continue;
-                }
-                first_content_seen = true;
-                if trimmed == "---" {
-                    in_frontmatter = true;
-                    continue;
-                }
-            } else if in_frontmatter {
-                if trimmed == "---" {
-                    in_frontmatter = false;
-                }
-                continue;
-            }
-            buffered.push(line);
-        }
-
-        for line in buffered {
-            let trimmed = line.trim();
+        for line in source.lines() {
+            let trimmed = line.text.trim();
             if state.in_acc_descr {
                 if trimmed.contains('}') {
                     state.in_acc_descr = false;
                 }
-                continue;
-            }
-            if trimmed.is_empty() {
-                continue;
-            }
-            // Comment lines are stripped whole (never split on ';')
-            if trimmed.starts_with("%%") {
                 continue;
             }
             for stmt in Self::split_statements(trimmed) {

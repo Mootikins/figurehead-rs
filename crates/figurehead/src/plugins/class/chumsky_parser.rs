@@ -8,6 +8,7 @@
 
 use super::database::{Classifier, HeadKind, LineStyle, RelationshipKind, Visibility};
 use crate::core::chumsky_utils::inline_whitespace;
+use crate::core::Source;
 use anyhow::{anyhow, Result};
 use chumsky::prelude::*;
 use tracing::warn;
@@ -132,39 +133,12 @@ impl ChumskyClassParser {
     // Preprocessing
     // =========================================================================
 
-    /// Split input into trimmed, meaningful lines.
-    ///
-    /// Handles \r\n line endings, blank lines, %% comments (including
-    /// %%{init}%% directives) and a YAML frontmatter block at the top.
+    /// Split input into trimmed lines that are not blank
     fn logical_lines(input: &str) -> Vec<String> {
-        let mut result = Vec::new();
-        let mut in_frontmatter = false;
-        let mut seen_content = false;
-
-        for raw in input.lines() {
-            let line = raw.trim_end_matches('\r').trim();
-            if line.is_empty() {
-                continue;
-            }
-            if !seen_content && line == "---" {
-                // Start of YAML frontmatter block
-                in_frontmatter = true;
-                seen_content = true;
-                continue;
-            }
-            if in_frontmatter {
-                if line == "---" {
-                    in_frontmatter = false;
-                }
-                continue;
-            }
-            seen_content = true;
-            if line.starts_with("%%") {
-                continue;
-            }
-            result.push(line.to_string());
-        }
-        result
+        Source::new(input)
+            .lines()
+            .map(|line| line.text.trim().to_string())
+            .collect()
     }
 
     /// Group lines into logical statements, joining `{ ... }` blocks that span

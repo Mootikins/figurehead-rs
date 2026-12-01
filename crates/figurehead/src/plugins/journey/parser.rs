@@ -16,7 +16,7 @@
 //! - `accTitle` / `accDescr` (single-line and `{ ... }` block): parse-and-ignore
 
 use super::database::{JourneyDatabase, JourneyTask};
-use crate::core::strip_prefix_ignore_case;
+use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source};
 use thiserror::Error;
 use tracing::{debug, info, span, trace, Level};
 
@@ -83,21 +83,6 @@ fn parse_task(line: &str) -> Option<JourneyTask> {
     })
 }
 
-/// Strip a YAML frontmatter block (`--- ... ---`) from the start of the
-/// line list, if present. The content is tolerated, not honored.
-fn skip_frontmatter<'a>(lines: &mut std::iter::Peekable<impl Iterator<Item = (usize, &'a str)>>) {
-    let starts_with_delim = lines.peek().is_some_and(|(_, line)| line.trim() == "---");
-    if !starts_with_delim {
-        return;
-    }
-    lines.next(); // consume opening ---
-    for (_, line) in lines.by_ref() {
-        if line.trim() == "---" {
-            return;
-        }
-    }
-}
-
 /// Parse journey markup into a [`JourneyDatabase`].
 pub fn parse_journey(input: &str) -> Result<JourneyDatabase, JourneyParseError> {
     let parse_span = span!(Level::INFO, "parse_journey", input_len = input.len());
@@ -106,37 +91,12 @@ pub fn parse_journey(input: &str) -> Result<JourneyDatabase, JourneyParseError> 
 
     let mut db = JourneyDatabase::new();
     let mut seen_header = false;
-    let mut in_acc_descr_block = false;
+    let source = Source::new(input);
 
-    let mut lines = input
-        .lines()
-        .map(|l| l.trim_end_matches('\r'))
-        .enumerate()
-        .peekable();
-
-    // Skip leading blank lines so frontmatter detection sees the first
-    // meaningful line.
-    while lines.peek().is_some_and(|(_, l)| l.trim().is_empty()) {
-        lines.next();
-    }
-    skip_frontmatter(&mut lines);
-
-    for (idx, raw) in lines {
-        let line_no = idx + 1;
-
-        if in_acc_descr_block {
-            if raw.contains('}') {
-                in_acc_descr_block = false;
-            }
-            continue;
-        }
-
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with("%%") {
-            continue;
-        }
+    for line in skip_accessibility(source.lines()) {
+        let line_no = line.number;
         // `#` starts a comment anywhere in a line (jison: `\#[^\n]*`)
-        let line = line.split('#').next().unwrap_or("").trim_end();
+        let line = line.text.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
             continue;
         }
@@ -156,18 +116,10 @@ pub fn parse_journey(input: &str) -> Result<JourneyDatabase, JourneyParseError> 
         if let Some(rest) = strip_keyword(line, "title") {
             db.title = Some(rest.trim().to_string());
             trace!(title = ?db.title, "parsed title");
-        } else if let Some(rest) = strip_keyword(line, "accTitle") {
-            // accessibility title: parse-and-ignore
-            let _ = rest;
-            debug!(line = line_no, "ignoring accTitle");
-        } else if let Some(rest) = strip_keyword(line, "accDescr") {
-            // accessibility description: parse-and-ignore; may be a
-            // single line (`accDescr: text`) or a `{ ... }` block
-            let rest = rest.trim_start();
-            if let Some(after_brace) = rest.strip_prefix('{') {
-                in_acc_descr_block = !after_brace.contains('}');
-            }
-            debug!(line = line_no, "ignoring accDescr");
+        } else if strip_keyword(line, "accTitle").is_some()
+            || strip_keyword(line, "accDescr").is_some()
+        {
+            debug!(line = line_no, "ignoring accessibility keyword");
         } else if let Some(rest) = strip_keyword(line, "section") {
             // section name stops at `:`/`;` per the jison lexer
             let name = rest

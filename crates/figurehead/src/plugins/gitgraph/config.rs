@@ -11,7 +11,7 @@
 //! else (themes, `rotateCommitLabel`, `parallelCommits`, ...) is tolerated
 //! and ignored so real-world diagrams never fail to parse.
 
-use crate::core::Direction;
+use crate::core::{Direction, Source};
 use tracing::{debug, warn};
 
 /// Diagram-level configuration for a git graph
@@ -96,39 +96,24 @@ impl GitGraphConfig {
     pub fn from_input(input: &str) -> Self {
         let mut config = Self::default();
 
-        let mut lines = input.lines().map(|l| l.trim_end_matches('\r')).peekable();
-
-        // Skip leading blank lines
-        while let Some(line) = lines.peek() {
-            if line.trim().is_empty() {
-                lines.next();
+        // The lines before the first content line are the frontmatter, the
+        // directives and the comments. `Source` does not keep their text.
+        let source = Source::new(input);
+        let content_start = source.lines().next().map_or(0, |line| line.number - 1);
+        for line in input.lines().take(content_start) {
+            if line.trim_start().starts_with("%%{") {
+                config.apply_directive(line);
             } else {
-                break;
+                config.apply_frontmatter_line(line);
             }
         }
 
-        // YAML frontmatter block
-        if let Some(line) = lines.peek() {
-            if line.trim() == "---" {
-                lines.next();
-                for line in lines.by_ref() {
-                    if line.trim() == "---" {
-                        break;
-                    }
-                    config.apply_frontmatter_line(line);
-                }
-            }
-        }
-
-        // Remaining lines: %%{init}%% directives and the gitGraph header
-        for line in lines {
-            let trimmed = line.trim();
-            if trimmed.starts_with("%%{") {
-                config.apply_directive(trimmed);
-            } else if trimmed.to_lowercase().starts_with("gitgraph") {
-                config.apply_header(trimmed);
-                break;
-            }
+        let header = source
+            .lines()
+            .map(|line| line.text.trim())
+            .find(|text| text.to_lowercase().starts_with("gitgraph"));
+        if let Some(header) = header {
+            config.apply_header(header);
         }
 
         debug!(?config, "Extracted git graph config");

@@ -6,7 +6,7 @@
 //! with chumsky. Styling constructs (`classDef`, `:::class`, trailing style
 //! properties) are parsed and ignored, as are accessibility statements.
 
-use crate::core::strip_prefix_ignore_case;
+use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source};
 use anyhow::{anyhow, Result};
 use chumsky::prelude::*;
 use tracing::{debug, span, trace, warn, Level};
@@ -41,39 +41,10 @@ impl QuadrantParser {
 
         let mut db = QuadrantDatabase::new();
         let mut seen_header = false;
-        let mut in_frontmatter = false;
-        let mut frontmatter_done = false;
-        let mut in_acc_descr_block = false;
+        let source = Source::new(input);
 
-        for (line_no, raw_line) in input.lines().enumerate() {
-            let line = raw_line.trim_end_matches('\r').trim();
-
-            // Tolerate a YAML frontmatter block delimited by `---` at the top
-            if !seen_header && !frontmatter_done {
-                if in_frontmatter {
-                    if line == "---" {
-                        in_frontmatter = false;
-                        frontmatter_done = true;
-                    }
-                    continue;
-                }
-                if line == "---" {
-                    in_frontmatter = true;
-                    continue;
-                }
-            }
-
-            // Multi-line accDescr { ... } block: skip until closing brace
-            if in_acc_descr_block {
-                if line.contains('}') {
-                    in_acc_descr_block = false;
-                }
-                continue;
-            }
-
-            if line.is_empty() || line.starts_with("%%") {
-                continue;
-            }
+        for line in skip_accessibility(source.lines()) {
+            let (line_no, line) = (line.number, line.text.trim());
 
             if !seen_header {
                 if strip_keyword_ci(line, "quadrantChart").is_some() {
@@ -82,12 +53,12 @@ impl QuadrantParser {
                 }
                 return Err(anyhow!(
                     "line {}: expected 'quadrantChart' header, found '{}'",
-                    line_no + 1,
+                    line_no,
                     line
                 ));
             }
 
-            self.parse_statement(line, line_no + 1, &mut db, &mut in_acc_descr_block)?;
+            self.parse_statement(line, line_no, &mut db)?;
         }
 
         if !seen_header {
@@ -103,13 +74,7 @@ impl QuadrantParser {
     }
 
     /// Parse a single non-empty statement line
-    fn parse_statement(
-        &self,
-        line: &str,
-        line_no: usize,
-        db: &mut QuadrantDatabase,
-        in_acc_descr_block: &mut bool,
-    ) -> Result<()> {
+    fn parse_statement(&self, line: &str, line_no: usize, db: &mut QuadrantDatabase) -> Result<()> {
         // title <text>
         if let Some(rest) = strip_keyword_ci(line, "title") {
             db.title = non_empty(strip_quotes(rest));
@@ -151,17 +116,11 @@ impl QuadrantParser {
             return Ok(());
         }
 
-        // Accessibility statements — parse and ignore
-        if let Some(rest) = strip_prefix_ignore_case(line, "accDescr") {
-            let rest = rest.trim_start();
-            if rest.starts_with('{') && !rest.contains('}') {
-                *in_acc_descr_block = true;
-            }
-            trace!("Ignoring accDescr statement");
-            return Ok(());
-        }
-        if strip_prefix_ignore_case(line, "accTitle").is_some() {
-            trace!("Ignoring accTitle statement");
+        // Also ignore accessibility keywords without `:` or `{`
+        if ["accTitle", "accDescr"]
+            .iter()
+            .any(|keyword| strip_prefix_ignore_case(line, keyword).is_some())
+        {
             return Ok(());
         }
 

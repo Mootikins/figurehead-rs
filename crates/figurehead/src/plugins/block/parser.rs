@@ -23,6 +23,7 @@
 //! expands to N filler cells, styling statements are parsed and ignored).
 
 use super::database::{ArrowDir, ArrowHead, Block, BlockDiagram, BlockEdge, BlockShape};
+use crate::core::{skip_accessibility, Source, SourceLine};
 use crate::plugins::pie::content_lines;
 use anyhow::{anyhow, bail, Result};
 use tracing::{debug, span, trace, warn, Level};
@@ -72,45 +73,38 @@ impl BlockParser {
         let _enter = parse_span.enter();
         trace!("Starting block parsing");
 
-        let lines = content_lines(input);
-        let (header_no, header) = lines
-            .first()
+        let source = Source::new(input);
+        let mut lines = content_lines(&source);
+        let header = lines
+            .next()
             .ok_or_else(|| anyhow!("Empty input: expected 'block' or 'block-beta' header"))?;
         let rest = ["block-beta", "block"]
             .iter()
             .find_map(|kw| {
                 header
+                    .text
                     .strip_prefix(kw)
                     .filter(|r| r.is_empty() || r.starts_with(char::is_whitespace))
             })
             .ok_or_else(|| {
                 anyhow!(
                     "Line {}: expected 'block' or 'block-beta' header, found '{}'",
-                    header_no,
-                    header
+                    header.number,
+                    header.text
                 )
             })?;
 
         let mut toks: Vec<Tok> = Vec::new();
-        let mut in_acc_block = false;
-        let first = std::iter::once((*header_no, rest.trim().to_string()));
-        for (line_no, line) in first.chain(lines.into_iter().skip(1)) {
-            if line.is_empty() {
+        let first = std::iter::once(SourceLine {
+            text: rest.trim(),
+            ..header
+        });
+        for line in skip_accessibility(first.chain(lines)) {
+            let (line_no, line) = (line.number, line.text);
+            if line.is_empty() || is_style_statement(line) {
                 continue;
             }
-            if in_acc_block {
-                if line.contains('}') {
-                    in_acc_block = false;
-                }
-                continue;
-            }
-            if let Some(rest) = strip_ignored_statement(&line) {
-                if rest.trim_start().starts_with('{') && !rest.contains('}') {
-                    in_acc_block = true;
-                }
-                continue;
-            }
-            let line_toks = tokenize_line(&line)
+            let line_toks = tokenize_line(line)
                 .map_err(|e| anyhow!("Line {}: {} (in '{}')", line_no, e, line))?;
             toks.extend(line_toks);
         }
@@ -131,26 +125,12 @@ impl Default for BlockParser {
     }
 }
 
-/// Detect statements that are parsed and ignored (styling, accessibility).
-///
-/// Returns the remainder after the keyword when the line is such a statement.
-fn strip_ignored_statement(line: &str) -> Option<&str> {
-    for keyword in ["classDef", "class", "style", "linkStyle"] {
-        if let Some(rest) = line.strip_prefix(keyword) {
-            if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-                return Some(rest);
-            }
-        }
-    }
-    for keyword in ["accTitle", "accDescr"] {
-        if let Some(rest) = line.strip_prefix(keyword) {
-            let rest = rest.trim_start();
-            if rest.starts_with(':') || rest.starts_with('{') || rest.is_empty() {
-                return Some(rest);
-            }
-        }
-    }
-    None
+/// Style statements are parsed and ignored
+fn is_style_statement(line: &str) -> bool {
+    ["classDef", "class", "style", "linkStyle"]
+        .iter()
+        .filter_map(|keyword| line.strip_prefix(keyword))
+        .any(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 
 /// Character-level scanner over a single content line

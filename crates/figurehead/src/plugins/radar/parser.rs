@@ -21,6 +21,7 @@
 
 use super::database::{RadarAxis, RadarChart, RadarCurve};
 use crate::core::chumsky_utils::inline_whitespace;
+use crate::core::Source;
 use crate::plugins::pie::content_lines;
 use anyhow::{anyhow, bail, Result};
 use chumsky::prelude::*;
@@ -194,8 +195,9 @@ impl Default for RadarParser {
 /// Content lines with brace-continuation: a line whose `{` braces are not yet
 /// closed absorbs following lines (curve entries may span newlines).
 fn logical_lines(input: &str) -> Vec<(usize, String)> {
+    let source = Source::new(input);
     let mut result: Vec<(usize, String)> = Vec::new();
-    for (line_no, line) in content_lines(input) {
+    for line in content_lines(&source) {
         let unbalanced = result
             .last()
             .map(|(_, prev)| brace_depth(prev) > 0)
@@ -203,9 +205,9 @@ fn logical_lines(input: &str) -> Vec<(usize, String)> {
         if unbalanced {
             let (_, prev) = result.last_mut().expect("checked non-empty");
             prev.push(' ');
-            prev.push_str(&line);
+            prev.push_str(line.text);
         } else {
-            result.push((line_no, line));
+            result.push((line.number, line.text.to_string()));
         }
     }
     result

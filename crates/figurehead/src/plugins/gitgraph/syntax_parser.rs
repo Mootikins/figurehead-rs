@@ -19,7 +19,9 @@
 
 use super::config::GitGraphConfig;
 use super::errors::GitGraphError;
-use crate::core::{strip_prefix_ignore_case, SyntaxMetadata, SyntaxNode, SyntaxParser};
+use crate::core::{
+    skip_accessibility, strip_prefix_ignore_case, Source, SyntaxMetadata, SyntaxNode, SyntaxParser,
+};
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, trace, warn};
@@ -474,46 +476,14 @@ impl SyntaxParser for GitGraphSyntaxParser {
         let config = GitGraphConfig::from_input(input);
         let mut state = State::new(&config.main_branch_name);
 
-        // Normalize lines: strip \r, trim indentation, drop blanks
-        let mut lines = input
-            .lines()
-            .map(|l| l.trim_end_matches('\r').trim())
-            .filter(|l| !l.is_empty())
-            .peekable();
+        let source = Source::new(input);
+        for line in skip_accessibility(source.lines()) {
+            let line = line.text.trim();
 
-        // Tolerate a YAML frontmatter block at the top
-        if lines.peek() == Some(&"---") {
-            lines.next();
-            for line in lines.by_ref() {
-                if line == "---" {
-                    break;
-                }
-            }
-        }
-
-        while let Some(line) = lines.next() {
-            let line_lower = line.to_lowercase();
-
-            // Comments and directives: %% and %%{init}%%
-            if line.starts_with("%%") {
-                continue;
-            }
             // Header line (with optional orientation suffix)
-            if line_lower.starts_with("gitgraph") {
+            if line.to_lowercase().starts_with("gitgraph") {
                 continue;
             }
-            // Accessibility statements: no visual output in mermaid either
-            if let Some(rest) = strip_prefix_ignore_case(line, "accDescr") {
-                // `accDescr { ... }` can continue on more lines
-                if rest.trim_start().starts_with('{') && !rest.contains('}') {
-                    lines.by_ref().find(|line| line.contains('}'));
-                }
-                continue;
-            }
-            if line_lower.starts_with("acctitle") {
-                continue;
-            }
-
             if let Some(rest) = strip_keyword(line, "cherry-pick") {
                 Self::handle_cherry_pick(&mut state, rest)?;
             } else if let Some(rest) = strip_keyword(line, "commit") {

@@ -22,12 +22,10 @@ pub use database::{PieChart, PieSlice};
 pub use parser::PieParser;
 pub use renderer::PieRenderer;
 
-// Shared markup preprocessing (comments, frontmatter, CRLF, indentation).
-// Also used by the packet and info plugins; it lives here because `core` is
-// frozen while these plugins are developed in parallel.
+// Other plugins with the same inline comment rule also use this.
 pub(crate) use parser::content_lines;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
 use tracing::{info, span, Level};
 
@@ -62,9 +60,9 @@ impl DiagramPipeline for PiePipeline {
 /// First word of the first meaningful content line, skipping blank lines,
 /// `%%` comments, and a leading YAML frontmatter block.
 pub(crate) fn first_content_word(input: &str) -> Option<String> {
-    parser::content_lines(input)
-        .first()
-        .and_then(|(_, line)| line.split_whitespace().next().map(str::to_string))
+    let source = Source::new(input);
+    let first = content_lines(&source).next()?;
+    first.text.split_whitespace().next().map(str::to_string)
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@
 
 use super::database::{PacketDiagram, RawField};
 use crate::core::chumsky_utils::inline_whitespace;
+use crate::core::{skip_accessibility, Source};
 use crate::plugins::pie::content_lines;
 use anyhow::{anyhow, bail, Result};
 use chumsky::prelude::*;
@@ -36,10 +37,12 @@ impl PacketParser {
         trace!("Starting packet parsing");
 
         let mut diagram = PacketDiagram::new();
-        let mut lines = content_lines(input).into_iter();
+        let source = Source::new(input);
+        let mut lines = content_lines(&source);
 
         let (header_no, header) = lines
             .next()
+            .map(|line| (line.number, line.text))
             .ok_or_else(|| anyhow!("Empty input: expected 'packet' header"))?;
         let keyword = header.split_whitespace().next().unwrap_or("");
         if keyword != "packet" && keyword != "packet-beta" {
@@ -61,26 +64,13 @@ impl PacketParser {
             );
         }
 
-        let mut in_acc_block = false;
-
-        for (line_no, line) in lines {
-            if in_acc_block {
-                if line.contains('}') {
-                    in_acc_block = false;
-                }
-                continue;
-            }
-            if let Some(title) = parse_title(&line) {
+        for line in skip_accessibility(lines) {
+            let (line_no, line) = (line.number, line.text);
+            if let Some(title) = parse_title(line) {
                 diagram.title = Some(title);
                 continue;
             }
-            if let Some(rest) = strip_acc_statement(&line) {
-                if rest.trim_start().starts_with('{') && !rest.contains('}') {
-                    in_acc_block = true;
-                }
-                continue;
-            }
-            match field_parser().parse(line.as_str()).into_result() {
+            match field_parser().parse(line).into_result() {
                 Ok(raw) => {
                     trace!(line_no, ?raw, "Parsed packet field");
                     diagram.push_raw(raw, line_no)?;
@@ -153,19 +143,6 @@ fn parse_title(line: &str) -> Option<String> {
         return None;
     }
     Some(rest.trim().to_string())
-}
-
-/// Detect `accTitle:` / `accDescr:` / `accDescr {` statements (parse-and-ignore)
-fn strip_acc_statement(line: &str) -> Option<&str> {
-    for keyword in ["accTitle", "accDescr"] {
-        if let Some(rest) = line.strip_prefix(keyword) {
-            let rest = rest.trim_start();
-            if rest.starts_with(':') || rest.starts_with('{') || rest.is_empty() {
-                return Some(rest);
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]

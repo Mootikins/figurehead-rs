@@ -78,6 +78,8 @@ examples from the official mermaid syntax docs render successfully.
 - Frontmatter delimiters can have indentation. If there is no closing `---`,
   a `...` line closes the block. The block can follow a byte order mark.
   Figurehead now shows the title of such a block for all diagram types.
+- All parsers read frontmatter, directives and comment lines with the same
+  rules, also when you call them directly with raw text.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 

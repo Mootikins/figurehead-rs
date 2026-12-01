@@ -17,7 +17,7 @@
 
 use super::database::{Excludes, GanttDatabase, Task, TaskTags, WeekendStart};
 use super::date::{add_months, DateFormat, MINUTES_PER_DAY};
-use crate::core::strip_prefix_ignore_case;
+use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source};
 use chumsky::prelude::*;
 use thiserror::Error;
 use tracing::{debug, span, trace, warn, Level};
@@ -112,41 +112,11 @@ impl GanttParser {
 
         let mut state = ParseState::default();
         let mut seen_header = false;
-        let mut in_acc_descr_block = false;
-        let mut in_frontmatter = false;
-        let mut frontmatter_done = false;
+        let source = Source::new(input);
 
-        for (idx, raw_line) in input.lines().enumerate() {
-            let line_no = idx + 1;
-            let line = raw_line.trim_end_matches('\r');
-
-            if in_acc_descr_block {
-                if line.contains('}') {
-                    in_acc_descr_block = false;
-                }
-                continue;
-            }
-
-            let stripped = strip_inline_comment(line);
-            let trimmed = stripped.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-
-            // Tolerate (skip) a YAML frontmatter block before the header
-            if !seen_header && !frontmatter_done {
-                if in_frontmatter {
-                    if trimmed == "---" {
-                        in_frontmatter = false;
-                        frontmatter_done = true;
-                    }
-                    continue;
-                }
-                if trimmed == "---" {
-                    in_frontmatter = true;
-                    continue;
-                }
-            }
+        for line in skip_accessibility(source.lines()) {
+            let line_no = line.number;
+            let trimmed = strip_inline_comment(line.text).trim();
 
             if !seen_header {
                 if trimmed.eq_ignore_ascii_case("gantt") {
@@ -159,9 +129,7 @@ impl GanttParser {
                 ));
             }
 
-            if state.parse_statement(trimmed, line_no)? {
-                in_acc_descr_block = true;
-            }
+            state.parse_statement(trimmed, line_no)?;
         }
 
         if !seen_header {
@@ -213,41 +181,33 @@ impl Default for ParseState {
 }
 
 impl ParseState {
-    /// Parse one non-empty statement line. Returns `true` when entering
-    /// a multi-line `accDescr { ... }` block.
-    fn parse_statement(&mut self, stmt: &str, line_no: usize) -> Result<bool, GanttError> {
-        // Accessibility statements: parse and ignore
+    /// Parse one non-empty statement line.
+    fn parse_statement(&mut self, stmt: &str, line_no: usize) -> Result<(), GanttError> {
+        // Also ignore accessibility keywords without `:` or `{`
         let lower = stmt.to_ascii_lowercase();
-        if lower.starts_with("acctitle") || lower.starts_with("accdescription") {
-            return Ok(false);
-        }
-        if let Some(rest) = lower.strip_prefix("accdescr") {
-            let rest = rest.trim_start();
-            if rest.starts_with('{') && !rest.contains('}') {
-                return Ok(true);
-            }
-            return Ok(false);
+        if lower.starts_with("acctitle") || lower.starts_with("accdescr") {
+            return Ok(());
         }
 
         if let Some(value) = strip_keyword(stmt, "dateFormat") {
             self.date_format = DateFormat::compile(clean_value(value));
             trace!(value = clean_value(value), "Set dateFormat");
-            return Ok(false);
+            return Ok(());
         }
         // Terminal-meaningless statements: parse and ignore
         for kw in ["axisFormat", "tickInterval", "todayMarker", "weekday"] {
             if strip_keyword(stmt, kw).is_some() {
                 trace!(keyword = kw, "Ignoring statement");
-                return Ok(false);
+                return Ok(());
             }
         }
         if let Some(value) = strip_keyword(stmt, "excludes") {
             self.exclude_tokens.extend(split_list(clean_value(value)));
-            return Ok(false);
+            return Ok(());
         }
         if let Some(value) = strip_keyword(stmt, "includes") {
             self.include_tokens.extend(split_list(clean_value(value)));
-            return Ok(false);
+            return Ok(());
         }
         if let Some(value) = strip_keyword(stmt, "weekend") {
             match clean_value(value).to_ascii_lowercase().as_str() {
@@ -262,25 +222,25 @@ impl ParseState {
                     ))
                 }
             }
-            return Ok(false);
+            return Ok(());
         }
         if lower == "inclusiveenddates" {
             self.inclusive_end_dates = true;
-            return Ok(false);
+            return Ok(());
         }
         if lower == "topaxis" {
-            return Ok(false);
+            return Ok(());
         }
         if strip_keyword(stmt, "click").is_some() {
-            return Ok(false);
+            return Ok(());
         }
         if let Some(value) = strip_keyword(stmt, "title") {
             self.title = Some(value.trim().to_string());
-            return Ok(false);
+            return Ok(());
         }
         if let Some(value) = strip_keyword(stmt, "section") {
             self.current_section = Some(value.trim().to_string());
-            return Ok(false);
+            return Ok(());
         }
 
         // Task line: `text : metadata`
@@ -291,7 +251,7 @@ impl ParseState {
             }
             let task = self.parse_task(name, data, line_no)?;
             self.tasks.push(task);
-            return Ok(false);
+            return Ok(());
         }
 
         Err(syntax_err(

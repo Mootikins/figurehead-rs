@@ -13,7 +13,7 @@
 //! optional `showInfo` keyword is accepted on the header line or on a
 //! following line, matching the upstream langium grammar.
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{DiagramPipeline, RenderConfig, Source};
 use crate::plugins::pie::{content_lines, first_content_word};
 use anyhow::{anyhow, bail, Result};
 use tracing::{info, span, trace, Level};
@@ -52,9 +52,10 @@ impl DiagramPipeline for InfoPipeline {
 /// Accessibility statements and unknown trailing lines are tolerated
 /// (parse-and-ignore) since they cannot affect the rendered version string.
 fn parse(input: &str) -> Result<()> {
-    let mut lines = content_lines(input).into_iter();
-    let (header_no, header) = lines
+    let source = Source::new(input);
+    let (header_no, header) = content_lines(&source)
         .next()
+        .map(|line| (line.number, line.text))
         .ok_or_else(|| anyhow!("Empty input: expected 'info' header"))?;
     let mut words = header.split_whitespace();
     if words.next() != Some("info") {

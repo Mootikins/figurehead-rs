@@ -2,7 +2,7 @@
 //!
 //! Detects git graph diagram syntax patterns.
 
-use crate::core::Detector;
+use crate::core::{Detector, Source};
 use tracing::{debug, info, trace};
 
 /// Git graph detector implementation
@@ -78,22 +78,12 @@ impl Detector for GitGraphDetector {
     }
 }
 
-/// True when the first content line (skipping blanks, comments, and a YAML
-/// frontmatter block) starts with the `gitGraph` keyword.
+/// True when the first content line starts with the `gitGraph` keyword.
 fn first_content_word_is_gitgraph(input: &str) -> bool {
-    let mut lines = input.lines().map(str::trim).peekable();
-    // Skip a leading frontmatter block
-    if lines.peek() == Some(&"---") {
-        lines.next();
-        for line in lines.by_ref() {
-            if line == "---" {
-                break;
-            }
-        }
-    }
-    lines
-        .find(|l| !l.is_empty() && !l.starts_with("%%"))
-        .and_then(|l| l.split_whitespace().next())
+    Source::new(input)
+        .lines()
+        .next()
+        .and_then(|line| line.text.split_whitespace().next())
         .is_some_and(|w| w.trim_end_matches(':').eq_ignore_ascii_case("gitgraph"))
 }
 

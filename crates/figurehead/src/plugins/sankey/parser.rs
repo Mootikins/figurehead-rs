@@ -14,6 +14,7 @@
 //! frontmatter are tolerated.
 
 use super::database::SankeyDiagram;
+use crate::core::Source;
 use crate::plugins::pie::content_lines;
 use anyhow::{anyhow, bail, Result};
 use chumsky::prelude::*;
@@ -36,7 +37,8 @@ impl SankeyParser {
         let _enter = parse_span.enter();
         trace!("Starting sankey parsing");
 
-        let mut lines = content_lines(input).into_iter();
+        let source = Source::new(input);
+        let mut lines = content_lines(&source).map(|line| (line.number, line.text));
 
         let (header_no, header) = lines
             .next()
@@ -62,7 +64,7 @@ impl SankeyParser {
         let mut diagram = SankeyDiagram::new();
         for (line_no, line) in lines {
             let fields = csv_row_parser()
-                .parse(line.as_str())
+                .parse(line)
                 .into_result()
                 .map_err(|_| anyhow!("Line {}: invalid CSV row: '{}'", line_no, line))?;
             if fields.len() != 3 {

@@ -18,7 +18,8 @@
 //! and YAML frontmatter are tolerated.
 
 use crate::core::chumsky_utils::inline_whitespace;
-use anyhow::{bail, Result};
+use crate::core::{skip_accessibility, Source};
+use anyhow::{anyhow, bail, Result};
 use chumsky::prelude::*;
 use tracing::{debug, span, trace, Level};
 
@@ -60,57 +61,28 @@ impl TreemapParser {
         let _enter = parse_span.enter();
         trace!("Starting treemap parsing");
 
-        let lines: Vec<&str> = input.lines().map(|l| l.trim_end_matches('\r')).collect();
-        let mut i = skip_frontmatter(&lines);
-
-        // Locate the header line.
-        let mut found_header = false;
-        while let Some(line) = lines.get(i) {
-            let trimmed = line.trim();
-            i += 1;
-            if trimmed.is_empty() || trimmed.starts_with("%%") {
-                continue;
-            }
-            let word = trimmed.split_whitespace().next().unwrap_or("");
-            if HEADER_KEYWORDS.contains(&word) {
-                found_header = true;
-                break;
-            }
+        let source = Source::new(input);
+        let mut lines = source.lines();
+        let header = lines
+            .next()
+            .ok_or_else(|| anyhow!("Empty input: expected 'treemap-beta' header"))?;
+        let word = header.text.split_whitespace().next().unwrap_or("");
+        if !HEADER_KEYWORDS.contains(&word) {
             bail!(
                 "Line {}: treemap diagram must start with 'treemap-beta' (found '{}')",
-                i,
-                trimmed
+                header.number,
+                header.text.trim()
             );
-        }
-        if !found_header {
-            bail!("Empty input: expected 'treemap-beta' header");
         }
 
         let mut parsed = ParsedTreemap::default();
-        let mut in_acc_block = false;
 
-        for (offset, raw) in lines[i..].iter().enumerate() {
-            let line_no = i + offset + 1;
-            let line = strip_inline_comment(raw);
+        for line in skip_accessibility(lines) {
+            let line_no = line.number;
+            let line = strip_inline_comment(line.text);
             let trimmed = line.trim();
-            if in_acc_block {
-                if trimmed.contains('}') {
-                    in_acc_block = false;
-                }
-                continue;
-            }
-            if trimmed.is_empty() || trimmed.starts_with("%%") {
-                continue;
-            }
-            // title / accTitle / accDescr statements
             if let Some(rest) = parse_title(trimmed) {
                 parsed.title = Some(rest);
-                continue;
-            }
-            if let Some(rest) = strip_acc_statement(trimmed) {
-                if rest.trim_start().starts_with('{') && !rest.contains('}') {
-                    in_acc_block = true;
-                }
                 continue;
             }
             // classDef statements: parse-and-ignore
@@ -220,38 +192,6 @@ fn parse_title(line: &str) -> Option<String> {
         return None;
     }
     Some(rest.trim().to_string())
-}
-
-/// Detect `accTitle:` / `accDescr:` / `accDescr {` statements (parse-and-ignore)
-fn strip_acc_statement(line: &str) -> Option<&str> {
-    for keyword in ["accTitle", "accDescr"] {
-        if let Some(rest) = line.strip_prefix(keyword) {
-            let rest = rest.trim_start();
-            if rest.starts_with(':') || rest.starts_with('{') || rest.is_empty() {
-                return Some(rest);
-            }
-        }
-    }
-    None
-}
-
-/// Skip a leading YAML frontmatter block, returning the first body line index
-fn skip_frontmatter(lines: &[&str]) -> usize {
-    let mut i = 0;
-    while lines.get(i).is_some_and(|l| l.trim().is_empty()) {
-        i += 1;
-    }
-    if lines.get(i).map(|l| l.trim()) != Some("---") {
-        return 0;
-    }
-    let mut j = i + 1;
-    while let Some(line) = lines.get(j) {
-        if line.trim() == "---" {
-            return j + 1;
-        }
-        j += 1;
-    }
-    0
 }
 
 /// Remove a trailing `%% ...` comment, ignoring `%%` inside quoted strings

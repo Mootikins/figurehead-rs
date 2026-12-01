@@ -13,6 +13,7 @@
 //! `%%` comments, blank lines, `\r\n` endings and a YAML frontmatter block
 //! (which may carry `kanban.ticketBaseUrl` config — meaningless in ASCII).
 
+use crate::core::{Source, SourceLine};
 use anyhow::Result;
 use tracing::{debug, span, trace, warn, Level};
 
@@ -61,40 +62,6 @@ impl KanbanCard {
     pub fn has_metadata(&self) -> bool {
         self.assigned.is_some() || self.ticket.is_some() || self.priority.is_some()
     }
-}
-
-/// Iterate over meaningful diagram lines (frontmatter, comments and blank
-/// lines removed; `\r` stripped). Indentation is preserved.
-pub fn meaningful_lines(input: &str) -> impl Iterator<Item = &str> {
-    let mut in_frontmatter = false;
-    let mut seen_content = false;
-    input.lines().filter_map(move |raw| {
-        let line = raw.trim_end_matches('\r');
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        if in_frontmatter {
-            if trimmed == "---" || trimmed == "..." {
-                in_frontmatter = false;
-            }
-            return None;
-        }
-        if !seen_content && trimmed == "---" {
-            in_frontmatter = true;
-            return None;
-        }
-        if trimmed.starts_with("%%") {
-            return None;
-        }
-        seen_content = true;
-        Some(line)
-    })
-}
-
-/// Return the first meaningful line of the input, used for detection.
-pub fn first_meaningful_line(input: &str) -> Option<&str> {
-    meaningful_lines(input).next()
 }
 
 /// Indentation depth of a line (tabs count as 4 columns)
@@ -277,7 +244,8 @@ impl KanbanParser {
         let mut base_indent: Option<usize> = None;
         let mut auto_id = 0usize;
 
-        for line in meaningful_lines(input) {
+        let source = Source::new(input);
+        for SourceLine { text: line, .. } in source.lines() {
             let trimmed = line.trim();
 
             if !seen_header {

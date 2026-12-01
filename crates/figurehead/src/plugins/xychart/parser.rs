@@ -12,7 +12,7 @@
 //! each statement body is parsed with chumsky combinators.
 
 use super::database::{Series, SeriesKind, XAxis, XyChartDatabase};
-use crate::core::strip_prefix_ignore_case;
+use crate::core::{strip_prefix_ignore_case, Source};
 use chumsky::prelude::*;
 use thiserror::Error;
 use tracing::{debug, span, trace, Level};
@@ -46,12 +46,10 @@ impl XyChartParser {
         let mut db = XyChartDatabase::new();
         let mut seen_header = false;
         let mut in_acc_descr_block = false;
-        let mut in_frontmatter = false;
-        let mut frontmatter_done = false;
+        let source = Source::new(input);
 
-        for (idx, raw) in input.lines().enumerate() {
-            let line_no = idx + 1;
-            let line = raw.trim_end_matches('\r');
+        for line in source.lines() {
+            let (line_no, line) = (line.number, line.text);
 
             if in_acc_descr_block {
                 if line.contains('}') {
@@ -60,28 +58,7 @@ impl XyChartParser {
                 continue;
             }
 
-            let stripped = strip_inline_comment(line);
-            let trimmed = stripped.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-
-            // Tolerate (skip) a YAML frontmatter block before the header
-            if !seen_header && !frontmatter_done {
-                if in_frontmatter {
-                    if trimmed == "---" {
-                        in_frontmatter = false;
-                        frontmatter_done = true;
-                    }
-                    continue;
-                }
-                if trimmed == "---" {
-                    in_frontmatter = true;
-                    continue;
-                }
-            }
-
-            for stmt in split_statements(trimmed) {
+            for stmt in split_statements(strip_inline_comment(line)) {
                 let stmt = stmt.trim();
                 if stmt.is_empty() {
                     continue;

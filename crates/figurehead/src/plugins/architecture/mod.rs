@@ -16,7 +16,7 @@ pub use layout::{ArchLayout, ArchLayoutAlgorithm, NodeKind, PlacedEdge, PlacedGr
 pub use parser::{ArchParser, Statement};
 pub use renderer::ArchRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
 use tracing::{debug, info, span, warn, Level};
 
@@ -52,7 +52,7 @@ impl DiagramPipeline for ArchitecturePipeline {
         let process_span = span!(Level::INFO, "architecture_process", input_len = input.len());
         let _enter = process_span.enter();
 
-        let body = preprocess(input);
+        let body = diagram_body(input);
         debug!(body_len = body.len(), "preprocessed architecture input");
 
         let statements = ArchParser::new().parse_body(&body)?;
@@ -96,47 +96,22 @@ fn build_database(statements: Vec<Statement>) -> ArchDatabase {
     db
 }
 
-/// Normalize line endings, strip YAML frontmatter, `%%` comments, and the
-/// `architecture-beta` header. A central preprocessor may already handle
-/// some of this; the plugin tolerates it all regardless.
-fn preprocess(input: &str) -> String {
-    let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
-    let mut lines: Vec<&str> = normalized.lines().collect();
-
-    // Strip YAML frontmatter delimited by `---` lines at the top
-    let first_content = lines.iter().position(|l| !l.trim().is_empty());
-    if let Some(start) = first_content {
-        if lines[start].trim() == "---" {
-            if let Some(end) = lines[start + 1..].iter().position(|l| l.trim() == "---") {
-                lines.drain(start..=start + 1 + end);
-            }
-        }
+/// Get the text of the diagram without the `architecture-beta` header. Text
+/// that follows the header on its line stays.
+fn diagram_body(input: &str) -> String {
+    let source = Source::new(input);
+    let mut lines: Vec<&str> = source.lines().map(|line| line.text).collect();
+    let header = lines.iter_mut().find_map(|line| {
+        let rest = KEYWORDS
+            .iter()
+            .filter_map(|keyword| line.trim().strip_prefix(keyword))
+            .find(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))?;
+        Some((line, rest))
+    });
+    if let Some((line, rest)) = header {
+        *line = rest.trim();
     }
-
-    let mut out = Vec::new();
-    let mut header_seen = false;
-    for line in lines {
-        let trimmed = line.trim();
-        if trimmed.starts_with("%%") {
-            continue;
-        }
-        if !header_seen {
-            let header = KEYWORDS.iter().find_map(|kw| {
-                trimmed
-                    .strip_prefix(kw)
-                    .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-            });
-            if let Some(rest) = header {
-                header_seen = true;
-                if !rest.trim().is_empty() {
-                    out.push(rest.trim().to_string());
-                }
-                continue;
-            }
-        }
-        out.push(line.to_string());
-    }
-    out.join("\n")
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -210,8 +185,8 @@ mod tests {
     }
 
     #[test]
-    fn test_preprocess_strips_header_and_frontmatter() {
-        let body = preprocess("---\nconfig: x\n---\narchitecture-beta\n  service db\n");
+    fn test_diagram_body_strips_header_and_frontmatter() {
+        let body = diagram_body("---\nconfig: x\n---\narchitecture-beta\n  service db\n");
         assert!(!body.contains("architecture-beta"));
         assert!(!body.contains("config"));
         assert!(body.contains("service db"));

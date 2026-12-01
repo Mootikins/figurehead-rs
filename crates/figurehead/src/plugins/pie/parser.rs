@@ -12,6 +12,7 @@
 
 use super::database::PieChart;
 use crate::core::chumsky_utils::inline_whitespace;
+use crate::core::{skip_accessibility, Source, SourceLine};
 use anyhow::{anyhow, bail, Result};
 use chumsky::prelude::*;
 use tracing::{debug, span, trace, Level};
@@ -32,11 +33,13 @@ impl PieParser {
         trace!("Starting pie parsing");
 
         let mut chart = PieChart::new();
-        let mut lines = content_lines(input).into_iter().peekable();
+        let source = Source::new(input);
+        let mut lines = content_lines(&source);
 
         // Header line: pie [showData] [title <text>]
         let (header_no, header) = lines
             .next()
+            .map(|line| (line.number, line.text))
             .ok_or_else(|| anyhow!("Empty input: expected 'pie' header"))?;
         let rest = header
             .strip_prefix("pie")
@@ -66,23 +69,10 @@ impl PieParser {
             );
         }
 
-        let mut in_acc_block = false;
-
-        for (line_no, line) in lines {
-            if in_acc_block {
-                if line.contains('}') {
-                    in_acc_block = false;
-                }
-                continue;
-            }
-            if let Some(title) = parse_title(&line) {
+        for line in skip_accessibility(lines) {
+            let (line_no, line) = (line.number, line.text);
+            if let Some(title) = parse_title(line) {
                 chart.title = Some(title);
-                continue;
-            }
-            if let Some(rest) = strip_acc_statement(&line) {
-                if rest.trim_start().starts_with('{') && !rest.contains('}') {
-                    in_acc_block = true;
-                }
                 continue;
             }
             if line == "showData" {
@@ -91,7 +81,7 @@ impl PieParser {
                 chart.show_data = true;
                 continue;
             }
-            match section_parser().parse(line.as_str()).into_result() {
+            match section_parser().parse(line).into_result() {
                 Ok((label, value)) => {
                     if value < 0.0 {
                         bail!(
@@ -157,55 +147,15 @@ fn parse_title(line: &str) -> Option<String> {
     Some(rest.trim().to_string())
 }
 
-/// Detect `accTitle:` / `accDescr:` / `accDescr {` statements (parse-and-ignore)
-fn strip_acc_statement(line: &str) -> Option<&str> {
-    for keyword in ["accTitle", "accDescr"] {
-        if let Some(rest) = line.strip_prefix(keyword) {
-            let rest = rest.trim_start();
-            if rest.starts_with(':') || rest.starts_with('{') || rest.is_empty() {
-                return Some(rest);
-            }
-        }
-    }
-    None
-}
-
-/// Extract meaningful content lines from raw markup.
-///
-/// Handles `\r\n`, indentation, blank lines, `%%` comment lines, inline `%%`
-/// comments (quote-aware), and a leading YAML frontmatter block delimited by
-/// `---` lines. Returns `(1-based line number, trimmed content)` pairs.
-pub(crate) fn content_lines(input: &str) -> Vec<(usize, String)> {
-    let mut result = Vec::new();
-    let mut in_frontmatter = false;
-    let mut seen_content = false;
-
-    for (idx, raw) in input.lines().enumerate() {
-        let line_no = idx + 1;
-        let trimmed = raw.trim_end_matches('\r').trim();
-
-        if in_frontmatter {
-            if trimmed == "---" {
-                in_frontmatter = false;
-            }
-            continue;
-        }
-        if trimmed.is_empty() || trimmed.starts_with("%%") {
-            continue;
-        }
-        if !seen_content && trimmed == "---" {
-            in_frontmatter = true;
-            continue;
-        }
-
-        let stripped = strip_inline_comment(trimmed).trim().to_string();
-        if stripped.is_empty() {
-            continue;
-        }
-        seen_content = true;
-        result.push((line_no, stripped));
-    }
-    result
+/// Trimmed lines without inline `%%` comments (quote-aware)
+pub(crate) fn content_lines(source: &Source) -> impl Iterator<Item = SourceLine<'_>> {
+    source
+        .lines()
+        .map(|line| SourceLine {
+            text: strip_inline_comment(line.text).trim(),
+            ..line
+        })
+        .filter(|line| !line.text.is_empty())
 }
 
 /// Remove a trailing `%% ...` comment, ignoring `%%` inside quoted strings
@@ -292,8 +242,9 @@ mod tests {
 
     #[test]
     fn frontmatter_is_skipped() {
-        let lines = content_lines("---\ntitle: x\n---\npie\n");
+        let source = Source::new("---\ntitle: x\n---\npie\n");
+        let lines: Vec<_> = content_lines(&source).collect();
         assert_eq!(lines.len(), 1);
-        assert_eq!(lines[0].1, "pie");
+        assert_eq!(lines[0].text, "pie");
     }
 }

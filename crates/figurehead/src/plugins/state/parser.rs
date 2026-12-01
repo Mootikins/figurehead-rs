@@ -5,7 +5,9 @@
 //! statements, and description statements.
 
 use super::database::{NotePosition, StateDatabase, StateKind, StateNote};
-use crate::core::{EdgeData, EdgeType, NodeData, NodeShape, Parser as CoreParser, StyleDefinition};
+use crate::core::{
+    preprocess, EdgeData, EdgeType, NodeData, NodeShape, Parser as CoreParser, StyleDefinition,
+};
 use anyhow::Result;
 use chumsky::prelude::*;
 use tracing::{debug, info, span, trace, warn, Level};
@@ -512,12 +514,8 @@ impl StateParser {
             let trimmed = raw.trim();
             i += 1;
 
-            // Blank lines, comments, header lines
-            if trimmed.is_empty()
-                || self.is_comment(trimmed)
-                || self.is_header_line(trimmed)
-                || trimmed.starts_with('#')
-            {
+            // Blank lines, header lines, `#` comments
+            if trimmed.is_empty() || self.is_header_line(trimmed) || trimmed.starts_with('#') {
                 continue;
             }
 
@@ -680,11 +678,6 @@ impl StateParser {
         let trimmed = line.trim().to_lowercase();
         trimmed.starts_with("statediagram")
     }
-
-    /// Check if a line is a comment
-    fn is_comment(&self, line: &str) -> bool {
-        line.trim().starts_with("%%")
-    }
 }
 
 impl Default for StateParser {
@@ -699,24 +692,11 @@ impl CoreParser<StateDatabase> for StateParser {
         let _enter = parse_span.enter();
         trace!("Starting state diagram parsing");
 
-        let mut lines: Vec<&str> = input.lines().map(|l| l.trim_end_matches('\r')).collect();
-
-        // Tolerate a YAML frontmatter block at the top; capture `title:`
-        let first_content = lines.iter().position(|l| !l.trim().is_empty());
-        if let Some(start) = first_content {
-            if lines[start].trim() == "---" {
-                if let Some(close) = lines[start + 1..].iter().position(|l| l.trim() == "---") {
-                    for line in &lines[start + 1..start + 1 + close] {
-                        let trimmed = line.trim();
-                        if let Some(title) = trimmed.strip_prefix("title:") {
-                            database.set_title(title.trim());
-                        }
-                    }
-                    debug!("Skipped YAML frontmatter block");
-                    lines.drain(..start + close + 2);
-                }
-            }
+        let preprocessed = preprocess(input);
+        if let Some(title) = &preprocessed.title {
+            database.set_title(title);
         }
+        let lines: Vec<&str> = preprocessed.text.lines().collect();
 
         self.parse_lines(&lines, database)?;
 
