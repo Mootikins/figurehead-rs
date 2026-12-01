@@ -1,0 +1,12 @@
++---------------------------------------+             +-------------------------------------+             +---------------------+
+|            <<requirement>>            |             |      <<functionalRequirement>>      |             |     <<element>>     |
+|             render_speed              |             |            ascii_output             |             |      renderer       |
++---------------------------------------+             +-------------------------------------+< verifies --+---------------------+
+| id: 1                                 |             | id: 1.1                             |             | type: module        |
+| text: render 1000-node diagrams under |<- derives --| text: output must be valid ASCII or |             | docRef: src/plugins |
+| 100ms                                 |             | Unicode                             |             +---------------------+
+| risk: medium                          |             | risk: low                           |                        |
+| verifyMethod: test                    |             | verifyMethod: inspection            |                        |
++---------------------------------------+             +-------------------------------------+                        |
+                    ^                                                                                                |
+                    +------------------------------------------ satisfies -------------------------------------------+

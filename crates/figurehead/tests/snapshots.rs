@@ -3,13 +3,16 @@
 //! These tests compare rendered output against golden files in tests/fixtures/.
 //! To update fixtures after fixing rendering, run the tests with UPDATE_FIXTURES=1
 
-use figurehead::render;
+use figurehead::{render, render_with_style, CharacterSet};
 use std::fs;
 use std::path::Path;
 
 /// Compare rendered output to a fixture file
 fn assert_fixture(name: &str, input: &str) {
-    let output = render(input).expect("render should succeed");
+    assert_output(name, render(input).expect("render should succeed"));
+}
+
+fn assert_output(name: &str, output: String) {
     let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(format!("{}.txt", name));
@@ -790,4 +793,29 @@ fn test_class_full_featured() {
     }
     Vehicle <|-- Car"#,
     );
+}
+
+/// The other tests use Unicode, so this test renders each sample with ASCII
+/// and Compact. Each fixture name is `sample_<file>_<style>`.
+#[test]
+fn test_samples_ascii_and_compact() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples");
+    let mut count = 0;
+    for entry in fs::read_dir(samples).expect("samples directory") {
+        let path = entry.expect("directory entry").path();
+        if path.extension().is_none_or(|e| e != "mmd") {
+            continue;
+        }
+        let input = fs::read_to_string(&path).expect("readable sample");
+        let stem = path.file_stem().expect("file name").to_string_lossy();
+        for (style_name, style) in [
+            ("ascii", CharacterSet::Ascii),
+            ("compact", CharacterSet::Compact),
+        ] {
+            let output = render_with_style(&input, style).expect("render should succeed");
+            assert_output(&format!("sample_{stem}_{style_name}"), output);
+        }
+        count += 1;
+    }
+    assert_eq!(count, 23, "each diagram type has one sample");
 }

@@ -1,0 +1,16 @@
+Solar       ==120===> Electricity
+Wind        --90----> Electricity
+Gas         ..60....> Electricity
+
+Electricity ==140===> Homes
+Electricity --100---> Industry
+Electricity ..30....> Losses
+
+Node totals
+  Solar        in   -  out 120
+  Wind         in   -  out  90
+  Gas          in   -  out  60
+  Electricity  in 270  out 270
+  Homes        in 140  out   -
+  Industry     in 100  out   -
+  Losses       in  30  out   -

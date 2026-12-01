@@ -1,0 +1,27 @@
++-------------------------+    +-----------------+
+|        CUSTOMER         |    |     PRODUCT     |
++-------------------------+    +-----------------+
+| string name             |    | string sku   PK |
+| string email         PK |    | string title    |
+| int    loyaltyPoints    |    | float  price    |
++------------+------------+    +--------+--------+
+             | 1                        | 1
+             + places --+               |
+                        |                ordered in +
+                        |                           |
+                        | 0..N                      |
+            +-----------+-----------+               |
+            |         ORDER         |               |
+            +-----------------------+               |
+            | int    orderNumber PK |               |
+            | date   placedAt       |               |
+            | string status         |               |
+            +----------+------------+               |
+                       | 1                          |
+                       | contains                   |
+                       |  +-------------------------+
+                       |  |
+                       | 1..0..N
+                  +----+--+---+
+                  | LINE-ITEM |
+                  +-----------+

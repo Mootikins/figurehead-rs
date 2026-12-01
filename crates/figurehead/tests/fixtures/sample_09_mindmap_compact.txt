@@ -1,0 +1,12 @@
+               +-- Parsing -+-- chumsky
+               |            +-- Error recovery
+               |
+               +-- Layout -+-- Grid placement
+#============# |           +-- Edge routing
+# figurehead #-+
+#============# |              +-- ASCII
+               +-- Rendering -+-- Unicode
+               |              +-- Colors
+               |
+               +-- Targets -+-- CLI
+                            +-- WASM

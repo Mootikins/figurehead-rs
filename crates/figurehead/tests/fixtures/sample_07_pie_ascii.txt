@@ -1,0 +1,7 @@
+Browser market share
+
+Chrome   ##############################   64.7%  64.7
+Safari   ########                         18.1%  18.1
+Other    ####                              8.6%  8.6
+Edge     ##                                5.2%  5.2
+Firefox  ##                                3.4%  3.4
