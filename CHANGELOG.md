@@ -116,7 +116,8 @@ examples from the official mermaid syntax docs render successfully.
   the corners. A `<br>` in a title becomes a space.
 - Text keeps its marks: Thai and Hindi vowel signs, accents, joined emoji and
   flags stay complete. A cut or an overwrite keeps or removes a character with
-  all its marks. A mark without a base gets a no-break space as its base.
+  all its marks. A mark without a base, also a vowel sign that has a width,
+  gets a no-break space as its base.
 - Layout, drawing and cuts use one width rule: the sum of the character widths
   (`wcwidth`). Terminals that show a joined emoji in 2 cells, or a VS16 emoji
   such as ❤️ in 2 cells, can show the border after it in a different column.

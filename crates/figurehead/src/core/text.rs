@@ -81,7 +81,7 @@ fn is_ignored(c: char) -> bool {
 }
 
 /// True if `c` belongs to the character before it.
-fn is_mark(c: char) -> bool {
+pub(crate) fn is_mark(c: char) -> bool {
     char_cells(c) == 0
         || SPACING_MARKS
             .binary_search_by(|&(first, last)| {
@@ -131,7 +131,7 @@ pub(crate) fn text_units(text: &str) -> impl Iterator<Item = (&str, usize)> {
             continue;
         }
         // A mark with no base gets a base of one cell.
-        let mut cells = char_cells(first).max(1);
+        let mut cells = char_cells(first) + usize::from(is_mark(first));
         let mut last = first;
         for c in rest[len..].chars() {
             if first == ' ' || is_plain(c) || is_ignored(c) {
@@ -154,7 +154,7 @@ pub(crate) fn text_units(text: &str) -> impl Iterator<Item = (&str, usize)> {
 /// Add a unit from [`text_units`] to `out`. A mark that has no base gets a
 /// no-break space as its base.
 pub(crate) fn push_unit(out: &mut String, unit: &str) {
-    if unit.chars().next().is_some_and(|c| char_cells(c) == 0) {
+    if unit.chars().next().is_some_and(is_mark) {
         out.push(EMPTY_BASE);
     }
     out.push_str(unit);
@@ -514,6 +514,8 @@ mod tests {
         assert_eq!(units("👨\u{200d}│"), [("👨\u{200d}", 2), ("│", 1)]);
         // Text with no base, and characters that are not drawn
         assert_eq!(units("\u{301}\u{302}a"), [("\u{301}\u{302}", 1), ("a", 1)]);
+        assert_eq!(units("\u{93f}x"), [("\u{93f}", 2), ("x", 1)]);
+        assert_eq!(pad_text("\u{93f}", 0), "\u{a0}\u{93f}");
         assert_eq!(units(" \u{301}"), [(" ", 1), ("\u{301}", 1)]);
         assert_eq!(
             units("a\t\u{1b}\n\u{202e}\u{feff}b"),
@@ -567,7 +569,7 @@ mod tests {
             let cut = truncate_to_width(&text, max, "");
             assert!(text_cells(&cut) <= max && drawn.starts_with(&cut));
             let rest = drawn[cut.len()..].chars().next();
-            assert!(!rest.is_some_and(|c| char_cells(c) == 0));
+            assert!(!rest.is_some_and(is_mark));
             for line in wrap_label(&text, max.max(1)) {
                 assert!(text_cells(&line) <= max.max(1) || !line.contains(' '));
             }

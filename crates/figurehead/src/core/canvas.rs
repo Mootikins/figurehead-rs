@@ -10,7 +10,7 @@
 //! sync with terminal columns, so layouts that size boxes by unicode display
 //! width render aligned borders.
 
-use super::{char_cells, is_plain_text, push_unit, text_cells, text_units, BoxChars};
+use super::{char_cells, is_mark, is_plain_text, push_unit, text_cells, text_units, BoxChars};
 
 /// A rectangle of canvas cells
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,7 +229,7 @@ impl AsciiCanvas {
         for (unit, count) in text_units(text) {
             let mut chars = unit.chars();
             match (chars.next(), chars.next()) {
-                (Some(c), None) if char_cells(c) > 0 => self.set_char(cursor, y, c),
+                (Some(c), None) if !is_mark(c) => self.set_char(cursor, y, c),
                 _ => {
                     let mut text = String::new();
                     push_unit(&mut text, unit);
@@ -518,6 +518,16 @@ mod tests {
         assert_eq!(canvas.to_string(), "e\u{301}x日\u{301}");
         canvas.set_char(1, 0, '\u{301}');
         assert_eq!(canvas.to_string(), "e\u{301}x日\u{301}");
+    }
+
+    #[test]
+    fn a_spacing_mark_does_not_join_a_border() {
+        let mut canvas = AsciiCanvas::new(1, 1);
+        canvas.set_char(0, 0, '│');
+        canvas.draw_text(1, 0, "\u{93f}x");
+        let drawn = canvas.to_string();
+        assert_eq!(drawn, "│\u{a0}\u{93f}x");
+        assert_eq!(text_units(&drawn).next(), Some(("│", 1)));
     }
 
     #[test]
