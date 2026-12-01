@@ -157,11 +157,136 @@ fn emoji_labels_have_aligned_borders() {
     assert_borders_aligned(&lines, "emoji flowchart");
 }
 
-/// Assert that all the lines have the same display width.
+/// The number of canvas cells, which is the sum of the character widths.
+fn cells(text: &str) -> usize {
+    text.chars().filter_map(UnicodeWidthChar::width).sum()
+}
+
+/// Assert that all the lines use the same number of canvas cells.
 fn assert_same_width(lines: &[&str], output: &str) {
     for line in lines {
-        assert_eq!(line.width(), lines[0].width(), "{line:?} in:\n{output}");
+        assert_eq!(cells(line), cells(lines[0]), "{line:?} in:\n{output}");
     }
+}
+
+const ARABIC: &str = "سلام بلا حلا إجمالا";
+/// `str::width` is less than the number of canvas cells for each of these texts.
+const JOINED_TEXTS: [&str; 3] = [
+    ARABIC,
+    "🏳️\u{200d}🌈 🏳️\u{200d}🌈 🤷\u{200d}♂️ ok",
+    "👨\u{200d}👩\u{200d}👧",
+];
+
+#[test]
+fn state_note_joined_text_stays_inside_the_border() {
+    for text in JOINED_TEXTS {
+        for side in ["right", "left"] {
+            let output = figurehead::render(&format!(
+                "stateDiagram-v2\n  [*] --> A\n  note {side} of A : {text}"
+            ))
+            .unwrap();
+            let borders: Vec<_> = output
+                .lines()
+                .filter(|line| line.contains(['┄', '┆']))
+                .map(|line| {
+                    let cols = border_cols(line, &['┌', '┐', '└', '┘', '┆']);
+                    if side == "right" {
+                        cols[cols.len() - 2..].to_vec()
+                    } else {
+                        cols[..2].to_vec()
+                    }
+                })
+                .collect();
+            assert_eq!(borders.len(), 3, "{output}");
+            assert!(borders.iter().all(|b| *b == borders[0]), "{output}");
+        }
+    }
+}
+
+#[test]
+fn quadrant_joined_text_does_not_cover_the_border() {
+    for text in JOINED_TEXTS {
+        let output = figurehead::render(&format!(
+            "quadrantChart\n  y-axis \"{text}\" --> High\n  quadrant-1 \"{text}\"\n  \"{text}\": [0.98, 0.5]"
+        ))
+        .unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), 21, "{output}");
+        assert_same_width(&lines, &output);
+        for line in &lines {
+            assert_eq!(
+                border_cols(line, VERTICALS)[0],
+                border_cols(lines[0], VERTICALS)[0],
+                "{output}"
+            );
+        }
+    }
+}
+
+#[test]
+fn quadrant_joined_title_and_x_axis_are_centered() {
+    for text in JOINED_TEXTS {
+        let output = figurehead::render(&format!(
+            "quadrantChart\n  title {text}\n  x-axis \"{text}\" --> \"{text}\""
+        ))
+        .unwrap();
+        let half = cells(text) / 2;
+        let indent = |line: &str| line.len() - line.trim_start().len();
+        assert_eq!(
+            indent(output.lines().next().unwrap()),
+            30 - half,
+            "{output}"
+        );
+        assert_eq!(
+            indent(output.lines().last().unwrap()),
+            15 - half,
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn c4_joined_text_keeps_the_box_the_arrow_and_the_title_aligned() {
+    for text in ["بلا حلا علا ملا سلا", JOINED_TEXTS[1], JOINED_TEXTS[2]] {
+        let output = figurehead::render(&format!(
+            "C4Context\n  title {text}\n  Person(a, \"{text}\")\n  System(s, \"Sys\")\n  Rel(a, s, \"x\")"
+        ))
+        .unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        let boxes = &lines[2..6];
+        let left: Vec<_> = boxes
+            .iter()
+            .map(|line| border_cols(line, VERTICALS)[..3].to_vec())
+            .collect();
+        assert!(left.iter().all(|cols| *cols == left[0]), "{output}");
+        assert!(lines[3].contains("│ Sys"), "{output}");
+
+        let width = boxes.iter().map(|line| cells(line)).max().unwrap();
+        let indent = lines[0].len() - lines[0].trim_start().len();
+        assert_eq!(indent, width / 2 - cells(text) / 2, "{output}");
+    }
+}
+
+#[test]
+fn xychart_emoji_labels_do_not_touch_and_keep_the_axis_straight() {
+    let hearts = "❤️".repeat(8);
+    let output = figurehead::render(&format!(
+        "xychart-beta\n  x-axis [\"{hearts}\", \"{hearts}\", \"ok\"]\n  bar [3, 5, 4]"
+    ))
+    .unwrap();
+    let labels = output.lines().last().unwrap();
+    assert_eq!(labels.split_whitespace().count(), 3, "{output}");
+
+    let hearts = "❤️".repeat(30);
+    let output = figurehead::render(&format!(
+        "xychart-beta horizontal\n  x-axis [\"{hearts}\", \"ok\"]\n  bar [3, 5]"
+    ))
+    .unwrap();
+    let axis: Vec<usize> = output
+        .lines()
+        .filter_map(|line| line.find(['┤', '└']).map(|at| line[..at].width()))
+        .collect();
+    assert_eq!(axis, [17; 3], "{output}");
 }
 
 #[test]

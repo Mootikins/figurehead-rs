@@ -10,7 +10,6 @@ use crate::core::{wrap_label, AsciiCanvas, CharacterSet, Database, NodeShape, Re
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, span, trace, warn, Level};
-use unicode_width::UnicodeWidthStr;
 
 /// Maximum text width inside a note box before wrapping
 const NOTE_WRAP_WIDTH: usize = 28;
@@ -1150,7 +1149,12 @@ impl StateRenderer {
                 // `wrap_label` keeps the spaces of text that fits on one line.
                 let text = note.text.split_whitespace().collect::<Vec<_>>().join(" ");
                 let lines = wrap_label(&text, NOTE_WRAP_WIDTH);
-                let width = lines.iter().map(|l| l.width()).max().unwrap_or(0) + 4;
+                let width = lines
+                    .iter()
+                    .map(|l| AsciiCanvas::text_cells(l))
+                    .max()
+                    .unwrap_or(0)
+                    + 4;
                 let height = lines.len() + 2;
                 Some(NotePlan {
                     lines,

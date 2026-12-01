@@ -128,26 +128,24 @@ fn named_entity(name: &str) -> Option<char> {
     })
 }
 
-/// Cut text that is wider than `max` columns, and add `end`. The result, with
-/// `end`, is at most `max` columns wide. If `end` is too wide, it is cut too.
-/// shortcut: this adds the widths of single characters, so a cut emoji sequence
-/// can be too wide. To fix this, also make the canvas draw whole sequences.
+/// If `str::width` of the text is more than `max` columns, cut the text and add
+/// `end`. After a cut, `str::width` and the sum of the character widths are both
+/// at most `max`. If `end` is too wide, it is cut too.
 pub(crate) fn truncate_to_width(text: &str, max: usize, end: &str) -> String {
     if text.width() <= max {
         return text.to_string();
     }
     let end = truncate_to_width(end, max, "");
-    let mut width = end.width();
-    let mut result: String = text
-        .chars()
-        .take_while(|c| {
-            // `str::width` also counts a control character as 1.
-            width += c.width().unwrap_or(1);
-            width <= max
-        })
-        .collect();
-    result.push_str(&end);
-    result
+    let cut = |len: usize| format!("{}{end}", &text[..len]);
+    let lengths: Vec<usize> = text.char_indices().map(|(i, _)| i).skip(1).collect();
+    // `str::width` reads the full text, so a check of each length is too slow.
+    let count = lengths.partition_point(|&len| {
+        let result = cut(len);
+        // `str::width` also counts a control character as 1.
+        let sum: usize = result.chars().map(|c| c.width().unwrap_or(1)).sum();
+        sum.max(result.width()) <= max
+    });
+    cut(if count == 0 { 0 } else { lengths[count - 1] })
 }
 
 /// Wrap text to fit within a maximum width, breaking on word boundaries.
@@ -283,12 +281,29 @@ mod tests {
             ("日本語", 1, "日", ""),
             // A control character uses 1 column
             ("a\tbc", 3, ".", "a\t."),
+            // With VS16, `str::width` is more than the sum of the characters
+            ("❤️❤️❤️", 6, "", "❤️❤️❤️"),
+            ("❤️❤️❤️", 5, "", "❤️❤️❤"),
+            ("❤️❤️❤️", 5, "…", "❤️❤️…"),
+            // With ZWJ and lam-alef, the sum of the characters is more
+            ("👨\u{200d}👩x", 3, "", "👨\u{200d}👩x"),
+            ("👨\u{200d}👩xy", 3, "", "👨\u{200d}"),
+            ("👨\u{200d}👩xyz", 4, "", "👨\u{200d}👩"),
+            ("لالا", 2, "", "لالا"),
+            ("لالاx", 2, "", "لا"),
+            ("لالاx", 2, ".", "ل."),
         ];
         for (text, max, end, expected) in cases {
             let result = truncate_to_width(text, max, end);
             assert_eq!(result, expected, "{text:?}, {max}, {end:?}");
             assert!(result.width() <= max);
         }
+
+        // The time must not grow with the square of the length.
+        let long = format!("ab{}", "\u{301}".repeat(200_000));
+        assert_eq!(truncate_to_width(&long, 1, ""), "a");
+        let long = format!("{}bc", "\u{301}".repeat(200_000));
+        assert_eq!(truncate_to_width(&long, 1, "").width(), 1);
     }
 
     #[test]

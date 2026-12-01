@@ -6,8 +6,7 @@
 //! into rows, and tracks the rectangle of every aliased element/boundary so
 //! the renderer can route relationship arrows afterwards.
 
-use crate::core::BoxChars;
-use unicode_width::UnicodeWidthStr;
+use crate::core::{AsciiCanvas, BoxChars};
 
 /// Maximum elements per row inside a boundary (mermaid default is 4)
 pub const SHAPES_PER_ROW: usize = 4;
@@ -69,9 +68,13 @@ impl Block {
         self.lines.len()
     }
 
-    /// Build a block from content lines (width = display width of the widest line)
+    /// Build a block from content lines (width = canvas cells of the widest line)
     pub fn from_lines(lines: Vec<String>) -> Self {
-        let width = lines.iter().map(|l| l.width()).max().unwrap_or(0);
+        let width = lines
+            .iter()
+            .map(|l| AsciiCanvas::text_cells(l))
+            .max()
+            .unwrap_or(0);
         Self {
             lines,
             width,
@@ -81,7 +84,7 @@ impl Block {
 }
 
 fn pad_to(s: &str, width: usize) -> String {
-    let len = s.width();
+    let len = AsciiCanvas::text_cells(s);
     let mut out = s.to_string();
     out.extend(std::iter::repeat_n(' ', width.saturating_sub(len)));
     out
@@ -91,7 +94,7 @@ fn pad_to(s: &str, width: usize) -> String {
 pub fn boxed(content: &[String], chars: &BoxChars, min_inner: usize) -> Vec<String> {
     let inner = content
         .iter()
-        .map(|l| l.width())
+        .map(|l| AsciiCanvas::text_cells(l))
         .max()
         .unwrap_or(0)
         .max(min_inner);
@@ -121,7 +124,7 @@ pub fn boxed(content: &[String], chars: &BoxChars, min_inner: usize) -> Vec<Stri
 /// ╚═════════════════╝
 /// ```
 pub fn framed(inner: Block, caption: &str, chars: &BoxChars) -> Block {
-    let caption_len = caption.width();
+    let caption_len = AsciiCanvas::text_cells(caption);
     // inner content width; must fit `═ caption ` in the top border
     let inner_w = inner.width.max(caption_len + 3);
     let total_w = inner_w + 4; // border + pad each side
@@ -220,7 +223,7 @@ pub fn flow(children: Vec<(Block, bool)>) -> Block {
             }
             for (li, row_line) in row_lines.iter_mut().enumerate() {
                 let cell = block.lines.get(li).map(String::as_str).unwrap_or("");
-                let cur_len = row_line.width();
+                let cur_len = AsciiCanvas::text_cells(row_line);
                 row_line.extend(std::iter::repeat_n(' ', x.saturating_sub(cur_len)));
                 row_line.push_str(&pad_to(cell, block.width));
             }

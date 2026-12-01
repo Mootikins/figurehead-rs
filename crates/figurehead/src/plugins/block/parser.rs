@@ -249,9 +249,9 @@ fn is_ident_char(c: char) -> bool {
     !c.is_whitespace() && !"()[]{}<>:\"-=~".contains(c)
 }
 
-/// Change `<br>` to a space, then decode the entities
+/// Change `<br>` and decoded line breaks to spaces
 fn clean_label(label: &str) -> String {
-    decode_entities(&split_breaks(label).collect::<Vec<_>>().join(" "))
+    decode_entities(&split_breaks(label).collect::<Vec<_>>().join(" ")).replace(['\n', '\r'], " ")
 }
 
 /// Tokenize one content line into block grammar tokens

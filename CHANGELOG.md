@@ -100,11 +100,15 @@ examples from the official mermaid syntax docs render successfully.
   such as `<broken>`.
 - Flowchart, sequence and block decode the same entity names and numbers,
   including `#x23;`. Block also decodes the `#...;` form. It decodes an entity
-  one time, so `&amp;lt;` becomes `&lt;`. Sequence decodes only the `#...;`
+  one time, so `&amp;lt;` becomes `&lt;`. A decoded line break in a block label
+  becomes a space. Sequence decodes only the `#...;`
   form, as in Mermaid.
-- State notes, quadrant charts, XY charts and C4 diagrams measure text by its
-  display width. Wide characters do not move or cover a border. XY charts cut
-  long category names by display width.
+- State notes, quadrant charts and C4 diagrams measure text by the number of
+  cells that the canvas uses. Thus wide characters, joined emoji and Arabic
+  text do not move or cover the borders of state notes at the top level, the
+  quadrant frame, or C4 boxes.
+- XY charts place and cut category names by display width. Titles still count
+  characters.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 

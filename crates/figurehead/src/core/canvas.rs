@@ -32,6 +32,12 @@ impl AsciiCanvas {
         UnicodeWidthChar::width(c).unwrap_or(0)
     }
 
+    /// The number of cells that [`Self::draw_text`] uses for `text`. It can be
+    /// more than `str::width`, for example for joined emoji and Arabic text.
+    pub(crate) fn text_cells(text: &str) -> usize {
+        text.chars().map(Self::char_cells).sum()
+    }
+
     /// Prepare cell (x, y) for overwriting: if it is half of a
     /// double-width character, blank the other half so no orphaned
     /// head or continuation remains. Assumes x < width and y < height.

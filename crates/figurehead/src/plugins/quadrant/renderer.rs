@@ -6,7 +6,6 @@
 //! [`CharacterSet`] (unicode box drawing vs plain ASCII).
 
 use tracing::{debug, span, Level};
-use unicode_width::UnicodeWidthStr;
 
 use crate::core::{AsciiCanvas, CharacterSet, RenderConfig};
 
@@ -64,6 +63,13 @@ impl GridChars {
     }
 }
 
+/// `AsciiCanvas::draw_text_centered` uses `str::width`, which can be less than
+/// the number of cells.
+fn draw_centered(canvas: &mut AsciiCanvas, center: usize, y: usize, text: &str) {
+    let start = center.saturating_sub(AsciiCanvas::text_cells(text) / 2);
+    canvas.draw_text(start, y, text);
+}
+
 /// Renderer for quadrant charts
 #[derive(Debug, Default)]
 pub struct QuadrantRenderer {
@@ -96,7 +102,7 @@ impl QuadrantRenderer {
         let gutter = [&db.y_bottom, &db.y_top]
             .iter()
             .filter_map(|l| l.as_ref())
-            .map(|l| l.width())
+            .map(|l| AsciiCanvas::text_cells(l))
             .max()
             .map(|w| w + 1)
             .unwrap_or(0);
@@ -110,7 +116,7 @@ impl QuadrantRenderer {
 
         // Title centered above the box
         if let Some(title) = &db.title {
-            canvas.draw_text_centered(ox + (width + 2) / 2, 0, title);
+            draw_centered(&mut canvas, ox + (width + 2) / 2, 0, title);
         }
 
         self.draw_frame(&mut canvas, &chars, ox, oy, half_w, half_h);
@@ -132,11 +138,11 @@ impl QuadrantRenderer {
         // y-axis labels in the left gutter, right-aligned against the box,
         // vertically centered in their half.
         if let Some(top) = &db.y_top {
-            let len = top.width();
+            let len = AsciiCanvas::text_cells(top);
             canvas.draw_text(gutter.saturating_sub(len + 1), oy + 1 + half_h / 2, top);
         }
         if let Some(bottom) = &db.y_bottom {
-            let len = bottom.width();
+            let len = AsciiCanvas::text_cells(bottom);
             canvas.draw_text(
                 gutter.saturating_sub(len + 1),
                 oy + 1 + half_h + 1 + half_h / 2,
@@ -147,10 +153,15 @@ impl QuadrantRenderer {
         // x-axis labels below the box, centered under each half
         let axis_row = oy + height + 2;
         if let Some(left) = &db.x_left {
-            canvas.draw_text_centered(ox + 1 + half_w / 2, axis_row, left);
+            draw_centered(&mut canvas, ox + 1 + half_w / 2, axis_row, left);
         }
         if let Some(right) = &db.x_right {
-            canvas.draw_text_centered(ox + 1 + half_w + 1 + half_w / 2, axis_row, right);
+            draw_centered(
+                &mut canvas,
+                ox + 1 + half_w + 1 + half_w / 2,
+                axis_row,
+                right,
+            );
         }
 
         debug!(

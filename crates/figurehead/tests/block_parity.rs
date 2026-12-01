@@ -263,6 +263,12 @@ fn block_labels_decode_entities_one_time() {
 }
 
 #[test]
+fn block_labels_change_decoded_line_breaks_to_spaces() {
+    let output = figurehead::render("block\n  a[\"one&#10;two#13;three\"]").unwrap();
+    assert!(output.contains("one two three"), "{output}");
+}
+
+#[test]
 fn block_labels_accept_uppercase_breaks_and_keep_escaped_breaks() {
     let output = figurehead::render("block\n  a[\"one<BR>two &lt;br&gt; three\"]").unwrap();
     assert!(output.contains("one two <br> three"), "{output}");
