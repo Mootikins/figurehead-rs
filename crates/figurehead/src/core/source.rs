@@ -36,6 +36,7 @@ impl Source {
                 number: index + 1,
                 text,
             })
+            // `preprocess` trims the end of each line, so a blank line is empty.
             .filter(|line| !line.text.is_empty())
     }
 }
@@ -74,6 +75,13 @@ mod tests {
         let lines: Vec<_> = source.lines().map(|l| (l.number, l.text)).collect();
         assert_eq!(lines, [(6, "pie"), (9, "  a")]);
         assert_eq!(Source::new(source.text()).text(), source.text());
+    }
+
+    #[test]
+    fn lines_do_not_include_whitespace_only_lines() {
+        let source = Source::new("a\n   \n\t\n \u{a0}\u{3000}\r\n  b\n");
+        let lines: Vec<_> = source.lines().map(|l| (l.number, l.text)).collect();
+        assert_eq!(lines, [(1, "a"), (5, "  b")]);
     }
 
     fn after_skip(input: &str) -> Vec<String> {

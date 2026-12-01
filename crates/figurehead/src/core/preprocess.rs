@@ -492,6 +492,20 @@ mod tests {
     }
 
     #[test]
+    fn dots_have_no_effect_on_frontmatter_with_closing_dashes() {
+        // `...` after the block
+        let result = preprocess("---\ntitle: T\n---\nkanban\n  a[x]\n...\n  b[y]\n");
+        assert_eq!(result.title.as_deref(), Some("T"));
+        assert_eq!(result.text, "\n\n\nkanban\n  a[x]\n...\n  b[y]\n");
+
+        // `...` in the block: the keys after it are still frontmatter
+        let result = preprocess("---\ndisplayMode: compact\n...\ntitle: T\n---\ngantt\n");
+        assert_eq!(result.display_mode.as_deref(), Some("compact"));
+        assert_eq!(result.title.as_deref(), Some("T"));
+        assert_eq!(result.text, "\n\n\n\n\ngantt\n");
+    }
+
+    #[test]
     fn empty_frontmatter_block() {
         let input = "---\n---\ngraph TD\nA-->B\n";
         let result = preprocess(input);
