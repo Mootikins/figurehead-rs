@@ -12,6 +12,7 @@
 //! each statement body is parsed with chumsky combinators.
 
 use super::database::{Series, SeriesKind, XAxis, XyChartDatabase};
+use crate::core::strip_prefix_ignore_case;
 use chumsky::prelude::*;
 use thiserror::Error;
 use tracing::{debug, span, trace, Level};
@@ -169,13 +170,8 @@ fn split_statements(line: &str) -> Vec<&str> {
 
 /// Case-insensitively strip a statement keyword, requiring a token boundary
 fn strip_keyword<'a>(stmt: &'a str, kw: &str) -> Option<&'a str> {
-    if stmt.len() >= kw.len() && stmt[..kw.len()].eq_ignore_ascii_case(kw) {
-        let rest = &stmt[kw.len()..];
-        if rest.is_empty() || rest.starts_with([' ', '\t', '"', '[']) {
-            return Some(rest);
-        }
-    }
-    None
+    strip_prefix_ignore_case(stmt, kw)
+        .filter(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '"', '[']))
 }
 
 fn parse_header(stmt: &str, line_no: usize, db: &mut XyChartDatabase) -> Result<(), XyChartError> {

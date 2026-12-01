@@ -4,6 +4,14 @@
 
 use unicode_width::UnicodeWidthStr;
 
+/// Remove an ASCII prefix, in any letter case. The caller checks what follows.
+pub(crate) fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    // `get` returns `None` if the prefix length is inside a character.
+    let head = text.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &text[prefix.len()..])
+}
+
 /// Wrap text to fit within a maximum width, breaking on word boundaries.
 ///
 /// Returns a vector of lines, each fitting within `max_width` display columns.

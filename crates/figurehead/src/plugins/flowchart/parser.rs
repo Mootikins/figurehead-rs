@@ -355,7 +355,8 @@ pub(crate) fn normalize_label(label: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
     loop {
-        let lower = rest.to_lowercase();
+        // ASCII only, so that `pos` is also valid in `rest`
+        let lower = rest.to_ascii_lowercase();
         if let Some(pos) = lower.find("<br") {
             // Check it's <br>, <br/> or <br /> (with optional spaces)
             let after = &rest[pos + 3..];

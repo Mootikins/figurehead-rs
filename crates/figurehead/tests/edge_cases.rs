@@ -479,3 +479,19 @@ mod layout_boundaries {
         }
     }
 }
+
+#[test]
+fn non_ascii_text_where_a_keyword_can_start_does_not_panic() {
+    for input in [
+        "gitGraph\n日本語日本語\ncommit",
+        "timeline\n日本語 : x",
+        "journey\n日本語: 3: Me",
+        "gantt\ndateFormat YYYY-MM-DD\n日本語タスク :2024-01-01, 3d",
+        "graph LR\nA[İİİİİİ<br>日本]",
+    ] {
+        let result = figurehead::render(input);
+        assert!(result.is_ok(), "{input}: {result:?}");
+    }
+    // This line is not valid in xychart.
+    assert!(figurehead::render("xychart-beta\n日本語日本語").is_err());
+}

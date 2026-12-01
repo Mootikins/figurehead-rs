@@ -6,6 +6,7 @@
 //! with chumsky. Styling constructs (`classDef`, `:::class`, trailing style
 //! properties) are parsed and ignored, as are accessibility statements.
 
+use crate::core::strip_prefix_ignore_case;
 use anyhow::{anyhow, Result};
 use chumsky::prelude::*;
 use tracing::{debug, span, trace, warn, Level};
@@ -151,7 +152,7 @@ impl QuadrantParser {
         }
 
         // Accessibility statements — parse and ignore
-        if let Some(rest) = strip_keyword_ci_raw(line, "accDescr") {
+        if let Some(rest) = strip_prefix_ignore_case(line, "accDescr") {
             let rest = rest.trim_start();
             if rest.starts_with('{') && !rest.contains('}') {
                 *in_acc_descr_block = true;
@@ -159,7 +160,7 @@ impl QuadrantParser {
             trace!("Ignoring accDescr statement");
             return Ok(());
         }
-        if strip_keyword_ci_raw(line, "accTitle").is_some() {
+        if strip_prefix_ignore_case(line, "accTitle").is_some() {
             trace!("Ignoring accTitle statement");
             return Ok(());
         }
@@ -253,26 +254,11 @@ fn point_parser<'src>() -> impl Parser<'src, &'src str, RawPoint, extra::Err<Ric
 /// Strip a case-insensitive keyword that must be followed by whitespace or
 /// end-of-line; returns the trimmed remainder.
 fn strip_keyword_ci<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    let head = line.get(..keyword.len())?;
-    if !head.eq_ignore_ascii_case(keyword) {
-        return None;
-    }
-    let rest = &line[keyword.len()..];
+    let rest = strip_prefix_ignore_case(line, keyword)?;
     match rest.chars().next() {
         None => Some(""),
         Some(c) if c.is_whitespace() => Some(rest.trim()),
         _ => None,
-    }
-}
-
-/// Strip a case-insensitive keyword that may be followed by any character
-/// (used for `accTitle:` / `accDescr:` / `accDescr {`).
-fn strip_keyword_ci_raw<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    let head = line.get(..keyword.len())?;
-    if head.eq_ignore_ascii_case(keyword) {
-        Some(&line[keyword.len()..])
-    } else {
-        None
     }
 }
 

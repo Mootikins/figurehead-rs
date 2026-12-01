@@ -16,6 +16,7 @@
 //! - `accTitle` / `accDescr` (single-line and `{ ... }` block): parse-and-ignore
 
 use super::database::{JourneyDatabase, JourneyTask};
+use crate::core::strip_prefix_ignore_case;
 use thiserror::Error;
 use tracing::{debug, info, span, trace, Level};
 
@@ -36,10 +37,7 @@ pub enum JourneyParseError {
 /// (everything after the keyword) when `line` starts with `keyword`
 /// followed by end-of-line or a non-alphanumeric character.
 fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    if line.len() < keyword.len() || !line[..keyword.len()].eq_ignore_ascii_case(keyword) {
-        return None;
-    }
-    let rest = &line[keyword.len()..];
+    let rest = strip_prefix_ignore_case(line, keyword)?;
     match rest.chars().next() {
         None => Some(rest),
         Some(c) if !c.is_alphanumeric() => Some(rest),

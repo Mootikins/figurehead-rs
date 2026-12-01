@@ -14,6 +14,7 @@
 //! `%%`/`#` comments, blank lines, `\r\n` endings, leading indentation and a
 //! YAML frontmatter block are all tolerated.
 
+use crate::core::strip_prefix_ignore_case;
 use anyhow::Result;
 use tracing::{debug, span, trace, warn, Level};
 
@@ -113,14 +114,9 @@ fn split_on_event_colons(line: &str) -> Vec<String> {
 /// Case-insensitive check that `line` starts with `keyword` followed by
 /// whitespace; returns the remainder trimmed.
 fn keyword_arg<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    if line.len() > keyword.len()
-        && line[..keyword.len()].eq_ignore_ascii_case(keyword)
-        && line[keyword.len()..].starts_with(|c: char| c.is_whitespace())
-    {
-        Some(line[keyword.len()..].trim())
-    } else {
-        None
-    }
+    strip_prefix_ignore_case(line, keyword)
+        .filter(|rest| rest.starts_with(char::is_whitespace))
+        .map(str::trim)
 }
 
 /// Parser for timeline diagrams

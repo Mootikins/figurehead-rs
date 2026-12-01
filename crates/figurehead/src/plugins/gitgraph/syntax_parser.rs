@@ -19,7 +19,7 @@
 
 use super::config::GitGraphConfig;
 use super::errors::GitGraphError;
-use crate::core::{SyntaxMetadata, SyntaxNode, SyntaxParser};
+use crate::core::{strip_prefix_ignore_case, SyntaxMetadata, SyntaxNode, SyntaxParser};
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, trace, warn};
@@ -491,7 +491,7 @@ impl SyntaxParser for GitGraphSyntaxParser {
             }
         }
 
-        for line in lines {
+        while let Some(line) = lines.next() {
             let line_lower = line.to_lowercase();
 
             // Comments and directives: %% and %%{init}%%
@@ -503,7 +503,14 @@ impl SyntaxParser for GitGraphSyntaxParser {
                 continue;
             }
             // Accessibility statements: no visual output in mermaid either
-            if line_lower.starts_with("acctitle") || line_lower.starts_with("accdescr") {
+            if let Some(rest) = strip_prefix_ignore_case(line, "accDescr") {
+                // `accDescr { ... }` can continue on more lines
+                if rest.trim_start().starts_with('{') && !rest.contains('}') {
+                    lines.by_ref().find(|line| line.contains('}'));
+                }
+                continue;
+            }
+            if line_lower.starts_with("acctitle") {
                 continue;
             }
 
@@ -551,18 +558,8 @@ impl SyntaxParser for GitGraphSyntaxParser {
 /// Strip a statement keyword from a line (case-insensitive), requiring the
 /// keyword to be followed by whitespace or end-of-line
 fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    if line.len() < keyword.len() {
-        return None;
-    }
-    let (head, rest) = line.split_at(keyword.len());
-    if !head.eq_ignore_ascii_case(keyword) {
-        return None;
-    }
-    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
-        Some(rest)
-    } else {
-        None
-    }
+    strip_prefix_ignore_case(line, keyword)
+        .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 
 impl Default for GitGraphSyntaxParser {

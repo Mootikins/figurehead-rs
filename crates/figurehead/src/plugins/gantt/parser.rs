@@ -17,6 +17,7 @@
 
 use super::database::{Excludes, GanttDatabase, Task, TaskTags, WeekendStart};
 use super::date::{add_months, DateFormat, MINUTES_PER_DAY};
+use crate::core::strip_prefix_ignore_case;
 use chumsky::prelude::*;
 use thiserror::Error;
 use tracing::{debug, span, trace, warn, Level};
@@ -704,13 +705,9 @@ fn strip_inline_comment(line: &str) -> &str {
 /// Case-insensitively strip a statement keyword, requiring a whitespace
 /// boundary (upstream keyword tokens are `keyword\s...`)
 fn strip_keyword<'a>(stmt: &'a str, kw: &str) -> Option<&'a str> {
-    if stmt.len() > kw.len() && stmt[..kw.len()].eq_ignore_ascii_case(kw) {
-        let rest = &stmt[kw.len()..];
-        if rest.starts_with([' ', '\t']) {
-            return Some(rest.trim_start());
-        }
-    }
-    None
+    strip_prefix_ignore_case(stmt, kw)
+        .filter(|rest| rest.starts_with([' ', '\t']))
+        .map(str::trim_start)
 }
 
 /// Cut a keyword value at `#`/`;` (upstream token exclusions) and trim

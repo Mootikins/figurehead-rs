@@ -591,3 +591,13 @@ fn test_multi_branch_docs_style_example_renders() {
     assert!(output.contains('◉'));
     assert!(!output.contains("feature\n"), "no branch pseudo-node");
 }
+
+#[test]
+fn accessibility_block_text_is_not_a_statement() {
+    let with_block = "gitGraph\naccDescr {\ncommit to this\nbranch no\n}\ncommit id: \"one\"";
+    let without_block = "gitGraph\ncommit id: \"one\"";
+    assert_eq!(
+        figurehead::render(with_block).unwrap(),
+        figurehead::render(without_block).unwrap()
+    );
+}
