@@ -145,10 +145,9 @@ impl StateDatabase {
             return self.regions[idx].owning_db_mut(id);
         }
         let key = self
-            .composites
-            .iter()
+            .composites()
             .find(|(_, c)| c.subtree_contains(id))
-            .map(|(k, _)| k.clone());
+            .map(|(k, _)| k.to_string());
         if let Some(key) = key {
             return self
                 .composites
@@ -197,9 +196,11 @@ impl StateDatabase {
         Ok(self.composites.entry(id.to_string()).or_default())
     }
 
-    /// Nested composite databases
-    pub fn composites(&self) -> &HashMap<String, StateDatabase> {
-        &self.composites
+    /// Nested composite databases with their ids, in the order of the states
+    pub fn composites(&self) -> impl Iterator<Item = (&str, &StateDatabase)> {
+        self.states
+            .iter()
+            .filter_map(|s| Some((s.id.as_str(), self.composites.get(&s.id)?)))
     }
 
     /// Get the nested database for a composite state
@@ -370,10 +371,9 @@ impl StateDatabase {
             return EndpointPlacement::InRegion(idx);
         }
         if let Some(cid) = self
-            .composites
-            .iter()
+            .composites()
             .find(|(_, c)| c.subtree_contains(id))
-            .map(|(k, _)| k.clone())
+            .map(|(k, _)| k.to_string())
         {
             return EndpointPlacement::InComposite(cid);
         }

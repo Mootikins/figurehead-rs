@@ -106,7 +106,7 @@ fn collect_state_styles(db: &StateDatabase, info: &mut StyleInfo) {
     for region in db.regions() {
         collect_state_styles(region, info);
     }
-    for child in db.composites().values() {
+    for (_, child) in db.composites() {
         collect_state_styles(child, info);
     }
 }
@@ -148,7 +148,7 @@ fn collect_state_label_colors(
     for region in db.regions() {
         collect_state_label_colors(region, styles, label_colors);
     }
-    for child in db.composites().values() {
+    for (_, child) in db.composites() {
         collect_state_label_colors(child, styles, label_colors);
     }
 }
@@ -460,7 +460,8 @@ fn colorize_by_labels(output: &str, label_colors: &HashMap<String, Color>) -> St
     // Sort labels by length (longest first) to avoid partial match issues
     // e.g., "Start" should be matched before "Star"
     let mut labels: Vec<_> = label_colors.iter().collect();
-    labels.sort_by_key(|(label, _)| std::cmp::Reverse(label.len()));
+    // The label breaks a tie, because the map order changes between runs
+    labels.sort_by_key(|&(label, _)| (std::cmp::Reverse(label.len()), label));
 
     let mut result = output.to_string();
 

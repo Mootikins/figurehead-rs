@@ -318,7 +318,9 @@ impl Database for GitGraphDatabase {
     }
 
     fn nodes(&self) -> impl Iterator<Item = &NodeData> {
-        self.nodes.values()
+        self.insertion_order
+            .iter()
+            .filter_map(|id| self.nodes.get(id))
     }
 
     fn edges(&self) -> impl Iterator<Item = &EdgeData> {
@@ -355,8 +357,8 @@ impl GitGraphDatabase {
 
     pub fn source_nodes(&self) -> Vec<&str> {
         let targets: HashSet<&str> = self.edges.iter().map(|e| e.to.as_str()).collect();
-        self.nodes
-            .keys()
+        self.insertion_order
+            .iter()
             .filter(|id| !targets.contains(id.as_str()))
             .map(|s| s.as_str())
             .collect()
@@ -364,8 +366,8 @@ impl GitGraphDatabase {
 
     pub fn sink_nodes(&self) -> Vec<&str> {
         let sources: HashSet<&str> = self.edges.iter().map(|e| e.from.as_str()).collect();
-        self.nodes
-            .keys()
+        self.insertion_order
+            .iter()
             .filter(|id| !sources.contains(id.as_str()))
             .map(|s| s.as_str())
             .collect()
@@ -489,6 +491,20 @@ mod tests {
     fn test_default_direction_is_lr() {
         // Mermaid's default gitGraph orientation is LR
         assert_eq!(GitGraphDatabase::new().direction(), Direction::LeftRight);
+    }
+
+    #[test]
+    fn test_node_lists_use_insertion_order() {
+        let mut db = GitGraphDatabase::new();
+        let ids: Vec<String> = (0..16).map(|i| format!("c{i}")).collect();
+        for id in &ids {
+            db.add_commit(id.as_str(), None::<&str>).unwrap();
+        }
+
+        let nodes: Vec<&str> = db.nodes().map(|n| n.id.as_str()).collect();
+        assert_eq!(nodes, ids);
+        assert_eq!(db.source_nodes(), ids);
+        assert_eq!(db.sink_nodes(), ids);
     }
 
     #[test]

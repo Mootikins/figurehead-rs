@@ -1451,7 +1451,11 @@ impl StateRenderer {
         let mut drawn: std::collections::HashSet<(&str, &str)> = std::collections::HashSet::new();
 
         // Draw splits (one source to multiple targets)
-        for transitions in by_source.values() {
+        // Take each group at its first edge, because the map order changes between runs
+        for trans in forward {
+            let Some(transitions) = by_source.remove(&trans.from_id) else {
+                continue;
+            };
             if transitions.len() > 1 {
                 let first = transitions[0];
                 let targets: Vec<(usize, usize, Option<&str>)> = transitions
@@ -1466,7 +1470,10 @@ impl StateRenderer {
         }
 
         // Draw merges (multiple sources to one target)
-        for transitions in by_target.values() {
+        for trans in forward {
+            let Some(transitions) = by_target.remove(&trans.to_id) else {
+                continue;
+            };
             if transitions.len() > 1 {
                 // Check if any of these are already drawn (part of a split)
                 let undrawn: Vec<_> = transitions
@@ -1567,8 +1574,8 @@ impl StateRenderer {
                 height,
                 "Computed composite state size"
             );
-            size_overrides.insert(id.clone(), (width, height));
-            composite_bodies.insert(id.clone(), body);
+            size_overrides.insert(id.to_string(), (width, height));
+            composite_bodies.insert(id.to_string(), body);
         }
 
         let layout = layout_algo.layout_with_sizes(database, &size_overrides)?;

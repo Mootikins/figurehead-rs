@@ -1087,7 +1087,12 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         }
 
         let mut any_back_edges = false;
-        for (source_id, edges) in edges_by_source {
+        // Take each group at its first edge, because the map order changes between runs
+        for first in &resolved_edges {
+            let source_id = first.from.as_str();
+            let Some(edges) = edges_by_source.remove(source_id) else {
+                continue;
+            };
             let Some(from) = node_positions.get(source_id) else {
                 continue;
             };

@@ -139,6 +139,16 @@ examples from the official mermaid syntax docs render successfully.
   and the spans `pipeline_parse` and `pipeline_render`. One event,
   `Pipeline completed successfully`, replaces the last event of each type.
 - `figurehead convert --skip-detection` shows the frontmatter title.
+- Flowchart and state diagrams, and the colors of the CLI, do not change between
+  runs. Figurehead draws the edges of flowcharts, and the splits and merges of
+  state diagrams, in the order of the source text. If two composite states
+  declare the same state ID, the composite state that comes first gets the
+  transitions and the label. If they define the same class, the last one applies.
+- **Breaking:** `StateDatabase::composites` gives an iterator of IDs and
+  databases in the order of the states, not a `HashMap`. To find one composite
+  state, use `composite`.
+- `nodes`, `source_nodes` and `sink_nodes` of `GitGraphDatabase` give the
+  commits in the order in which you add them.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 
