@@ -1610,9 +1610,14 @@ impl StateRenderer {
             Some(title) if !body.is_empty() => {
                 let body_width = body.lines().map(text_cells).max().unwrap_or(0);
                 let pad = body_width.saturating_sub(text_cells(title)) / 2;
-                Ok(format!("{}{}\n\n{}", " ".repeat(pad), title, body))
+                Ok(format!(
+                    "{}{}\n\n{}",
+                    " ".repeat(pad),
+                    pad_text(title, 0),
+                    body
+                ))
             }
-            Some(title) => Ok(title.to_string()),
+            Some(title) => Ok(pad_text(title, 0)),
             None => Ok(body),
         }
     }

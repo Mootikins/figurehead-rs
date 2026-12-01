@@ -68,7 +68,7 @@ impl PacketRenderer {
 
         if let Some(title) = &diagram.title {
             if !title.is_empty() {
-                lines.push(title.clone());
+                lines.push(pad_text(title, 0));
                 if !rows.is_empty() {
                     lines.push(String::new());
                 }

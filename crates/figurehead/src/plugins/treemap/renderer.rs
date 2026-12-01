@@ -7,7 +7,7 @@
 
 use super::layout::{format_value, Region, RegionKind, TreemapLayout};
 use crate::core::{
-    text_cells, truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, RenderConfig,
+    pad_text, text_cells, truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, RenderConfig,
 };
 use tracing::{debug, span, Level};
 
@@ -41,7 +41,7 @@ impl TreemapRenderer {
         if let Some(title) = title.filter(|t| !t.is_empty()) {
             let pad = layout.width.saturating_sub(text_cells(title)) / 2;
             out.push_str(&" ".repeat(pad));
-            out.push_str(title);
+            out.push_str(&pad_text(title, 0));
             out.push('\n');
         }
         out.push_str(&canvas.to_string());
@@ -51,7 +51,11 @@ impl TreemapRenderer {
             out.push('\n');
             out.push_str("Legend:\n");
             for (name, value) in &layout.legend {
-                out.push_str(&format!("  {}: {}\n", name, format_value(*value)));
+                out.push_str(&format!(
+                    "  {}: {}\n",
+                    pad_text(name, 0),
+                    format_value(*value)
+                ));
             }
         }
         debug!(output_len = out.len(), "Treemap rendering completed");

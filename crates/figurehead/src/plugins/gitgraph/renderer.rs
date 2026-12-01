@@ -12,7 +12,7 @@ use tracing::{debug, info, span, trace, Level};
 use super::database::CommitType;
 use super::layout::{GitGraphLayoutAlgorithm, GitGraphLayoutResult};
 use super::GitGraphDatabase;
-use crate::core::{text_cells, AsciiCanvas, CharacterSet, LayoutAlgorithm, Renderer};
+use crate::core::{pad_text, text_cells, AsciiCanvas, CharacterSet, LayoutAlgorithm, Renderer};
 
 /// Direction bits for line cells
 const UP: u8 = 1;
@@ -209,7 +209,7 @@ impl Renderer<GitGraphDatabase> for GitGraphRenderer {
         if let Some(title) = database.title() {
             let title_width = text_cells(title);
             let pad = layout.width.saturating_sub(title_width) / 2;
-            output = format!("{}{}\n\n{}", " ".repeat(pad), title, output);
+            output = format!("{}{}\n\n{}", " ".repeat(pad), pad_text(title, 0), output);
         }
         info!(
             output_len = output.len(),

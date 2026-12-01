@@ -16,7 +16,7 @@
 //! without frontmatter, directives, comments or CRLF pass through with their
 //! line content unchanged, so existing plugin behavior is preserved.
 
-use super::text_cells;
+use super::{pad_text, text_cells};
 use tracing::{debug, span, trace, Level};
 
 /// Result of preprocessing mermaid markup
@@ -109,7 +109,12 @@ pub fn prepend_title(output: &str, title: Option<&str>) -> String {
         .unwrap_or(0);
     let padding = max_line_width.saturating_sub(title_width) / 2;
 
-    format!("{}{}\n\n{}", " ".repeat(padding), title, output)
+    format!(
+        "{}{}\n\n{}",
+        " ".repeat(padding),
+        pad_text(title, 0),
+        output
+    )
 }
 
 /// Frontmatter metadata extracted from the leading `---` block

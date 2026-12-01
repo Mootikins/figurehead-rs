@@ -6,6 +6,8 @@
 //! border alignment by display column for the plugins that size by
 //! display width: flowchart, sequence, class, er and mindmap.
 
+use figurehead::plugins::state::StatePipeline;
+use figurehead::DiagramPipeline;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Display columns (terminal columns, not char indices) at which any of
@@ -519,4 +521,101 @@ fn cuts_keep_the_marks_with_their_base() {
     assert!(output.contains("│   │"), "{output}");
     let output = cut("packet-beta\n0-1: \"e\u{301}e\u{301}e\u{301}e\u{301}\"\n2-15: \"x\"");
     assert!(output.contains("│e\u{301}e\u{301}e\u{301}│"), "{output}");
+}
+
+/// Each diagram type, with `§` in the title and in the labels
+const ALL_TYPES: [(&str, &str); 24] = [
+    ("architecture", "architecture-beta\n group g(cloud)[§]\n service a(server)[§] in g\n service b(server)[§] in g\n a:R -- L:b"),
+    ("block", "block-beta\n columns 2\n a[\"§\"] b((\"§\"))\n block:g[\"§\"]\n c{\"§\"}\n end\n a -- \"§\" --> b"),
+    ("c4", "C4Context\n title §\n Boundary(b, \"§\") {\n Person(p, \"§\", \"§\")\n System(s, \"§\")\n }\n Rel(p, s, \"§\")"),
+    ("class", "classDiagram\n class A[\"§\"]\n A \"1\" --> \"2\" B : §\n note for A \"§\""),
+    ("er", "erDiagram\n A[\"§\"] ||--o{ B : \"§\"\n A {\n string name PK \"§\"\n }\n B {\n int id \"§\"\n }"),
+    ("flowchart", "graph TD\n subgraph s[\"§\"]\n A[\"§\"] -->|\"§\"| B{\"§\"}\n end"),
+    ("gantt", "gantt\n title §\n dateFormat YYYY-MM-DD\n section §\n § :a, 2026-01-01, 9d"),
+    ("gitgraph", "gitGraph\n commit id: \"§\" tag: \"§\"\n branch dev\n commit id: \"y§\""),
+    ("info", "info"),
+    ("journey", "journey\n title §\n section §\n §: 5: §"),
+    ("kanban", "kanban\n a[\"§\"]\n  b[\"§\"]@{ assigned: \"§\" }\n c[Done]\n  d[\"§\"]"),
+    ("mindmap", "mindmap\n root((\"§\"))\n  a[\"§\"]\n   §\n  b"),
+    ("packet", "packet-beta\n title §\n 0-15: \"§\"\n 16-31: \"§\""),
+    ("pie", "pie title §\n \"§\" : 40\n \"z\" : 60"),
+    ("quadrant", "quadrantChart\n title §\n x-axis \"§\" --> \"§\"\n y-axis \"§\" --> \"§\"\n quadrant-1 \"§\"\n \"§\": [0.3, 0.6]"),
+    ("radar", "radar-beta\n title §\n axis a[\"§\"], b[\"z\"], c[\"y\"]\n curve k[\"§\"]{1,2,3}\n curve l[\"w\"]{3,2,1}"),
+    ("requirement", "requirementDiagram\n requirement r {\n id: 1\n text: \"§\"\n }\n element e {\n type: \"§\"\n }\n e - satisfies -> r"),
+    ("sankey", "sankey-beta\n\"§\",\"B\",10\n\"B\",\"z§\",5\n\"q\",\"§y\",3"),
+    ("sequence", "sequenceDiagram\n title §\n participant A as §\n actor B as §\n loop §\n A->>B: §\n end\n Note over A: §\n A->>A: §"),
+    ("state", "stateDiagram-v2\n state \"§\" as s {\n state \"§\" as a\n a --> b : §\n note right of a : §\n }\n s --> t : §"),
+    ("timeline", "timeline\n title §\n section §\n § : § : §\n 2003 : b"),
+    ("treemap", "treemap-beta\ntitle §\n\"§\"\n    \"§\": 12\n    \"z\": 8"),
+    ("xychart", "xychart-beta\n title \"§\"\n x-axis \"§\" [\"§\", \"b\"]\n y-axis \"§\" 0 --> 9\n bar \"§\" [1, 5]\n line \"§\" [2, 3]"),
+    ("xychart horizontal", "xychart-beta horizontal\n title \"§\"\n x-axis \"§\" [\"§\", \"b\"]\n y-axis \"§\" 0 --> 9\n bar \"§\" [1, 5]"),
+];
+
+/// Render a template from [`ALL_TYPES`] with `text`, also as the frontmatter title
+fn render_type(template: &str, text: &str) -> String {
+    let source = format!("---\ntitle: §\n---\n{template}").replace('§', text);
+    figurehead::render(&source).unwrap_or_else(|error| panic!("{error}\n{source}"))
+}
+
+#[test]
+fn no_raw_control_or_direction_character_reaches_the_output() {
+    let text = "\u{301}a\u{1b}b\tc\u{202e}d\u{9b}e";
+    let drawn = "\u{a0}\u{301}ab cde";
+    let check = |name: &str, output: &str| {
+        let raw = |c: char| {
+            (c.is_control() && c != '\n')
+                || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        };
+        assert!(!output.contains(raw), "{name}: {output:?}");
+        // Each mark has a base
+        for (before, mark) in output.chars().zip(output.chars().skip(1)) {
+            let has_base = !matches!(before, ' ' | '\n' | '─'..='◿');
+            assert!(mark != '\u{301}' || has_base, "{name}: {output:?}");
+        }
+        assert!(!output.starts_with('\u{301}'), "{name}: {output:?}");
+        assert!(output.contains(drawn), "{name}: {output:?}");
+    };
+    for (name, template) in ALL_TYPES {
+        check(name, &render_type(template, text));
+    }
+    // Some types write only the title if there is nothing to draw. A treemap
+    // writes a legend for the names that do not fit.
+    for source in [
+        "gantt\n title §",
+        "journey\n title §",
+        "pie title §",
+        "packet-beta\n title §",
+        "radar-beta\n title §",
+        "---\ntitle: §\n---\nstateDiagram-v2",
+        "treemap-beta\n\"z\": 900\n\"§\": 1",
+    ] {
+        check(
+            source,
+            &figurehead::render(&source.replace('§', text)).unwrap(),
+        );
+    }
+    // `render` removes the frontmatter, so use the state pipeline directly
+    for body in ["", "\n a --> b"] {
+        let source = format!("---\ntitle: {text}\n---\nstateDiagram-v2{body}");
+        let output = StatePipeline.process(&source, &Default::default());
+        check("state", &output.unwrap());
+    }
+}
+
+#[test]
+fn each_diagram_type_uses_the_cell_rule() {
+    // `str::width` gives a different number for each of these texts
+    for text in [
+        "❤️".repeat(9),
+        "👨\u{200d}👩\u{200d}👧👨\u{200d}👩\u{200d}👧".to_string(),
+        "لا".repeat(6),
+    ] {
+        let ascii = "x".repeat(cells(&text));
+        for (name, template) in ALL_TYPES {
+            let output = render_type(template, &text);
+            assert!(output.contains(&text), "{name}:\n{output}");
+            let expected = render_type(template, &ascii);
+            assert_eq!(output.replace(&text, &ascii), expected, "{name}:\n{output}");
+        }
+    }
 }

@@ -41,7 +41,7 @@ impl RadarRenderer {
         let mut lines: Vec<String> = Vec::new();
         if let Some(title) = &chart.title {
             if !title.is_empty() {
-                lines.push(title.clone());
+                lines.push(pad_text(title, 0));
                 if !chart.axes.is_empty() {
                     lines.push(String::new());
                 }

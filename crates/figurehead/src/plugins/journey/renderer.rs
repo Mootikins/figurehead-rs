@@ -19,7 +19,7 @@
 //! ```
 
 use super::database::{JourneyDatabase, JourneySection, JourneyTask};
-use crate::core::{text_cells, wrap_label, AsciiCanvas, BoxChars, CharacterSet, Rect};
+use crate::core::{pad_text, text_cells, wrap_label, AsciiCanvas, BoxChars, CharacterSet, Rect};
 use anyhow::Result;
 use tracing::{info, span, trace, Level};
 
@@ -121,7 +121,7 @@ impl JourneyRenderer {
 
         if db.sections.is_empty() {
             // Nothing to draw; show the title if there is one
-            return Ok(db.title.clone().unwrap_or_default());
+            return Ok(pad_text(db.title.as_deref().unwrap_or_default(), 0));
         }
 
         let lanes: Vec<LaneLayout> = db.sections.iter().map(measure_lane).collect();

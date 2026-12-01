@@ -121,7 +121,14 @@ impl SankeyRenderer {
             let fill: String = std::iter::repeat_n(c, val_width - value_text.len() + 2).collect();
             lines.push(format!(
                 "{} {}{}{}{}{}{} {}",
-                source, c, c, value_text, fill, c, chars.arrow, link.target
+                source,
+                c,
+                c,
+                value_text,
+                fill,
+                c,
+                chars.arrow,
+                pad_text(&link.target, 0)
             ));
         }
 

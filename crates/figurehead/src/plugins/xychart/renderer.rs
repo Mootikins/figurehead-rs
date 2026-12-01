@@ -7,7 +7,7 @@
 
 use super::database::{format_number, Orientation, Series, SeriesKind, XyChartDatabase};
 use super::layout::{vertical_geometry, ValueScale, HORIZONTAL_PLOT_WIDTH};
-use crate::core::{text_cells, truncate_to_width, CharacterSet, RenderConfig};
+use crate::core::{pad_text, text_cells, truncate_to_width, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
 
 /// Drawing characters, selected by [`CharacterSet`]
@@ -117,13 +117,13 @@ fn legend(db: &XyChartDatabase, g: &Glyphs) -> Option<String> {
                 bar_idx += 1;
                 let fill = g.bar_fills[(bar_idx - 1) % g.bar_fills.len()];
                 let name = s.name.clone().unwrap_or_else(|| format!("bar {bar_idx}"));
-                format!("{fill}{fill} {name}")
+                format!("{fill}{fill} {}", pad_text(&name, 0))
             }
             SeriesKind::Line => {
                 line_idx += 1;
                 let marker = g.markers[(line_idx - 1) % g.markers.len()];
                 let name = s.name.clone().unwrap_or_else(|| format!("line {line_idx}"));
-                format!("{marker} {name}")
+                format!("{marker} {}", pad_text(&name, 0))
             }
         })
         .collect();
@@ -186,7 +186,7 @@ fn render_vertical(db: &XyChartDatabase, g: &Glyphs) -> String {
         out.push(String::new());
     }
     if let Some(y_title) = &db.y_axis.title {
-        out.push(y_title.clone());
+        out.push(pad_text(y_title, 0));
     }
 
     // Plot rows with the y axis gutter
@@ -278,7 +278,7 @@ fn render_horizontal(db: &XyChartDatabase, g: &Glyphs) -> String {
         out.push(String::new());
     }
     if let Some(x_title) = db.x_axis.title() {
-        out.push(x_title.to_string());
+        out.push(pad_text(x_title, 0));
     }
 
     for (i, cat) in cats.iter().enumerate().take(n) {
@@ -348,7 +348,7 @@ fn render_horizontal(db: &XyChartDatabase, g: &Glyphs) -> String {
 /// Center text. `{:^width$}` counts characters, not cells.
 fn centered(text: &str, width: usize) -> String {
     let pad = width.saturating_sub(text_cells(text)) / 2;
-    format!("{}{text}", " ".repeat(pad))
+    format!("{}{}", " ".repeat(pad), pad_text(text, 0))
 }
 
 /// Trim trailing whitespace and join lines

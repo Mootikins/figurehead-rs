@@ -84,7 +84,7 @@ impl GanttRenderer {
 
         // Config-only input (no tasks): mermaid renders an empty chart
         if db.tasks.is_empty() {
-            return db.title.clone().unwrap_or_default();
+            return pad_text(db.title.as_deref().unwrap_or_default(), 0);
         }
 
         let g = glyphs(self.config.style);
@@ -200,7 +200,7 @@ impl GanttRenderer {
         if let Some(title) = &db.title {
             let tw = text_cells(title);
             let pad = total_width.saturating_sub(tw) / 2;
-            lines.push(format!("{}{}", " ".repeat(pad), title));
+            lines.push(format!("{}{}", " ".repeat(pad), pad_text(title, 0)));
             lines.push(String::new());
         }
         let gutter = " ".repeat(left_w);
