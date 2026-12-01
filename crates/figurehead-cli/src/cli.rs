@@ -12,7 +12,7 @@ use crate::colorizer::{colorize_output, colorize_state_output, extract_styles, S
 use figurehead::core::logging::init_logging;
 use figurehead::plugins::state::{StateDatabase, StateParser};
 use figurehead::plugins::{default_pipelines, Orchestrator};
-use figurehead::{CharacterSet, DiamondStyle, RenderConfig};
+use figurehead::{prepend_title, preprocess, CharacterSet, DiamondStyle, RenderConfig};
 
 /// Figurehead - Convert Mermaid.js diagrams to ASCII art
 #[derive(Parser)]
@@ -300,7 +300,8 @@ impl FigureheadApp {
             } else {
                 StyleInfo::default()
             };
-            (output, styles)
+            let title = preprocess(&content).title;
+            (prepend_title(&output, title.as_deref()), styles)
         } else {
             // Auto-detection
             let output = self.orchestrator.process(&content)?;

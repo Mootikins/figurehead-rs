@@ -18,9 +18,10 @@ examples from the official mermaid syntax docs render successfully.
   requirementDiagram, gantt, block (block-beta), architecture
   (architecture-beta), treemap, sankey, radar, C4 (all five variants:
   Context/Container/Component/Dynamic/Deployment)
-- **`DiagramPipeline` registry**: new diagram types implement one trait
-  (name/confidence/process) and register via `plugins::default_pipelines()`
-  — no orchestrator changes needed per type
+- **`DiagramPipeline` registry**: each diagram type implements one trait
+  (`name`, `description`, `headers`, `confidence`, `process`) and is in
+  `plugins::default_pipelines()`. A new type does not change the orchestrator
+  or the CLI. `description`, `headers` and `confidence` have defaults.
 - **Central preprocessing** mirroring mermaid's `preprocessDiagram`:
   YAML frontmatter (with `title:` rendered above output), `%%{init}%%`
   directive extraction, `%%` comment stripping, CRLF normalization
@@ -116,6 +117,23 @@ examples from the official mermaid syntax docs render successfully.
   the bottom border.
 - XY charts place and cut category names by display width. Titles still count
   characters.
+- `Orchestrator::all_plugins` and `with_all_plugins` detect all types.
+  `flowchart` and `with_flowchart_plugins` detect flowcharts. A call to
+  `register_default_detectors` is not necessary after these constructors, but
+  it still works. A detector that you register for flowchart, gitgraph,
+  sequence, class or state still replaces the default detector.
+- If two detection results have the same confidence, a fixed order selects the
+  type. Before, the result could be different on each run. `get_detectors`
+  gives the names in alphabetical order.
+- If an orchestrator does not have the plugins for a type, each `process`
+  method gives the error `Unsupported diagram type: <name>`. Before, flowchart,
+  gitgraph, sequence, class and state had other messages, such as
+  `No flowchart parser available`.
+- One log span, `run_pipeline`, has a `diagram_type` field. It replaces the
+  process spans of each type, such as `process_flowchart` and `process_pie`,
+  and the spans `pipeline_parse` and `pipeline_render`. One event,
+  `Pipeline completed successfully`, replaces the last event of each type.
+- `figurehead convert --skip-detection` shows the frontmatter title.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 
