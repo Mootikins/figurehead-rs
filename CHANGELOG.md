@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The next version is 0.5.0, because the public API has breaking changes since
+0.4.3. For example, `RelationshipKind` is now a struct, and some public enums and
+structs have new variants or fields.
+
 ### Added — Full Mermaid diagram-type coverage
 
 Figurehead now detects and renders **all 24 core mermaid diagram types**

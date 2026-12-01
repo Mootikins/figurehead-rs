@@ -52,24 +52,37 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
 
 ### When Adding New Diagram Types
 
-1. **Create Plugin Structure**:
+1. **Create the plugin** in `src/plugins/newtype/`, and implement `DiagramPipeline`:
    ```rust
    // src/plugins/newtype/mod.rs
-   pub struct NewTypeDiagram;
+   pub struct NewTypePipeline;
 
-   impl Diagram for NewTypeDiagram {
-       type Database = NewTypeDatabase;
-       type Parser = NewTypeParser;
-       type Renderer = NewTypeRenderer;
-       // ... implement all methods
+   impl DiagramPipeline for NewTypePipeline {
+       fn name(&self) -> &'static str {
+           "newtype"
+       }
+
+       fn description(&self) -> &'static str {
+           "New type diagrams"
+       }
+
+       fn headers(&self) -> &'static [&'static str] {
+           &["newtype"]
+       }
+
+       fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+           // parse, lay out and render
+       }
    }
    ```
+   The default `confidence` uses `headers()`. Write your own only if the type needs other rules.
+   The older core traits (`Diagram`, `Detector`, `Database`...) are not necessary.
 
-2. **Implement Core Traits**: All 5 traits must be implemented
-3. **Add Detector**: Pattern matching for markup identification
-4. **Parser**: Use chumsky for parsing (human-readable, good error handling)
-5. **Layout**: Coordinate system arrangement (inspired by Dagre)
-6. **Renderer**: ASCII output (extendable to other formats)
+2. **Register it**: add a `pub mod` line and an entry in `default_pipelines()` in `src/plugins/mod.rs`
+3. **Parser**: read the text through `core::Source`. Use chumsky for the grammar
+4. **Renderer**: draw on `AsciiCanvas`. Use `Rect` and `draw_frame` for boxes, and `text_cells` for text width
+5. **Tests**: add the headers to the detection tests, a `newtype_parity.rs` file, and a diagram in `samples/`
+   with its snapshots (`UPDATE_FIXTURES=1 cargo test`)
 
 ### Parser Implementation
 - Use chumsky for all parsing (not nom, pest)
