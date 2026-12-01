@@ -12,6 +12,7 @@ use crate::core::{wrap_label, AsciiCanvas, BoxChars, LineChars, RenderConfig};
 use crate::plugins::class::router::{self, Dir, Pass};
 use std::collections::HashMap;
 use tracing::{debug, info, span, warn, Level};
+use unicode_width::UnicodeWidthStr;
 
 /// Maximum width for wrapped label text inside an element box
 const LABEL_WRAP: usize = 22;
@@ -54,7 +55,7 @@ impl C4Renderer {
             canvas.draw_text(0, y0 + i, line);
         }
         if let Some(title) = &diagram.title {
-            let width = root.width.max(title.chars().count());
+            let width = root.width.max(title.width());
             canvas.draw_text_centered(width / 2, 0, title);
         }
 
@@ -519,7 +520,7 @@ impl C4Renderer {
         if label.is_empty() {
             return;
         }
-        let len = label.chars().count();
+        let len = label.width();
         let mid = (y_start + y_end) / 2;
         for dy in offsets(y_end.saturating_sub(y_start) + 1) {
             let y = mid as i64 + dy;
@@ -565,7 +566,7 @@ impl C4Renderer {
         y: usize,
         label: &str,
     ) -> bool {
-        let len = label.chars().count();
+        let len = label.width();
         let start_x = x.saturating_sub(len / 2);
         // Ring search around the point: nearby rows first, sliding the label
         // horizontally to find a fully free strip.

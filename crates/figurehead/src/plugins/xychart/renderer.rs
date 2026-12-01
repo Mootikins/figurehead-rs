@@ -7,7 +7,7 @@
 
 use super::database::{format_number, Orientation, Series, SeriesKind, XyChartDatabase};
 use super::layout::{vertical_geometry, ValueScale, HORIZONTAL_PLOT_WIDTH};
-use crate::core::{CharacterSet, RenderConfig};
+use crate::core::{truncate_to_width, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
 use unicode_width::UnicodeWidthStr;
 
@@ -72,11 +72,6 @@ impl XyChartRenderer {
         debug!(lines = output.lines().count(), "Rendered xychart");
         output
     }
-}
-
-/// Truncate a string to at most `max` characters
-fn truncate_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
 }
 
 /// Per-series drawing info: the series plus its assigned glyph
@@ -215,19 +210,17 @@ fn render_vertical(db: &XyChartDatabase, g: &Glyphs) -> String {
     out.push(format!("{:>w$} {}{axis_body}", "", g.corner));
 
     // Category labels centered under their slots
-    let mut label_row: Vec<char> = vec![' '; plot_width];
+    let mut labels = String::new();
     for (i, cat) in cats.iter().enumerate().take(geo.n) {
-        let text = truncate_chars(cat, geo.slot.saturating_sub(1).max(1));
-        let len = text.chars().count();
+        let text = truncate_to_width(cat, geo.slot.saturating_sub(1).max(1), "");
+        let len = text.width();
         let center = geo.slot_center(i);
         let start = center
             .saturating_sub(len / 2)
             .min(plot_width.saturating_sub(len));
-        for (k, c) in text.chars().enumerate() {
-            label_row[start + k] = c;
-        }
+        let pad = start.saturating_sub(labels.width());
+        labels.push_str(&format!("{:pad$}{text}", ""));
     }
-    let labels: String = label_row.iter().collect();
     out.push(format!("{:>w$}  {labels}", ""));
 
     if let Some(x_title) = db.x_axis.title() {
@@ -290,7 +283,9 @@ fn render_horizontal(db: &XyChartDatabase, g: &Glyphs) -> String {
     }
 
     for (i, cat) in cats.iter().enumerate().take(n) {
-        let cat = truncate_chars(cat, label_w);
+        let cat = truncate_to_width(cat, label_w, "");
+        // `{:>label_w$}` counts characters, not columns.
+        let pad = label_w.saturating_sub(cat.width());
         let mut first = true;
         for sg in &series_glyphs {
             let Some(&v) = sg.series.values.get(i) else {
@@ -308,7 +303,7 @@ fn render_horizontal(db: &XyChartDatabase, g: &Glyphs) -> String {
                 }
             };
             let line = if first {
-                format!("{cat:>label_w$} {}{body}", g.tick_left)
+                format!("{:pad$}{cat} {}{body}", "", g.tick_left)
             } else {
                 format!("{:>label_w$} {}{body}", "", g.vertical)
             };

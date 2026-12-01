@@ -6,6 +6,7 @@
 //! [`CharacterSet`] (unicode box drawing vs plain ASCII).
 
 use tracing::{debug, span, Level};
+use unicode_width::UnicodeWidthStr;
 
 use crate::core::{AsciiCanvas, CharacterSet, RenderConfig};
 
@@ -95,7 +96,7 @@ impl QuadrantRenderer {
         let gutter = [&db.y_bottom, &db.y_top]
             .iter()
             .filter_map(|l| l.as_ref())
-            .map(|l| l.chars().count())
+            .map(|l| l.width())
             .max()
             .map(|w| w + 1)
             .unwrap_or(0);
@@ -131,11 +132,11 @@ impl QuadrantRenderer {
         // y-axis labels in the left gutter, right-aligned against the box,
         // vertically centered in their half.
         if let Some(top) = &db.y_top {
-            let len = top.chars().count();
+            let len = top.width();
             canvas.draw_text(gutter.saturating_sub(len + 1), oy + 1 + half_h / 2, top);
         }
         if let Some(bottom) = &db.y_bottom {
-            let len = bottom.chars().count();
+            let len = bottom.width();
             canvas.draw_text(
                 gutter.saturating_sub(len + 1),
                 oy + 1 + half_h + 1 + half_h / 2,

@@ -156,3 +156,76 @@ fn emoji_labels_have_aligned_borders() {
     assert_eq!(lines.len(), 3, "unexpected output:\n{output}");
     assert_borders_aligned(&lines, "emoji flowchart");
 }
+
+/// Assert that all the lines have the same display width.
+fn assert_same_width(lines: &[&str], output: &str) {
+    for line in lines {
+        assert_eq!(line.width(), lines[0].width(), "{line:?} in:\n{output}");
+    }
+}
+
+#[test]
+fn state_note_cjk_text_stays_inside_the_border() {
+    let output = figurehead::render(
+        "stateDiagram-v2\n  [*] --> A\n  note right of A : 日本語のノートです 長いテキスト 終わり",
+    )
+    .unwrap();
+    let note: Vec<&str> = output
+        .lines()
+        .filter_map(|line| line.find(['┌', '┆', '└']).map(|_| line))
+        .filter(|line| line.contains(['┄', '┆']))
+        .collect();
+    assert_eq!(note.len(), 4, "the text must use two lines:\n{output}");
+    assert_same_width(&note, &output);
+    assert!(note[1].ends_with("┆") && note[2].ends_with("┆"), "{output}");
+}
+
+#[test]
+fn quadrant_cjk_labels_do_not_cover_the_border() {
+    let output = figurehead::render(
+        "quadrantChart\n  y-axis 低リスク --> 高リスク\n  quadrant-1 日本語の象限\n  点の名前: [0.9, 0.5]",
+    )
+    .unwrap();
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines.len(), 21, "{output}");
+    assert_same_width(&lines, &output);
+    for line in &lines {
+        assert_eq!(
+            border_cols(line, VERTICALS).first(),
+            border_cols(lines[0], VERTICALS).first(),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn xychart_cjk_categories_align_with_the_axis() {
+    let chart = "x-axis [日本, 東京都, abc]\n  bar [3, 5, 7]";
+    let output = figurehead::render(&format!("xychart-beta\n  {chart}")).unwrap();
+    let lines: Vec<&str> = output.lines().collect();
+    let ticks = border_cols(lines[lines.len() - 2], &['┬']);
+    let labels = border_cols(lines[lines.len() - 1], &['日', '東', 'a']);
+    assert_eq!(
+        labels,
+        [ticks[0] - 2, ticks[1] - 3, ticks[2] - 1],
+        "{output}"
+    );
+
+    let output = figurehead::render(&format!("xychart-beta horizontal\n  {chart}")).unwrap();
+    let axis: Vec<_> = output
+        .lines()
+        .flat_map(|line| border_cols(line, &['┤', '└']))
+        .collect();
+    assert_eq!(axis, [7; 4], "{output}");
+}
+
+#[test]
+fn c4_cjk_boxes_and_boundaries_are_rectangular() {
+    let output = figurehead::render(
+        "C4Context\n  Enterprise_Boundary(b, \"境界\") {\n    Person(a, \"日本語の顧客の名前\")\n    System(s, \"システム\")\n  }",
+    )
+    .unwrap();
+    let lines: Vec<&str> = output.lines().collect();
+    assert_same_width(&lines, &output);
+    assert_borders_aligned(&lines[1..lines.len() - 1], "c4 elements");
+}

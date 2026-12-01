@@ -5,6 +5,7 @@
 //! them to avoid collisions.
 
 use tracing::{debug, span, trace, Level};
+use unicode_width::UnicodeWidthStr;
 
 use super::database::QuadrantDatabase;
 
@@ -71,7 +72,7 @@ pub fn layout(db: &QuadrantDatabase) -> QuadrantLayoutResult {
         .quadrant_labels
         .iter()
         .flatten()
-        .map(|l| l.chars().count())
+        .map(|l| l.width())
         .max()
         .unwrap_or(0);
     let half_w = DEFAULT_HALF_WIDTH.max(widest_label + 4);
@@ -104,7 +105,7 @@ pub fn layout(db: &QuadrantDatabase) -> QuadrantLayoutResult {
             (false, true) => half_h + 1,
             (false, false) => half_h + 1 + half_h / 2,
         };
-        let len = text.chars().count();
+        let len = text.width();
         let x = center_x
             .saturating_sub(len / 2)
             .min(width.saturating_sub(len));
@@ -130,7 +131,7 @@ pub fn layout(db: &QuadrantDatabase) -> QuadrantLayoutResult {
     // Place point labels with collision nudging
     let mut points = Vec::new();
     for (point, &(px, py)) in db.points.iter().zip(&markers) {
-        let len = point.name.chars().count();
+        let len = point.name.width();
         let (label_x, label_y) = place_label(px, py, len, width, height, &occupied, &is_line);
         mark(&mut occupied, label_x, label_y, len);
         trace!(name = %point.name, px, py, label_x, label_y, "Placed point");
@@ -167,7 +168,7 @@ fn mark(occupied: &mut [Vec<bool>], x: usize, y: usize, len: usize) {
     }
 }
 
-/// Choose a position for a point label of `len` characters near (px, py).
+/// Choose a position for a point label of `len` columns near (px, py).
 ///
 /// Candidates are tried right and left of the marker at increasing vertical
 /// offsets. A position free of other labels/markers and off the center-cross

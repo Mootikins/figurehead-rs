@@ -102,6 +102,9 @@ examples from the official mermaid syntax docs render successfully.
   including `#x23;`. Block also decodes the `#...;` form. It decodes an entity
   one time, so `&amp;lt;` becomes `&lt;`. Sequence decodes only the `#...;`
   form, as in Mermaid.
+- State notes, quadrant charts, XY charts and C4 diagrams measure text by its
+  display width. Wide characters do not move or cover a border. XY charts cut
+  long category names by display width.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 

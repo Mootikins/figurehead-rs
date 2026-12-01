@@ -6,10 +6,11 @@
 
 use super::database::{NotePosition, StateDatabase, StateKind, START_TERMINAL};
 use super::layout::{Orientation, PositionedTransition, StateLayoutAlgorithm, StateLayoutResult};
-use crate::core::{AsciiCanvas, CharacterSet, Database, NodeShape, Renderer};
+use crate::core::{wrap_label, AsciiCanvas, CharacterSet, Database, NodeShape, Renderer};
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, span, trace, warn, Level};
+use unicode_width::UnicodeWidthStr;
 
 /// Maximum text width inside a note box before wrapping
 const NOTE_WRAP_WIDTH: usize = 28;
@@ -22,30 +23,6 @@ struct NotePlan {
     /// Target state id (None for floating notes)
     target: Option<String>,
     position: NotePosition,
-}
-
-/// Wrap text at word boundaries to at most `max` characters per line
-fn wrap_text(text: &str, max: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for word in text.split_whitespace() {
-        if current.is_empty() {
-            current = word.to_string();
-        } else if current.chars().count() + 1 + word.chars().count() <= max {
-            current.push(' ');
-            current.push_str(word);
-        } else {
-            lines.push(std::mem::take(&mut current));
-            current = word.to_string();
-        }
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    lines
 }
 
 /// Box drawing characters
@@ -1170,8 +1147,10 @@ impl StateRenderer {
                         return None;
                     }
                 }
-                let lines = wrap_text(&note.text, NOTE_WRAP_WIDTH);
-                let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) + 4;
+                // `wrap_label` keeps the spaces of text that fits on one line.
+                let text = note.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let lines = wrap_label(&text, NOTE_WRAP_WIDTH);
+                let width = lines.iter().map(|l| l.width()).max().unwrap_or(0) + 4;
                 let height = lines.len() + 2;
                 Some(NotePlan {
                     lines,
@@ -2210,16 +2189,6 @@ mod tests {
             output.chars().all(|c| c.is_ascii() || c == '\n'),
             "non-ascii char in:\n{output}"
         );
-    }
-
-    #[test]
-    fn test_note_text_wrapping() {
-        let lines = super::wrap_text(
-            "this is a fairly long note text that must wrap onto several lines",
-            28,
-        );
-        assert!(lines.len() > 1);
-        assert!(lines.iter().all(|l| l.chars().count() <= 28));
     }
 
     #[test]
