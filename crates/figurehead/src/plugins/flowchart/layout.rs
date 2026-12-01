@@ -9,7 +9,7 @@ use tracing::{debug, info, span, trace, Level};
 use unicode_width::UnicodeWidthStr;
 
 use super::FlowchartDatabase;
-use crate::core::{wrap_label, Database, Direction, LayoutAlgorithm, NodeShape};
+use crate::core::{wrap_label, AsciiCanvas, Database, Direction, LayoutAlgorithm, NodeShape};
 
 /// Wrap a node label into display lines: explicit `\n` breaks (from `<br>`
 /// tags) are honored first, then each segment is width-wrapped.
@@ -353,7 +353,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         for cluster_id in &collapsed_ids {
             let sub = &cluster_layouts[cluster_id];
             let sg = database.get_subgraph(cluster_id).expect("cluster exists");
-            let title_min = UnicodeWidthStr::width(sg.title.as_str()) + 4;
+            let title_min = AsciiCanvas::text_cells(&sg.title) + 4;
             // Actual content extent (the sub-canvas keeps trailing slack)
             let content_w = sub
                 .nodes
@@ -939,7 +939,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     }
                 }
 
-                let title_min_width = (UnicodeWidthStr::width(sg.title.as_str()) + 4) as isize;
+                let title_min_width = (AsciiCanvas::text_cells(&sg.title) + 4) as isize;
                 let (x1, y1, mut x2, y2) = if min_x == isize::MAX {
                     // Empty subgraph: minimal box near the origin
                     let x1 = self.config.padding as isize;

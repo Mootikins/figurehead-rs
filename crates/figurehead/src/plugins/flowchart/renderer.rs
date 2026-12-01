@@ -9,7 +9,7 @@ use super::layout::wrap_node_label;
 use super::{FlowchartDatabase, FlowchartLayoutAlgorithm, PositionedNode, PositionedSubgraph};
 use crate::core::{
     AsciiCanvas, BoxChars, CharacterSet, Database, DiamondStyle, EdgeType, LayoutAlgorithm,
-    NodeShape, Renderer,
+    NodeShape, Rect, Renderer,
 };
 
 /// Flowchart ASCII renderer
@@ -98,129 +98,23 @@ impl FlowchartRenderer {
 
     /// Draw a subgraph boundary with centered title
     fn draw_subgraph(&self, canvas: &mut AsciiCanvas, subgraph: &PositionedSubgraph) {
-        use unicode_width::UnicodeWidthStr;
-
-        let chars = BoxChars::double(self.style);
-        let x = subgraph.x;
-        let y = subgraph.y;
-        let w = subgraph.width;
-        let h = subgraph.height;
-
-        if w < 2 || h < 2 {
-            return; // Too small to draw
-        }
-
-        // Calculate title positioning - center title in top border
-        let title = &subgraph.title;
-        let title_width = UnicodeWidthStr::width(title.as_str());
-
-        // Format: ┌─── Title ───┐
-        // We need at least 3 chars on each side for the pattern
-        let total_dashes = w.saturating_sub(2); // excluding corners
-        let title_with_padding = if title_width + 4 <= total_dashes {
-            // Format: "── Title ──"
-            let remaining = total_dashes.saturating_sub(title_width + 2); // 2 for spaces around title
-            let left_dashes = remaining / 2;
-            let right_dashes = remaining - left_dashes;
-
-            let dash_char =
-                if self.style == CharacterSet::Ascii || self.style == CharacterSet::Compact {
-                    '='
-                } else {
-                    '═'
-                };
-
-            format!(
-                "{} {} {}",
-                std::iter::repeat_n(dash_char, left_dashes).collect::<String>(),
-                title,
-                std::iter::repeat_n(dash_char, right_dashes).collect::<String>()
-            )
-        } else {
-            // Title too long, truncate if needed
-            let truncated: String = title.chars().take(total_dashes.saturating_sub(2)).collect();
-            format!(" {} ", truncated)
-        };
-
-        // Top border with title
-        canvas.set_char(x, y, chars.top_left);
-        for (i, c) in title_with_padding.chars().enumerate() {
-            if i + 1 < w - 1 {
-                canvas.set_char(x + 1 + i, y, c);
-            }
-        }
-        // Fill remaining with horizontal line
-        for i in (1 + title_with_padding.chars().count())..w - 1 {
-            canvas.set_char(x + i, y, chars.horizontal);
-        }
-        canvas.set_char(x + w - 1, y, chars.top_right);
-
-        // Left and right borders (only - don't fill interior)
-        for row in 1..h - 1 {
-            canvas.set_char(x, y + row, chars.vertical);
-            canvas.set_char(x + w - 1, y + row, chars.vertical);
-        }
-
-        // Bottom border
-        canvas.set_char(x, y + h - 1, chars.bottom_left);
-        for i in 1..w - 1 {
-            canvas.set_char(x + i, y + h - 1, chars.horizontal);
-        }
-        canvas.set_char(x + w - 1, y + h - 1, chars.bottom_right);
+        let frame = Rect::new(subgraph.x, subgraph.y, subgraph.width, subgraph.height);
+        canvas.draw_frame(frame, &BoxChars::double(self.style));
+        self.draw_subgraph_top(canvas, subgraph);
     }
 
-    /// Redraw only the title portion of a subgraph's top border
-    /// Called after edges to fix overlap issues
-    fn redraw_subgraph_title(&self, canvas: &mut AsciiCanvas, subgraph: &PositionedSubgraph) {
-        use unicode_width::UnicodeWidthStr;
-
+    /// Draw the top border and its title. A second call, after the edges,
+    /// removes the edges that cross it.
+    fn draw_subgraph_top(&self, canvas: &mut AsciiCanvas, subgraph: &PositionedSubgraph) {
         let chars = BoxChars::double(self.style);
-        let x = subgraph.x;
-        let y = subgraph.y;
-        let w = subgraph.width;
-
-        if w < 2 {
-            return;
-        }
-
-        let title = &subgraph.title;
-        let title_width = UnicodeWidthStr::width(title.as_str());
-
-        let total_dashes = w.saturating_sub(2);
-        let title_with_padding = if title_width + 4 <= total_dashes {
-            let remaining = total_dashes.saturating_sub(title_width + 2);
-            let left_dashes = remaining / 2;
-            let right_dashes = remaining - left_dashes;
-
-            let dash_char =
-                if self.style == CharacterSet::Ascii || self.style == CharacterSet::Compact {
-                    '='
-                } else {
-                    '═'
-                };
-
-            format!(
-                "{} {} {}",
-                std::iter::repeat_n(dash_char, left_dashes).collect::<String>(),
-                title,
-                std::iter::repeat_n(dash_char, right_dashes).collect::<String>()
-            )
-        } else {
-            let truncated: String = title.chars().take(total_dashes.saturating_sub(2)).collect();
-            format!(" {} ", truncated)
-        };
-
-        // Redraw top border with title
+        let (x, y, w) = (subgraph.x, subgraph.y, subgraph.width);
+        // The layout keeps space for this text between the corners
+        let title = format!(" {} ", subgraph.title);
+        let left = w.saturating_sub(AsciiCanvas::text_cells(&title)) / 2;
         canvas.set_char(x, y, chars.top_left);
-        for (i, c) in title_with_padding.chars().enumerate() {
-            if i + 1 < w - 1 {
-                canvas.set_char(x + 1 + i, y, c);
-            }
-        }
-        for i in (1 + title_with_padding.chars().count())..w - 1 {
-            canvas.set_char(x + i, y, chars.horizontal);
-        }
+        canvas.draw_horizontal_line(x + 1, y, w - 2, chars.horizontal);
         canvas.set_char(x + w - 1, y, chars.top_right);
+        canvas.draw_text(x + left, y, &title);
     }
 
     fn draw_rectangle(
@@ -2278,7 +2172,7 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
 
         // Redraw subgraph titles last to fix overlap with nodes/edges
         for subgraph in &layout.subgraphs {
-            self.redraw_subgraph_title(&mut canvas, subgraph);
+            self.draw_subgraph_top(&mut canvas, subgraph);
         }
 
         let output = canvas.to_string();

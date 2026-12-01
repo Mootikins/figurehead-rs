@@ -439,7 +439,8 @@ fn apply_subgraph(
     }
 
     let id = database.add_subgraph_with_meta(
-        normalize_label(&header.title),
+        // A title has one line
+        normalize_label(&header.title).replace('\n', " "),
         member_ids,
         header.id.clone(),
         direction,

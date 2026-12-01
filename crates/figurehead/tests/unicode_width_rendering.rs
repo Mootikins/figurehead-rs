@@ -354,3 +354,39 @@ fn c4_cjk_boxes_and_boundaries_are_rectangular() {
     assert_same_width(&lines, &output);
     assert_borders_aligned(&lines[1..lines.len() - 1], "c4 elements");
 }
+
+#[test]
+fn flowchart_subgraph_title_keeps_its_text_and_the_corners() {
+    for title in [
+        "日本語のタイトル",
+        "日",
+        "日本語のとても長いタイトル日本語のとても長いタイトル",
+        "A long title that is much wider than the node",
+        "لالالالالالالالالا",
+        "👨\u{200d}👩\u{200d}👧\u{200d}👦 family",
+        "❤️❤️❤️❤️",
+        "one<br>two",
+    ] {
+        // The canvas does not keep characters without a width.
+        let expected: String = title
+            .replace("<br>", " ")
+            .chars()
+            .filter(|c| UnicodeWidthChar::width(*c) != Some(0))
+            .collect();
+        // In the first box, the title sets the width. In the second, the nodes do.
+        for nodes in ["A", "A[A wide node label] ~~~ B[A wide node label]"] {
+            let output =
+                figurehead::render(&format!("graph LR\nsubgraph s[\"{title}\"]\n{nodes}\nend"))
+                    .unwrap();
+            let lines: Vec<&str> = output.lines().collect();
+            let top = lines[0];
+            assert!(top.starts_with('╔') && top.ends_with('╗'), "{output}");
+            assert!(top.contains(&format!(" {expected} ")), "{output}");
+            assert_eq!(
+                border_cols(top, &['╔', '╗']),
+                border_cols(lines[lines.len() - 1], &['╚', '╝']),
+                "{output}"
+            );
+        }
+    }
+}
