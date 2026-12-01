@@ -60,6 +60,21 @@ fn test_render_with_style_unicode_math() {
 }
 
 #[test]
+fn test_render_with_style_detects_sequence() {
+    let out = render_with_style("sequenceDiagram\n  A->>B: hi", CharacterSet::Ascii).unwrap();
+    assert!(out.contains("hi"), "{out}");
+    assert!(!out.contains("sequenceDiagram"), "{out}");
+    assert!(out.is_ascii(), "{out}");
+}
+
+#[test]
+fn test_render_with_style_keeps_frontmatter_title() {
+    let input = "---\ntitle: My Title\n---\ngraph LR\n    A --> B";
+    let out = render_with_style(input, CharacterSet::Ascii).unwrap();
+    assert_eq!(out.lines().next().map(str::trim), Some("My Title"), "{out}");
+}
+
+#[test]
 fn test_parse_flowchart() {
     let input = "graph TD\n    A --> B --> C";
     let result = parse(input);

@@ -4,7 +4,10 @@
 //! and the upstream jison grammar / ganttDb semantics.
 
 use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
-use figurehead::plugins::gantt::GanttPipeline;
+use figurehead::plugins::gantt::{GanttParser, GanttPipeline};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 fn render(input: &str) -> String {
     GanttPipeline
@@ -257,4 +260,68 @@ fn milestone_doc_example() {
 fn pipeline_detects_gantt() {
     assert!(GanttPipeline.confidence(INTRO_EXAMPLE) > 0.5);
     assert_eq!(GanttPipeline.confidence("flowchart LR\n A-->B"), 0.0);
+}
+
+/// Returns the error. The time limit stops a broken check from blocking CI.
+fn schedule_error(statements: &str) -> String {
+    let input = format!("gantt\ndateFormat YYYY-MM-DD\n{statements}\n");
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let error = GanttParser::new().parse(&input).unwrap_err();
+        sender.send(error.to_string())
+    });
+    receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the parser must return an error in 10 seconds")
+}
+
+const ALL_WEEKDAYS: &str = "excludes monday,tuesday,wednesday,thursday,friday,saturday,sunday";
+
+#[test]
+fn task_over_100_years_with_excludes_is_an_error() {
+    for (directives, duration) in [
+        (ALL_WEEKDAYS, "5d"),
+        (
+            "excludes weekends monday tuesday wednesday thursday friday",
+            "5d",
+        ),
+        // Too few included days for the duration
+        (&format!("{ALL_WEEKDAYS}\nincludes 2026-02-03"), "5d"),
+        ("excludes weekends", "200y"),
+    ] {
+        let err = schedule_error(&format!("{directives}\nT: 2026-02-01, {duration}"));
+        assert!(err.contains("`T` is longer than 100 years"), "{err}");
+    }
+}
+
+#[test]
+fn duration_that_ends_too_late_is_an_error() {
+    for excludes in ["", "excludes weekends\n"] {
+        for unit in ["ms", "s", "m", "h", "d", "w", "M", "y"] {
+            let err = schedule_error(&format!(
+                "{excludes}T: 2026-02-01, 99999999999999999999{unit}"
+            ));
+            assert!(err.contains("`T` ends too late"), "{unit}: {err}");
+        }
+    }
+    let err = schedule_error("T: 2026-02-01, 1000000000000000.5y");
+    assert!(err.contains("`T` ends too late"), "{err}");
+    let err = schedule_error("T: 2026-02-01, 60000000d\nU: 60000000d");
+    assert!(err.contains("`U` ends too late"), "{err}");
+}
+
+#[test]
+fn enough_included_days_override_full_exclusion() {
+    let db = GanttParser::new()
+        .parse(&format!(
+            "gantt\ndateFormat YYYY-MM-DD\n{ALL_WEEKDAYS}\nincludes 2026-02-03 2026-02-05\nT: 2026-02-01, 2d\n"
+        ))
+        .unwrap();
+    let task = &db.tasks[0];
+    assert_eq!((task.end_minutes - task.start_minutes) / (24 * 60), 4);
+}
+
+#[test]
+fn decades_long_task_with_excludes_is_accepted() {
+    render("gantt\ndateFormat YYYY-MM-DD\nexcludes weekends\nT: 2026-02-01, 50y\n");
 }

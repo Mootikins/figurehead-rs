@@ -110,7 +110,7 @@ impl Default for PacketParser {
 /// `start[-end]: "Label"` or `+bits: "Label"`
 fn field_parser<'src>() -> impl Parser<'src, &'src str, RawField> {
     // digits() guarantees numeric input; overflow saturates to u64::MAX which
-    // then fails contiguity validation with a clear error.
+    // then fails validation with a clear error.
     let number = text::digits(10)
         .to_slice()
         .map(|s: &str| s.parse::<u64>().unwrap_or(u64::MAX));

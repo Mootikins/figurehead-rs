@@ -3,7 +3,11 @@
 //! Stores the resolved, validated field list of a packet diagram. Fields are
 //! contiguous bit ranges, mirroring mermaid's packet database semantics.
 
+use super::layout::BITS_PER_ROW;
 use anyhow::{bail, Result};
+
+/// Maximum packet size: 10,000 rows, the same value as mermaid's `maxPacketSize`
+const MAX_PACKET_BITS: u64 = 10_000 * BITS_PER_ROW;
 
 /// A resolved packet field spanning an inclusive bit range
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +65,7 @@ impl PacketDiagram {
 
     /// Resolve and append a raw field, enforcing mermaid's validation rules:
     /// end >= start, non-zero width, and contiguity with the previous field.
+    /// Mermaid cuts off a too-large packet. This function rejects it.
     pub fn push_raw(&mut self, raw: RawField, line_no: usize) -> Result<()> {
         let next_start = self.fields.last().map(|f| f.end + 1).unwrap_or(0);
         let (start, end, label) = match raw {
@@ -85,7 +90,7 @@ impl PacketDiagram {
                         next_start
                     );
                 }
-                (next_start, next_start + bits - 1, label)
+                (next_start, next_start.saturating_add(bits - 1), label)
             }
         };
         if start != next_start {
@@ -95,6 +100,13 @@ impl PacketDiagram {
                 start,
                 end,
                 next_start
+            );
+        }
+        if end >= MAX_PACKET_BITS {
+            bail!(
+                "Line {}: packet is too large. The maximum size is {} bits.",
+                line_no,
+                MAX_PACKET_BITS
             );
         }
         self.fields.push(PacketField { start, end, label });

@@ -270,6 +270,34 @@ fn packet_rejects_zero_bit_field() {
 }
 
 #[test]
+fn packet_rejects_too_large_packets() {
+    for (input, line) in [
+        // First, because it uses little memory if the limit is broken
+        ("packet\n0-320000: \"x\"\n", "Line 2:"),
+        ("packet\n0-999999999: \"x\"\n", "Line 2:"),
+        ("packet\n+320001: \"x\"\n", "Line 2:"),
+        ("packet\n+200000: \"x\"\n+200000: \"y\"\n", "Line 3:"),
+        ("packet\n0-319999: \"x\"\n320000: \"y\"\n", "Line 3:"),
+        // u64 overflow
+        (
+            "packet\n+8: \"x\"\n+18446744073709551615: \"y\"\n",
+            "Line 3:",
+        ),
+        ("packet\n0-18446744073709551615: \"x\"\n", "Line 2:"),
+    ] {
+        // `map(drop)` keeps a huge diagram out of the failure message.
+        let err = convert(input).map(drop).unwrap_err().to_string();
+        assert!(err.contains(line), "{input}: {err}");
+        assert!(err.contains("too large"), "{input}: {err}");
+    }
+}
+
+#[test]
+fn packet_accepts_the_largest_size() {
+    assert!(convert("packet\n0-319999: \"x\"\n").is_ok());
+}
+
+#[test]
 fn packet_tolerates_inline_comments_and_blank_lines() {
     let input = "packet\n\n0: \"F\" %% Single-bit block\n%% full line comment\n1-8: \"G\"\n";
     let out = convert_with_style(input, CharacterSet::Ascii).unwrap();

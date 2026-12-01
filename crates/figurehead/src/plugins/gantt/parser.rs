@@ -21,6 +21,14 @@ use chumsky::prelude::*;
 use thiserror::Error;
 use tracing::{debug, span, trace, warn, Level};
 
+/// Maximum task length when `excludes` is set: 100 years. The schedule loop
+/// runs once per day, and real tasks are much shorter.
+const MAX_TASK_MINUTES_WITH_EXCLUDES: i64 = 36_525 * MINUTES_PER_DAY;
+
+/// Latest end that a duration can give: 100,000,000 days after 1970, the
+/// limit of a JavaScript `Date`. It keeps all later time arithmetic in `i64`.
+const MAX_END_MINUTES: i64 = 100_000_000 * MINUTES_PER_DAY;
+
 /// Errors produced while parsing gantt markup
 #[derive(Debug, Error)]
 pub enum GanttError {
@@ -568,6 +576,11 @@ fn resolve_schedule(raw: &[RawTask], excludes: &Excludes) -> Result<Vec<Task>, G
             };
             let Some(mut end) = end else { continue };
 
+            if matches!(ends[i], EndSpec::Duration(..)) && end > MAX_END_MINUTES {
+                return Err(GanttError::Schedule {
+                    message: format!("line {}: task `{}` ends too late", task.line, task.name),
+                });
+            }
             if end < start {
                 end = start;
             }
@@ -576,6 +589,14 @@ fn resolve_schedule(raw: &[RawTask], excludes: &Excludes) -> Result<Vec<Task>, G
             if !excludes.is_empty() && matches!(ends[i], EndSpec::Duration(..)) {
                 let mut cursor = start + MINUTES_PER_DAY;
                 while cursor <= end {
+                    if end - start > MAX_TASK_MINUTES_WITH_EXCLUDES {
+                        return Err(GanttError::Schedule {
+                            message: format!(
+                                "line {}: task `{}` is longer than 100 years with `excludes` applied",
+                                task.line, task.name
+                            ),
+                        });
+                    }
                     if excludes.is_minute_excluded(cursor) {
                         end += MINUTES_PER_DAY;
                     }
@@ -637,7 +658,7 @@ fn resolve_schedule(raw: &[RawTask], excludes: &Excludes) -> Result<Vec<Task>, G
 
 /// Add a duration to a start time (minutes since epoch)
 fn add_duration(start: i64, value: f64, unit: DurationUnit) -> i64 {
-    let minutes = |scale: f64| start + (value * scale).round() as i64;
+    let minutes = |scale: f64| start.saturating_add((value * scale).round() as i64);
     match unit {
         DurationUnit::Millis => minutes(1.0 / 60_000.0),
         DurationUnit::Seconds => minutes(1.0 / 60.0),
@@ -655,7 +676,9 @@ fn add_duration(start: i64, value: f64, unit: DurationUnit) -> i64 {
                 // Calendar-aware month addition, preserving time of day
                 let days = start.div_euclid(MINUTES_PER_DAY);
                 let rem = start.rem_euclid(MINUTES_PER_DAY);
-                add_months(days, months as i64) * MINUTES_PER_DAY + rem
+                // The caller rejects the capped value.
+                let months = months.min(MAX_END_MINUTES as f64) as i64;
+                add_months(days, months) * MINUTES_PER_DAY + rem
             } else {
                 minutes(
                     30.0 * MINUTES_PER_DAY as f64

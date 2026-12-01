@@ -55,13 +55,13 @@ pub mod prelude {
     };
 }
 
-/// Render Mermaid flowchart syntax to ASCII art
+/// Render a Mermaid diagram of any supported type to ASCII art
 ///
 /// This is the simplest way to convert a Mermaid diagram to ASCII.
 /// Uses the default Unicode character set for best appearance.
 ///
 /// # Arguments
-/// * `input` - Mermaid flowchart syntax (e.g., "graph LR; A-->B")
+/// * `input` - Mermaid diagram syntax (e.g., "graph LR; A-->B")
 ///
 /// # Returns
 /// * `Ok(String)` - The ASCII art representation
@@ -76,19 +76,15 @@ pub mod prelude {
 /// assert!(ascii.contains("End"));
 /// ```
 pub fn render(input: &str) -> anyhow::Result<String> {
-    use crate::plugins::orchestrator::Orchestrator;
-
-    let mut orchestrator = Orchestrator::with_all_plugins();
-    orchestrator.register_default_detectors();
-    orchestrator.process(input)
+    render_with_style(input, CharacterSet::default())
 }
 
-/// Render Mermaid flowchart syntax with a specific character set
+/// Render a Mermaid diagram of any supported type with a specific character set
 ///
 /// Allows control over which characters are used for rendering.
 ///
 /// # Arguments
-/// * `input` - Mermaid flowchart syntax (e.g., "graph LR; A-->B")
+/// * `input` - Mermaid diagram syntax (e.g., "graph LR; A-->B")
 /// * `style` - The character set to use for rendering
 ///
 /// # Returns
@@ -106,15 +102,12 @@ pub fn render(input: &str) -> anyhow::Result<String> {
 /// let compact = render_with_style("graph LR; A-->B", CharacterSet::Compact).unwrap();
 /// ```
 pub fn render_with_style(input: &str, style: CharacterSet) -> anyhow::Result<String> {
-    use crate::core::{Parser as _, Renderer as _};
-    use crate::plugins::flowchart::{FlowchartDatabase, FlowchartParser, FlowchartRenderer};
+    use crate::plugins::orchestrator::Orchestrator;
 
-    let parser = FlowchartParser::new();
-    let mut database = FlowchartDatabase::new();
-    parser.parse(input, &mut database)?;
-
-    let renderer = FlowchartRenderer::with_style(style);
-    renderer.render(&database)
+    let config = RenderConfig::new(style, DiamondStyle::default());
+    let mut orchestrator = Orchestrator::all_plugins(config);
+    orchestrator.register_default_detectors();
+    orchestrator.process(input)
 }
 
 /// Parse Mermaid flowchart syntax into a database without rendering
