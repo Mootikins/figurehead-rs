@@ -121,7 +121,8 @@ examples from the official mermaid syntax docs render successfully.
   `flowchart` and `with_flowchart_plugins` detect flowcharts. A call to
   `register_default_detectors` is not necessary after these constructors, but
   it still works. A detector that you register for flowchart, gitgraph,
-  sequence, class or state still replaces the default detector.
+  sequence, class or state still replaces the default detector. It also
+  replaces the `confidence` of a custom pipeline with that name.
 - If two detection results have the same confidence, a fixed order selects the
   type. Before, the result could be different on each run. `get_detectors`
   gives the names in alphabetical order.

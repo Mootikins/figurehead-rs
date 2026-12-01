@@ -1,9 +1,9 @@
 # Deepening review: figurehead-rs (2026-12-01)
 
-> **Status on 2026-12-01:** the six panics and the gitGraph `accDescr { }` defect are fixed.
-> `strip_prefix_ignore_case` is now in `core/text.rs`, and 6 plugins use it. The flowchart
-> `<br>` scan now uses `to_ascii_lowercase`. All other work below is open. Line numbers are
-> from before these fixes. Line savings are estimates unless the text says "measured".
+> **Status on 2026-12-01:** candidates 1, 4, 3 and 2 are done, and so are the six panic fixes
+> and the gitGraph `accDescr { }` fix. Candidates 5 and 6 and the graph core are open. Interface
+> parts without a user were left out. The text below is the original report: its line numbers
+> are from before this work. Line savings are estimates unless the text says "measured".
 
 Paths are relative to `crates/figurehead/src/`, and plugin paths omit `plugins/`. `cli/` means `crates/figurehead-cli/src/`.
 "Measured" means that I counted or ran it. All other line numbers for savings are estimates.
