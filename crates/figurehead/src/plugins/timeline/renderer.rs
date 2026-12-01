@@ -65,8 +65,8 @@ impl TimelineRenderer {
         }
 
         debug!(
-            width = canvas.width,
-            height = canvas.height,
+            width = canvas.width(),
+            height = canvas.height(),
             "Timeline rendering completed"
         );
         canvas.to_string()

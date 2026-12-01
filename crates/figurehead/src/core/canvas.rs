@@ -63,9 +63,13 @@ impl Rect {
 /// ASCII canvas representing a character grid for diagram rendering
 #[derive(Debug, Clone)]
 pub struct AsciiCanvas {
-    pub width: usize,
-    pub height: usize,
-    pub grid: Vec<Vec<char>>,
+    width: usize,
+    height: usize,
+    /// The cells of each row, plus spare cells. The spare cells let the width
+    /// grow many times before a copy is necessary.
+    stride: usize,
+    /// `height` rows of `stride` cells. A spare cell always holds a space.
+    cells: Vec<char>,
 }
 
 impl AsciiCanvas {
@@ -76,7 +80,12 @@ impl AsciiCanvas {
 
     /// Display width of a char in canvas cells (1 or 2). Zero-width and
     /// control characters are reported as 0 and cannot occupy a cell.
+    #[inline]
     fn char_cells(c: char) -> usize {
+        // Most characters are ASCII or box characters, so do not use the table.
+        if matches!(c, ' '..='~' | '─'..='◼') {
+            return 1;
+        }
         UnicodeWidthChar::width(c).unwrap_or(0)
     }
 
@@ -86,65 +95,94 @@ impl AsciiCanvas {
         text.chars().map(Self::char_cells).sum()
     }
 
-    /// Prepare cell (x, y) for overwriting: if it is half of a
-    /// double-width character, blank the other half so no orphaned
-    /// head or continuation remains. Assumes x < width and y < height.
-    fn release_cell(&mut self, x: usize, y: usize) {
-        if self.grid[y][x] == Self::WIDE_CONTINUATION {
-            if x > 0 {
-                self.grid[y][x - 1] = ' ';
-            }
-        } else if x + 1 < self.width && self.grid[y][x + 1] == Self::WIDE_CONTINUATION {
-            self.grid[y][x + 1] = ' ';
-        }
+    /// Round a row length up to an odd number of 64-byte cache lines. With
+    /// other lengths, many rows can use the same cache set. Then a vertical
+    /// line on a large canvas takes 2 to 4 times as long.
+    fn stride_for(width: usize) -> usize {
+        (width.div_ceil(16) | 1).saturating_mul(16)
     }
+
     /// Create a new canvas with the specified dimensions
     pub fn new(width: usize, height: usize) -> Self {
-        let grid = vec![vec![' '; width.max(1)]; height.max(1)];
+        let stride = Self::stride_for(width);
         Self {
             width,
             height,
-            grid,
+            stride,
+            // A size that is too large causes an allocation error, not a wrong index.
+            cells: vec![' '; stride.saturating_mul(height)],
         }
+    }
+
+    /// The number of columns
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// The number of rows
+    pub fn height(&self) -> usize {
+        self.height
     }
 
     /// Ensure the canvas is at least the specified size, expanding if needed
     pub fn ensure_size(&mut self, min_width: usize, min_height: usize) {
-        if min_width > self.width {
-            for row in &mut self.grid {
-                row.resize(min_width, ' ');
+        if min_width > self.stride {
+            let stride = Self::stride_for(min_width.max(self.stride.saturating_mul(2)));
+            let mut cells = vec![' '; stride.saturating_mul(self.height)];
+            for y in 0..self.height {
+                cells[y * stride..][..self.width].copy_from_slice(self.row(y));
             }
-            self.width = min_width;
+            self.stride = stride;
+            self.cells = cells;
         }
+        self.width = self.width.max(min_width);
         if min_height > self.height {
-            let extra_rows = min_height - self.height;
-            self.grid
-                .extend((0..extra_rows).map(|_| vec![' '; self.width]));
+            self.cells
+                .resize(self.stride.saturating_mul(min_height), ' ');
             self.height = min_height;
         }
+    }
+
+    fn row(&self, y: usize) -> &[char] {
+        &self.cells[y * self.stride..][..self.width]
+    }
+
+    /// Put `c` in cell (x, y) and continuations in the `count - 1` cells after
+    /// it. If this replaces part of other text, put spaces in the rest of that
+    /// text, so that no head or continuation stays alone.
+    fn set_cells(&mut self, x: usize, y: usize, c: char, count: usize) {
+        let end = x + count;
+        self.ensure_size(end, y + 1);
+        let row = &mut self.cells[y * self.stride..][..self.width];
+        if row[x] == Self::WIDE_CONTINUATION {
+            let head = row[..x]
+                .iter()
+                .rposition(|&c| c != Self::WIDE_CONTINUATION)
+                .unwrap_or(0);
+            row[head..x].fill(' ');
+        }
+        for cell in &mut row[end..] {
+            if *cell != Self::WIDE_CONTINUATION {
+                break;
+            }
+            *cell = ' ';
+        }
+        row[x] = c;
+        row[x + 1..end].fill(Self::WIDE_CONTINUATION);
     }
 
     /// Set a character at the specified position. A double-width character
     /// occupies cells x and x+1; any wide character it partially overwrites
     /// is blanked to keep the grid consistent.
     pub fn set_char(&mut self, x: usize, y: usize, c: char) {
-        if Self::char_cells(c) == 2 {
-            self.ensure_size(x + 2, y + 1);
-            self.release_cell(x, y);
-            self.release_cell(x + 1, y);
-            self.grid[y][x] = c;
-            self.grid[y][x + 1] = Self::WIDE_CONTINUATION;
-        } else {
-            self.ensure_size(x + 1, y + 1);
-            self.release_cell(x, y);
-            self.grid[y][x] = c;
-        }
+        let count = if Self::char_cells(c) == 2 { 2 } else { 1 };
+        self.set_cells(x, y, c, count);
     }
 
     /// Get the character at the specified position
     pub fn get_char(&self, x: usize, y: usize) -> char {
         if y < self.height && x < self.width {
-            self.grid[y][x]
+            self.cells[y * self.stride + x]
         } else {
             ' '
         }
@@ -224,47 +262,48 @@ impl AsciiCanvas {
 
 impl std::fmt::Display for AsciiCanvas {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut rows: Vec<String> = self
-            .grid
-            .iter()
-            .map(|row| {
-                // Continuation cells are placeholders for the second column
-                // of a double-width character: emit the character once.
-                let s: String = row
+        // The cells of each row, without the spaces at the end
+        let rows: Vec<&[char]> = (0..self.height)
+            .map(|y| {
+                let row = self.row(y);
+                let end = row
                     .iter()
-                    .filter(|&&c| c != AsciiCanvas::WIDE_CONTINUATION)
-                    .collect();
-                s.trim_end().to_string()
+                    .rposition(|&c| c != AsciiCanvas::WIDE_CONTINUATION && !c.is_whitespace());
+                &row[..end.map_or(0, |end| end + 1)]
             })
             .collect();
 
-        // Trim empty rows from top and bottom
-        while rows.first().is_some_and(|row| row.is_empty()) {
-            rows.remove(0);
-        }
-        while rows.last().is_some_and(|row| row.is_empty()) {
-            rows.pop();
-        }
-
-        if rows.is_empty() {
+        // Do not write the empty rows at the top and the bottom
+        let Some(first) = rows.iter().position(|row| !row.is_empty()) else {
             return Ok(());
-        }
-
-        // Remove common leading whitespace
-        let min_indent = rows
+        };
+        let last = rows
             .iter()
-            .filter(|row| !row.is_empty())
-            .map(|row| row.chars().take_while(|c| *c == ' ').count())
+            .rposition(|row| !row.is_empty())
+            .unwrap_or(first);
+        let rows = &rows[first..=last];
+
+        // Do not write the spaces that all the rows have at the start
+        let indent = rows
+            .iter()
+            .filter_map(|row| row.iter().position(|&c| c != ' '))
             .min()
             .unwrap_or(0);
 
-        if min_indent > 0 {
-            for row in &mut rows {
-                *row = row.chars().skip(min_indent).collect();
+        let mut out = String::with_capacity(
+            rows.iter()
+                .map(|row| row.iter().map(|c| c.len_utf8()).sum::<usize>() + 1)
+                .sum(),
+        );
+        for (i, row) in rows.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
             }
+            // Write a wide character one time, without its continuation.
+            let row = row.get(indent..).unwrap_or_default();
+            out.extend(row.iter().filter(|&&c| c != AsciiCanvas::WIDE_CONTINUATION));
         }
-
-        write!(f, "{}", rows.join("\n"))
+        f.write_str(&out)
     }
 }
 
@@ -294,6 +333,32 @@ mod tests {
         assert!(canvas.width >= 11);
         assert!(canvas.height >= 11);
         assert_eq!(canvas.get_char(10, 10), 'X');
+    }
+
+    #[test]
+    fn growth_keeps_the_cells_and_makes_few_copies() {
+        let mut canvas = AsciiCanvas::new(0, 0);
+        let mut copies = 0;
+        for i in 0..1000 {
+            let stride = canvas.stride;
+            canvas.set_char(i, i % 7, if i % 2 == 0 { 'x' } else { 'y' });
+            copies += usize::from(canvas.stride != stride);
+            assert_eq!((canvas.width(), canvas.height()), (i + 1, (i + 1).min(7)));
+            assert_eq!(canvas.cells.len(), canvas.stride * canvas.height);
+        }
+        assert!(copies <= 11, "{copies} copies");
+        for x in 0..1000 {
+            for y in 0..7 {
+                let expected = match (x % 7 == y, x % 2) {
+                    (false, _) => ' ',
+                    (true, 0) => 'x',
+                    (true, _) => 'y',
+                };
+                assert_eq!(canvas.get_char(x, y), expected);
+            }
+        }
+        // A row does not show the spare cells or the next row.
+        assert_eq!(canvas.get_char(1000, 0), ' ');
     }
 
     #[test]
@@ -411,7 +476,9 @@ mod tests {
 
     /// Show each cell, because `to_string` removes empty rows and columns.
     fn cells(canvas: &AsciiCanvas) -> Vec<String> {
-        canvas.grid.iter().map(|row| row.iter().collect()).collect()
+        (0..canvas.height)
+            .map(|y| canvas.row(y).iter().collect())
+            .collect()
     }
 
     #[test]
@@ -421,7 +488,7 @@ mod tests {
             for h in 0..=3 {
                 // The canvas starts with dots, so that each changed cell shows.
                 let mut dots = AsciiCanvas::new(5, 5);
-                dots.grid = vec![vec!['.'; 5]; 5];
+                dots.cells.fill('.');
                 let r = Rect::new(1, 1, w, h);
 
                 let mut canvas = dots.clone();

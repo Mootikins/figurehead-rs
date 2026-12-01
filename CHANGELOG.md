@@ -147,6 +147,8 @@ examples from the official mermaid syntax docs render successfully.
 - **Breaking:** `StateDatabase::composites` gives a slice of IDs and
   databases in declaration order, not a `HashMap`. To find one composite
   state, use `composite`.
+- **Breaking:** the `width`, `height` and `grid` fields of `AsciiCanvas` are
+  private. Use `width()`, `height()` and `get_char`.
 - The CLI matches color labels only against the text of the diagram. Before, a
   label such as `38` could match inside a color code and break it. A label does
   not match inside a longer label that has a color.

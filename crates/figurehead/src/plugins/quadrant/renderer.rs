@@ -165,8 +165,8 @@ impl QuadrantRenderer {
         }
 
         debug!(
-            width = canvas.width,
-            height = canvas.height,
+            width = canvas.width(),
+            height = canvas.height(),
             "Quadrant chart rendered"
         );
         canvas.to_string()

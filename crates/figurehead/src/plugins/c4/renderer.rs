@@ -243,8 +243,8 @@ impl C4Renderer {
     ) -> bool {
         let starts = router::perimeter(a.x, a.y, a.w, a.h, true);
         let goals = router::perimeter(b.x, b.y, b.w, b.h, false);
-        let width = canvas.width + 6;
-        let height = canvas.height + 4;
+        let width = canvas.width() + 6;
+        let height = canvas.height() + 4;
 
         let is_h_char = |c: char| matches!(c, '─' | '═' | '╌' | '-' | '=');
         let is_v_char = |c: char| matches!(c, '│' | '║' | '┆' | '|' | '#');

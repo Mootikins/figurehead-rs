@@ -999,12 +999,8 @@ impl StateRenderer {
         // Draw horizontal bar
         for x in min_x..=max_x {
             // Don't overwrite corners
-            let current = canvas
-                .grid
-                .get(junction_y)
-                .and_then(|row| row.get(x))
-                .copied();
-            if current == Some(' ') || current == Some(h_line) {
+            let current = canvas.get_char(x, junction_y);
+            if current == ' ' || current == h_line {
                 canvas.set_char(x, junction_y, h_line);
             }
         }

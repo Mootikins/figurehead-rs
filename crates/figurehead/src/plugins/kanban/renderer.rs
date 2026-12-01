@@ -54,8 +54,8 @@ impl KanbanRenderer {
         }
 
         debug!(
-            width = canvas.width,
-            height = canvas.height,
+            width = canvas.width(),
+            height = canvas.height(),
             "Kanban rendering completed"
         );
         canvas.to_string()

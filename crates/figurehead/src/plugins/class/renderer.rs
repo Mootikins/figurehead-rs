@@ -444,8 +444,8 @@ impl ClassRenderer {
         let to = layout.classes.iter().find(|c| c.name == rel.to_class)?;
         let starts = router::perimeter(from.x, from.y, from.width, from.height, true);
         let goals = router::perimeter(to.x, to.y, to.width, to.height, false);
-        let width = (layout.width + 8).max(canvas.width + 2);
-        let height = (layout.height + 8).max(canvas.height + 2);
+        let width = (layout.width + 8).max(canvas.width() + 2);
+        let height = (layout.height + 8).max(canvas.height() + 2);
 
         let passable = |x: usize, y: usize, d: Dir| -> Pass {
             if in_obstacle(obstacles, x, y) {

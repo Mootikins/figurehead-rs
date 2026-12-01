@@ -44,8 +44,8 @@ impl ArchRenderer {
         }
 
         debug!(
-            width = canvas.width,
-            height = canvas.height,
+            width = canvas.width(),
+            height = canvas.height(),
             "architecture canvas complete"
         );
         Ok(canvas.to_string())

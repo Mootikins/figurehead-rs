@@ -1158,7 +1158,7 @@ impl FlowchartRenderer {
             return false;
         }
         let (x, y) = (x as usize, y as usize);
-        if y >= canvas.height || x + width > canvas.width {
+        if y >= canvas.height() || x + width > canvas.width() {
             return false;
         }
         !obstacles
