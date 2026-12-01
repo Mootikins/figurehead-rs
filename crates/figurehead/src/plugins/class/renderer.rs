@@ -11,17 +11,10 @@ use super::layout::{
     PositionedRelationship,
 };
 use super::router::{self, Dir, Pass};
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet};
-
-/// Obstacle rectangle: (x, y, width, height)
-type Rect = (usize, usize, usize, usize);
-
-fn rect_contains(r: &Rect, x: usize, y: usize) -> bool {
-    x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3
-}
+use crate::core::{AsciiCanvas, BoxChars, CharacterSet, Rect};
 
 fn in_obstacle(obstacles: &[Rect], x: usize, y: usize) -> bool {
-    obstacles.iter().any(|r| rect_contains(r, x, y))
+    obstacles.iter().any(|r| r.contains_point(x, y))
 }
 
 /// Direction an arrowhead points (toward the class it touches)
@@ -143,19 +136,11 @@ impl ClassRenderer {
 
     /// Draw a class box on the canvas
     fn draw_class(&self, canvas: &mut AsciiCanvas, class: &PositionedClass) {
-        let x = class.x;
-        let y = class.y;
-        let w = class.width;
-
         let chars = BoxChars::rectangle(self.charset);
-
-        let mut cy = y;
-
-        // Top border
-        canvas.set_char(x, cy, chars.top_left);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, cy, chars.top_right);
-        cy += 1;
+        let frame = Rect::new(class.x, class.y, class.width, class.height);
+        let (x, inner) = (class.x, class.width - 2);
+        let mut cy = class.y + 1;
+        canvas.clear_inside(frame);
 
         // Annotation (centered above the class name)
         if let Some(annotation) = &class.annotation {
@@ -164,104 +149,54 @@ impl ClassRenderer {
             } else {
                 format!("<<{}>>", annotation)
             };
-            canvas.set_char(x, cy, chars.vertical);
-            canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
-            self.draw_text_in_box(canvas, x + 1, cy, w - 2, &text);
-            canvas.set_char(x + w - 1, cy, chars.vertical);
+            self.draw_text_in_box(canvas, x + 1, cy, inner, &text);
             cy += 1;
         }
 
         // Class name (centered)
-        canvas.set_char(x, cy, chars.vertical);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
-        self.draw_text_in_box(canvas, x + 1, cy, w - 2, &class.display_name);
-        canvas.set_char(x + w - 1, cy, chars.vertical);
+        self.draw_text_in_box(canvas, x + 1, cy, inner, &class.display_name);
         cy += 1;
 
-        // Attributes section
-        if !class.attributes.is_empty() {
-            canvas.set_char(x, cy, chars.t_right);
-            canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-            canvas.set_char(x + w - 1, cy, chars.t_left);
+        let mut dividers = Vec::new();
+        for members in [&class.attributes, &class.methods] {
+            if members.is_empty() {
+                continue;
+            }
+            dividers.push(cy);
             cy += 1;
-
-            for attr in &class.attributes {
-                canvas.set_char(x, cy, chars.vertical);
-                canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
-                canvas.draw_text(x + 2, cy, attr);
-                canvas.set_char(x + w - 1, cy, chars.vertical);
+            for member in members {
+                canvas.draw_text(x + 2, cy, member);
                 cy += 1;
             }
         }
 
-        // Methods section
-        if !class.methods.is_empty() {
-            canvas.set_char(x, cy, chars.t_right);
-            canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-            canvas.set_char(x + w - 1, cy, chars.t_left);
-            cy += 1;
-
-            for method in &class.methods {
-                canvas.set_char(x, cy, chars.vertical);
-                canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
-                canvas.draw_text(x + 2, cy, method);
-                canvas.set_char(x + w - 1, cy, chars.vertical);
-                cy += 1;
-            }
+        // The border covers text that is too wide for the box
+        canvas.draw_frame(frame, &chars);
+        for y in dividers {
+            canvas.draw_divider(frame, y, &chars);
         }
-
-        // Bottom border
-        canvas.set_char(x, cy, chars.bottom_left);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, cy, chars.bottom_right);
     }
 
     /// Draw a namespace enclosure frame (double-line box with title)
     fn draw_namespace(&self, canvas: &mut AsciiCanvas, ns: &PositionedNamespace) {
         let chars = BoxChars::double(self.charset);
-        let x = ns.x;
-        let y = ns.y;
-        let w = ns.width;
-        let h = ns.height;
-
-        // Borders
-        canvas.set_char(x, y, chars.top_left);
-        canvas.draw_horizontal_line(x + 1, y, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, y, chars.top_right);
-        for row in y + 1..y + h - 1 {
-            canvas.set_char(x, row, chars.vertical);
-            canvas.set_char(x + w - 1, row, chars.vertical);
-        }
-        canvas.set_char(x, y + h - 1, chars.bottom_left);
-        canvas.draw_horizontal_line(x + 1, y + h - 1, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, y + h - 1, chars.bottom_right);
+        canvas.draw_frame(Rect::new(ns.x, ns.y, ns.width, ns.height), &chars);
 
         // Title on the top border
         let title = format!(" {} ", ns.name);
-        canvas.draw_text(x + 2, y, &title);
+        canvas.draw_text(ns.x + 2, ns.y, &title);
     }
 
     /// Draw a note box with an optional dashed connector to its class
     fn draw_note(&self, canvas: &mut AsciiCanvas, note: &PositionedNote) {
         let chars = BoxChars::rectangle(self.charset);
-        let x = note.x;
-        let y = note.y;
-        let w = note.width;
-        let h = note.height;
-
-        canvas.set_char(x, y, chars.top_left);
-        canvas.draw_horizontal_line(x + 1, y, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, y, chars.top_right);
+        let frame = Rect::new(note.x, note.y, note.width, note.height);
+        canvas.clear_inside(frame);
         for (i, line) in note.lines.iter().enumerate() {
-            let row = y + 1 + i;
-            canvas.set_char(x, row, chars.vertical);
-            canvas.draw_horizontal_line(x + 1, row, w - 2, ' ');
-            canvas.draw_text(x + 2, row, line);
-            canvas.set_char(x + w - 1, row, chars.vertical);
+            canvas.draw_text(note.x + 2, note.y + 1 + i, line);
         }
-        canvas.set_char(x, y + h - 1, chars.bottom_left);
-        canvas.draw_horizontal_line(x + 1, y + h - 1, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, y + h - 1, chars.bottom_right);
+        // The border covers text that is too wide for the box
+        canvas.draw_frame(frame, &chars);
     }
 
     fn draw_note_connector(&self, canvas: &mut AsciiCanvas, note: &PositionedNote) {
@@ -727,8 +662,13 @@ impl ClassRenderer {
         let obstacles: Vec<Rect> = layout
             .classes
             .iter()
-            .map(|c| (c.x, c.y, c.width, c.height))
-            .chain(layout.notes.iter().map(|n| (n.x, n.y, n.width, n.height)))
+            .map(|c| Rect::new(c.x, c.y, c.width, c.height))
+            .chain(
+                layout
+                    .notes
+                    .iter()
+                    .map(|n| Rect::new(n.x, n.y, n.width, n.height)),
+            )
             .collect();
 
         let needs_route: Vec<bool> = layout

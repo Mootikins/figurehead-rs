@@ -6,7 +6,9 @@
 
 use super::database::{NotePosition, StateDatabase, StateKind, START_TERMINAL};
 use super::layout::{Orientation, PositionedTransition, StateLayoutAlgorithm, StateLayoutResult};
-use crate::core::{wrap_label, AsciiCanvas, CharacterSet, Database, NodeShape, Renderer};
+use crate::core::{
+    wrap_label, AsciiCanvas, BoxChars, CharacterSet, Database, NodeShape, Rect, Renderer,
+};
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, span, trace, warn, Level};
@@ -23,49 +25,6 @@ struct NotePlan {
     target: Option<String>,
     position: NotePosition,
 }
-
-/// Box drawing characters
-struct BoxChars {
-    top_left: char,
-    top_right: char,
-    bottom_left: char,
-    bottom_right: char,
-    horizontal: char,
-    vertical: char,
-    tee_left: char,
-    tee_right: char,
-}
-
-impl BoxChars {
-    fn unicode() -> Self {
-        Self {
-            top_left: '┌',
-            top_right: '┐',
-            bottom_left: '└',
-            bottom_right: '┘',
-            horizontal: '─',
-            vertical: '│',
-            tee_left: '├',
-            tee_right: '┤',
-        }
-    }
-
-    fn ascii() -> Self {
-        Self {
-            top_left: '+',
-            top_right: '+',
-            bottom_left: '+',
-            bottom_right: '+',
-            horizontal: '-',
-            vertical: '|',
-            tee_left: '+',
-            tee_right: '+',
-        }
-    }
-}
-
-/// State rectangle: (x, y, width, height)
-type Rect = (usize, usize, usize, usize);
 
 /// State diagram renderer
 pub struct StateRenderer {
@@ -137,93 +96,30 @@ impl StateRenderer {
         }
     }
 
-    /// Draw the border of a box
-    fn draw_box_border(
-        &self,
-        canvas: &mut AsciiCanvas,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-    ) {
-        let chars = self.box_chars();
-
-        // Top border
-        canvas.set_char(x, y, chars.top_left);
-        for i in 1..width - 1 {
-            canvas.set_char(x + i, y, chars.horizontal);
-        }
-        canvas.set_char(x + width - 1, y, chars.top_right);
-
-        // Sides
-        for row in 1..height - 1 {
-            canvas.set_char(x, y + row, chars.vertical);
-            canvas.set_char(x + width - 1, y + row, chars.vertical);
-        }
-
-        // Bottom border
-        canvas.set_char(x, y + height - 1, chars.bottom_left);
-        for i in 1..width - 1 {
-            canvas.set_char(x + i, y + height - 1, chars.horizontal);
-        }
-        canvas.set_char(x + width - 1, y + height - 1, chars.bottom_right);
-    }
-
-    /// Draw a state box
-    fn draw_state_box(
-        &self,
-        canvas: &mut AsciiCanvas,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-        label: &str,
-    ) {
-        self.draw_box_border(canvas, x, y, width, height);
-
-        // Center label
-        let center_x = x + width / 2;
-        let center_y = y + height / 2;
-        canvas.draw_text_centered(center_x, center_y, label);
-    }
-
     /// Draw a composite state: enclosing box with a title bar and the
     /// pre-rendered child sub-diagram inside
-    fn draw_composite(
-        &self,
-        canvas: &mut AsciiCanvas,
-        x: usize,
-        y: usize,
-        width: usize,
-        height: usize,
-        title: &str,
-        body: &[String],
-    ) {
+    fn draw_composite(&self, canvas: &mut AsciiCanvas, rect: Rect, title: &str, body: &[String]) {
         let chars = self.box_chars();
-        self.draw_box_border(canvas, x, y, width, height);
+        canvas.draw_frame(rect, &chars);
 
         // Title row
-        canvas.draw_text_centered(x + width / 2, y + 1, title);
+        canvas.draw_text_centered(rect.cx(), rect.y + 1, title);
 
         if body.is_empty() {
             return;
         }
 
         // Separator row below the title
-        canvas.set_char(x, y + 2, chars.tee_left);
-        for i in 1..width - 1 {
-            canvas.set_char(x + i, y + 2, chars.horizontal);
-        }
-        canvas.set_char(x + width - 1, y + 2, chars.tee_right);
+        canvas.draw_divider(rect, rect.y + 2, &chars);
 
         // Blit the child sub-diagram centered inside the box
         let body_width = body.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-        let inner_width = width.saturating_sub(2);
-        let x_offset = x + 1 + inner_width.saturating_sub(body_width) / 2;
+        let inner_width = rect.w.saturating_sub(2);
+        let x_offset = rect.x + 1 + inner_width.saturating_sub(body_width) / 2;
         for (row, line) in body.iter().enumerate() {
             for (col, c) in line.chars().enumerate() {
                 if c != ' ' {
-                    canvas.set_char(x_offset + col, y + 3 + row, c);
+                    canvas.set_char(x_offset + col, rect.y + 3 + row, c);
                 }
             }
         }
@@ -526,7 +422,7 @@ impl StateRenderer {
     /// Draw a self-loop above the box (used in horizontal layouts where the
     /// right side is occupied by outgoing edges)
     fn draw_self_loop_top(&self, canvas: &mut AsciiCanvas, rect: Rect, label: Option<&str>) {
-        let (x, y, w, _h) = rect;
+        let Rect { x, y, w, .. } = rect;
         if y < 2 {
             return;
         }
@@ -657,8 +553,8 @@ impl StateRenderer {
         label: Option<&str>,
         obstacles: &[Rect],
     ) {
-        let (fx, fy, fw, fh) = from_rect;
-        let (tx, ty, tw, th) = to_rect;
+        let (fx, fy, fw, fh) = (from_rect.x, from_rect.y, from_rect.w, from_rect.h);
+        let (tx, ty, tw, th) = (to_rect.x, to_rect.y, to_rect.w, to_rect.h);
         // Bias exits right-of-center and entries left-of-center so an exit
         // and an entry on the same state never share a column
         let fcx = (fx + fw / 2 + 1).min(fx + fw.saturating_sub(1));
@@ -770,7 +666,7 @@ impl StateRenderer {
 
     /// Draw a self-loop (A --> A) as a small loop on the right side of the box
     fn draw_self_loop(&self, canvas: &mut AsciiCanvas, rect: Rect, label: Option<&str>) {
-        let (x, y, w, h) = rect;
+        let Rect { x, y, w, h } = rect;
         let cy = y + h / 2;
         let top = cy.saturating_sub(1);
         let right = x + w;
@@ -809,8 +705,8 @@ impl StateRenderer {
         label: Option<&str>,
         obstacles: &[Rect],
     ) {
-        let (fx, fy, fw, fh) = from_rect;
-        let (tx, ty, tw, th) = to_rect;
+        let (fx, fy, fw, fh) = (from_rect.x, from_rect.y, from_rect.w, from_rect.h);
+        let (tx, ty, tw, th) = (to_rect.x, to_rect.y, to_rect.w, to_rect.h);
         let sy = fy + fh / 2;
         let ty_c = ty + th / 2;
 
@@ -934,7 +830,7 @@ impl StateRenderer {
         exclude: &[Rect],
     ) -> bool {
         obstacles.iter().any(|rect| {
-            let (x, y, w, h) = *rect;
+            let Rect { x, y, w, h } = *rect;
             if exclude.contains(rect) {
                 return false;
             }
@@ -946,7 +842,7 @@ impl StateRenderer {
     /// at `col`
     fn col_blocked(obstacles: &[Rect], col: usize, y_start: usize, y_end: usize) -> bool {
         obstacles.iter().any(|rect| {
-            let (x, y, w, h) = *rect;
+            let Rect { x, y, w, h } = *rect;
             col >= x && col < x + w && y < y_end && y + h > y_start
         })
     }
@@ -1169,28 +1065,20 @@ impl StateRenderer {
 
     /// Draw a note box with dashed borders
     fn draw_note_box(&self, canvas: &mut AsciiCanvas, x: usize, y: usize, plan: &NotePlan) {
-        let (corner_tl, corner_tr, corner_bl, corner_br, h, v) = if self.is_unicode() {
-            ('┌', '┐', '└', '┘', '┄', '┆')
+        let (horizontal, vertical) = if self.is_unicode() {
+            ('┄', '┆')
         } else {
-            ('+', '+', '+', '+', '.', ':')
+            ('.', ':')
         };
-        let w = plan.width;
-        canvas.set_char(x, y, corner_tl);
-        canvas.set_char(x + w - 1, y, corner_tr);
-        canvas.set_char(x, y + plan.height - 1, corner_bl);
-        canvas.set_char(x + w - 1, y + plan.height - 1, corner_br);
-        for i in 1..w - 1 {
-            canvas.set_char(x + i, y, h);
-            canvas.set_char(x + i, y + plan.height - 1, h);
-        }
-        for row in 1..plan.height - 1 {
-            canvas.set_char(x, y + row, v);
-            canvas.set_char(x + w - 1, y + row, v);
-            // Clear the interior so notes never show through underlying art
-            for col in 1..w - 1 {
-                canvas.set_char(x + col, y + row, ' ');
-            }
-        }
+        let chars = BoxChars {
+            horizontal,
+            vertical,
+            ..self.box_chars()
+        };
+        let frame = Rect::new(x, y, plan.width, plan.height);
+        canvas.draw_frame(frame, &chars);
+        // Clear the interior so notes never show through underlying art
+        canvas.clear_inside(frame);
         for (i, line) in plan.lines.iter().enumerate() {
             canvas.draw_text(x + 2, y + 1 + i, line);
         }
@@ -1208,9 +1096,7 @@ impl StateRenderer {
     ) {
         let dash = if self.is_unicode() { '┄' } else { '.' };
         for x in x_start..x_end {
-            let inside_box = obstacles
-                .iter()
-                .any(|&(bx, by, bw, bh)| x >= bx && x < bx + bw && y >= by && y < by + bh);
+            let inside_box = obstacles.iter().any(|r| r.contains_point(x, y));
             if !inside_box && canvas.get_char(x, y) == ' ' {
                 canvas.set_char(x, y, dash);
             }
@@ -1236,24 +1122,24 @@ impl StateRenderer {
         for plan in notes {
             match (&plan.target, plan.position) {
                 (Some(target), NotePosition::LeftOf) => {
-                    let Some(&(tx, ty, _tw, th)) = rects.get(target.as_str()) else {
+                    let Some(target) = rects.get(target.as_str()) else {
                         continue;
                     };
-                    let cy = ty + th / 2;
+                    let cy = target.cy();
                     let y = cy.saturating_sub(plan.height / 2).max(left_bottom);
                     let x = left_margin.saturating_sub(2 + plan.width);
                     self.draw_note_box(canvas, x, y, plan);
-                    self.draw_dashed_connector(canvas, x + plan.width, tx, cy, obstacles);
+                    self.draw_dashed_connector(canvas, x + plan.width, target.x, cy, obstacles);
                     left_bottom = y + plan.height + 1;
                 }
                 (Some(target), NotePosition::RightOf) => {
-                    let Some(&(tx, ty, tw, th)) = rects.get(target.as_str()) else {
+                    let Some(target) = rects.get(target.as_str()) else {
                         continue;
                     };
-                    let cy = ty + th / 2;
+                    let cy = target.cy();
                     let y = cy.saturating_sub(plan.height / 2).max(right_bottom);
                     self.draw_note_box(canvas, right_base, y, plan);
-                    self.draw_dashed_connector(canvas, tx + tw, right_base, cy, obstacles);
+                    self.draw_dashed_connector(canvas, target.right(), right_base, cy, obstacles);
                     right_bottom = y + plan.height + 1;
                 }
                 _ => {
@@ -1300,7 +1186,7 @@ impl StateRenderer {
         let mut all_rects: Vec<Rect> = Vec::new();
         let mut rank_of: HashMap<&str, usize> = HashMap::new();
         for state in &layout.states {
-            let rect = (state.x, state.y, state.width, state.height);
+            let rect = Rect::new(state.x, state.y, state.width, state.height);
             rects.insert(&state.id, rect);
             all_rects.push(rect);
             rank_of.insert(&state.id, state.rank);
@@ -1397,6 +1283,7 @@ impl StateRenderer {
 
         // Draw states
         for state in &layout.states {
+            let rect = Rect::new(state.x, state.y, state.width, state.height);
             match db.kind_of(&state.id) {
                 StateKind::Choice => {
                     self.draw_choice(&mut canvas, state.x, state.y, state.width);
@@ -1409,15 +1296,7 @@ impl StateRenderer {
                         .get(&state.id)
                         .map(|v| v.as_slice())
                         .unwrap_or(&[]);
-                    self.draw_composite(
-                        &mut canvas,
-                        state.x,
-                        state.y,
-                        state.width,
-                        state.height,
-                        &state.label,
-                        body,
-                    );
+                    self.draw_composite(&mut canvas, rect, &state.label, body);
                 }
                 StateKind::Normal => match state.shape {
                     NodeShape::Terminal => {
@@ -1426,14 +1305,8 @@ impl StateRenderer {
                         self.draw_terminal(&mut canvas, state.x, state.y, state.width, is_start);
                     }
                     _ => {
-                        self.draw_state_box(
-                            &mut canvas,
-                            state.x,
-                            state.y,
-                            state.width,
-                            state.height,
-                            &state.label,
-                        );
+                        canvas.draw_frame(rect, &self.box_chars());
+                        canvas.draw_text_centered(rect.cx(), rect.cy(), &state.label);
                     }
                 },
             }

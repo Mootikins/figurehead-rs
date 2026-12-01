@@ -6,7 +6,7 @@
 //! into rows, and tracks the rectangle of every aliased element/boundary so
 //! the renderer can route relationship arrows afterwards.
 
-use crate::core::{AsciiCanvas, BoxChars};
+use crate::core::{AsciiCanvas, BoxChars, Rect};
 
 /// Maximum elements per row inside a boundary (mermaid default is 4)
 pub const SHAPES_PER_ROW: usize = 4;
@@ -14,45 +14,6 @@ pub const SHAPES_PER_ROW: usize = 4;
 pub const H_GAP: usize = 4;
 /// Vertical gap between rows (leaves room for arrows and labels)
 pub const V_GAP: usize = 2;
-
-/// A rectangle in canvas coordinates (top-left origin, inclusive width/height)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rect {
-    pub x: usize,
-    pub y: usize,
-    pub w: usize,
-    pub h: usize,
-}
-
-impl Rect {
-    /// Column just past the right border
-    pub fn right(&self) -> usize {
-        self.x + self.w
-    }
-
-    /// Row just past the bottom border
-    pub fn bottom(&self) -> usize {
-        self.y + self.h
-    }
-
-    /// Horizontal center column
-    pub fn cx(&self) -> usize {
-        self.x + self.w / 2
-    }
-
-    /// Vertical center row
-    pub fn cy(&self) -> usize {
-        self.y + self.h / 2
-    }
-
-    /// True if `other` is entirely inside this rect
-    pub fn contains(&self, other: &Rect) -> bool {
-        other.x >= self.x
-            && other.y >= self.y
-            && other.right() <= self.right()
-            && other.bottom() <= self.bottom()
-    }
-}
 
 /// A rendered rectangular block of text plus the rects of aliased items
 /// inside it (coordinates relative to the block's top-left corner).
@@ -266,28 +227,6 @@ mod tests {
         let mut b = Block::from_lines(lines);
         b.rects.push((alias.to_string(), Rect { x: 0, y: 0, w, h }));
         b
-    }
-
-    #[test]
-    fn rect_geometry() {
-        let r = Rect {
-            x: 2,
-            y: 3,
-            w: 10,
-            h: 4,
-        };
-        assert_eq!(r.right(), 12);
-        assert_eq!(r.bottom(), 7);
-        assert_eq!(r.cx(), 7);
-        assert_eq!(r.cy(), 5);
-        let inner = Rect {
-            x: 3,
-            y: 4,
-            w: 2,
-            h: 2,
-        };
-        assert!(r.contains(&inner));
-        assert!(!inner.contains(&r));
     }
 
     #[test]

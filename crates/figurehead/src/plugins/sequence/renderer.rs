@@ -12,7 +12,7 @@ use super::layout::{
     PositionedFrame, PositionedGroupBox, PositionedNote, PositionedParticipant,
     SequenceLayoutAlgorithm,
 };
-use crate::core::{AsciiCanvas, CharacterSet};
+use crate::core::{AsciiCanvas, BoxChars, CharacterSet, Rect};
 
 /// Sequence diagram renderer
 pub struct SequenceRenderer {
@@ -32,6 +32,14 @@ impl SequenceRenderer {
 
     fn is_unicode(&self) -> bool {
         !self.style.is_ascii()
+    }
+
+    fn box_chars(&self) -> BoxChars {
+        if self.is_unicode() {
+            BoxChars::unicode()
+        } else {
+            BoxChars::ascii()
+        }
     }
 
     /// Draw a horizontal line with style options
@@ -88,43 +96,16 @@ impl SequenceRenderer {
 
         // Draw box around label
         let left = x.saturating_sub(width / 2);
-        let right = left + width - 1;
-
+        let frame = Rect::new(left, y, width, 3);
         if clear {
-            for row in y..=y + 2 {
-                for col in left..=right {
-                    canvas.set_char(col, row, ' ');
-                }
-            }
+            canvas.clear_inside(frame);
         }
-
-        let (tl, tr, bl, br) = if unicode {
-            match kind {
-                ParticipantKind::Participant => ('┌', '┐', '└', '┘'),
-                ParticipantKind::Actor => ('╭', '╮', '╰', '╯'),
-            }
+        let chars = if unicode && kind == ParticipantKind::Actor {
+            BoxChars::rounded(CharacterSet::Unicode)
         } else {
-            ('+', '+', '+', '+')
+            self.box_chars()
         };
-        let (h, v) = if unicode { ('─', '│') } else { ('-', '|') };
-
-        // Top border
-        canvas.set_char(left, y, tl);
-        for i in (left + 1)..right {
-            canvas.set_char(i, y, h);
-        }
-        canvas.set_char(right, y, tr);
-
-        // Sides and label
-        canvas.set_char(left, y + 1, v);
-        canvas.set_char(right, y + 1, v);
-
-        // Bottom border
-        canvas.set_char(left, y + 2, bl);
-        for i in (left + 1)..right {
-            canvas.set_char(i, y + 2, h);
-        }
-        canvas.set_char(right, y + 2, br);
+        canvas.draw_frame(frame, &chars);
 
         // Center the label (actors get a stick-figure glyph in unicode)
         if unicode && kind == ParticipantKind::Actor {
@@ -287,21 +268,11 @@ impl SequenceRenderer {
 
     /// Draw a labeled block frame (loop/alt/opt/...)
     fn draw_frame(&self, canvas: &mut AsciiCanvas, frame: &PositionedFrame) {
-        let unicode = self.is_unicode();
-        let (tl, tr, bl, br, h, v) = if unicode {
-            ('┌', '┐', '└', '┘', '─', '│')
-        } else {
-            ('+', '+', '+', '+', '-', '|')
-        };
-        let dash = if unicode { '╌' } else { '-' };
-        let (div_l, div_r) = if unicode { ('├', '┤') } else { ('+', '+') };
-
-        // Top border with embedded label
-        canvas.set_char(frame.x1, frame.y1, tl);
-        for x in (frame.x1 + 1)..frame.x2 {
-            canvas.set_char(x, frame.y1, h);
-        }
-        canvas.set_char(frame.x2, frame.y1, tr);
+        let chars = self.box_chars();
+        // `x2` and `y2` are inside the frame
+        let (w, h) = (frame.x2 + 1 - frame.x1, frame.y2 + 1 - frame.y1);
+        let rect = Rect::new(frame.x1, frame.y1, w, h);
+        canvas.draw_frame(rect, &chars);
         let mut header = String::new();
         if !frame.keyword.is_empty() {
             header.push_str(frame.keyword);
@@ -316,97 +287,34 @@ impl SequenceRenderer {
             canvas.draw_text(frame.x1 + 2, frame.y1, &format!(" {} ", header));
         }
 
-        // Sides
-        for y in (frame.y1 + 1)..frame.y2 {
-            canvas.set_char(frame.x1, y, v);
-            canvas.set_char(frame.x2, y, v);
-        }
-
-        // Dividers
-        for (y, label) in &frame.dividers {
-            canvas.set_char(frame.x1, *y, div_l);
-            for x in (frame.x1 + 1)..frame.x2 {
-                canvas.set_char(x, *y, dash);
-            }
-            canvas.set_char(frame.x2, *y, div_r);
+        let divider_chars = BoxChars {
+            horizontal: if self.is_unicode() { '╌' } else { '-' },
+            ..chars
+        };
+        // The divider of an empty last section is on the bottom border: skip it
+        for (y, label) in frame.dividers.iter().filter(|(y, _)| *y < frame.y2) {
+            canvas.draw_divider(rect, *y, &divider_chars);
             if !label.is_empty() {
                 canvas.draw_text(frame.x1 + 2, *y, &format!(" {} ", label));
             }
         }
-
-        // Bottom border
-        canvas.set_char(frame.x1, frame.y2, bl);
-        for x in (frame.x1 + 1)..frame.x2 {
-            canvas.set_char(x, frame.y2, h);
-        }
-        canvas.set_char(frame.x2, frame.y2, br);
     }
 
     /// Draw a note box
     fn draw_note(&self, canvas: &mut AsciiCanvas, note: &PositionedNote) {
-        let unicode = self.is_unicode();
-        let (tl, tr, bl, br, h, v) = if unicode {
-            ('┌', '┐', '└', '┘', '─', '│')
-        } else {
-            ('+', '+', '+', '+', '-', '|')
-        };
-        let x2 = note.x + note.width - 1;
-        let y2 = note.y + note.lines.len() + 1;
-
+        let frame = Rect::new(note.x, note.y, note.width, note.lines.len() + 2);
         // Clear the interior so lifelines don't show through
-        for y in note.y..=y2 {
-            for x in note.x..=x2 {
-                canvas.set_char(x, y, ' ');
-            }
-        }
-
-        canvas.set_char(note.x, note.y, tl);
-        for x in (note.x + 1)..x2 {
-            canvas.set_char(x, note.y, h);
-        }
-        canvas.set_char(x2, note.y, tr);
-
+        canvas.clear_inside(frame);
+        canvas.draw_frame(frame, &self.box_chars());
         for (i, line) in note.lines.iter().enumerate() {
-            let y = note.y + 1 + i;
-            canvas.set_char(note.x, y, v);
-            canvas.set_char(x2, y, v);
-            let center = note.x + note.width / 2;
-            canvas.draw_text_centered(center, y, line);
+            canvas.draw_text_centered(frame.cx(), note.y + 1 + i, line);
         }
-
-        canvas.set_char(note.x, y2, bl);
-        for x in (note.x + 1)..x2 {
-            canvas.set_char(x, y2, h);
-        }
-        canvas.set_char(x2, y2, br);
     }
 
     /// Draw a participant grouping box
     fn draw_group_box(&self, canvas: &mut AsciiCanvas, gbox: &PositionedGroupBox) {
-        let unicode = self.is_unicode();
-        let (tl, tr, bl, br, h, v) = if unicode {
-            ('┌', '┐', '└', '┘', '─', '│')
-        } else {
-            ('+', '+', '+', '+', '-', '|')
-        };
-
-        canvas.set_char(gbox.x1, gbox.y1, tl);
-        for x in (gbox.x1 + 1)..gbox.x2 {
-            canvas.set_char(x, gbox.y1, h);
-        }
-        canvas.set_char(gbox.x2, gbox.y1, tr);
-
-        for y in (gbox.y1 + 1)..gbox.y2 {
-            canvas.set_char(gbox.x1, y, v);
-            canvas.set_char(gbox.x2, y, v);
-        }
-
-        canvas.set_char(gbox.x1, gbox.y2, bl);
-        for x in (gbox.x1 + 1)..gbox.x2 {
-            canvas.set_char(x, gbox.y2, h);
-        }
-        canvas.set_char(gbox.x2, gbox.y2, br);
-
+        let (w, h) = (gbox.x2 + 1 - gbox.x1, gbox.y2 + 1 - gbox.y1);
+        canvas.draw_frame(Rect::new(gbox.x1, gbox.y1, w, h), &self.box_chars());
         if !gbox.label.is_empty() {
             let center = (gbox.x1 + gbox.x2) / 2;
             canvas.draw_text_centered(center, gbox.y1, &format!(" {} ", gbox.label));

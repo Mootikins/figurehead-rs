@@ -20,7 +20,7 @@
 
 use super::layout::{Band, TimelineLayout};
 use crate::core::{
-    truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, LineChars, RenderConfig,
+    truncate_to_width, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect, RenderConfig,
 };
 use tracing::{debug, span, trace, Level};
 use unicode_width::UnicodeWidthStr;
@@ -129,15 +129,9 @@ fn draw_box(
     center: bool,
 ) -> usize {
     let inner = width.saturating_sub(2);
-    // Top border
-    canvas.set_char(x, y, chars.top_left);
-    canvas.draw_horizontal_line(x + 1, y, inner, chars.horizontal);
-    canvas.set_char(x + width - 1, y, chars.top_right);
-    // Content
-    let mut cy = y + 1;
-    for line in lines {
-        canvas.set_char(x, cy, chars.vertical);
-        canvas.set_char(x + width - 1, cy, chars.vertical);
+    let frame = Rect::new(x, y, width, lines.len() + 2);
+    canvas.draw_frame(frame, chars);
+    for (cy, line) in (y + 1..).zip(lines) {
         let line_width = UnicodeWidthStr::width(line.as_str());
         let offset = if center {
             1 + inner.saturating_sub(line_width) / 2
@@ -145,13 +139,8 @@ fn draw_box(
             2
         };
         canvas.draw_text(x + offset, cy, line);
-        cy += 1;
     }
-    // Bottom border
-    canvas.set_char(x, cy, chars.bottom_left);
-    canvas.draw_horizontal_line(x + 1, cy, inner, chars.horizontal);
-    canvas.set_char(x + width - 1, cy, chars.bottom_right);
-    cy + 1
+    frame.bottom()
 }
 
 #[cfg(test)]

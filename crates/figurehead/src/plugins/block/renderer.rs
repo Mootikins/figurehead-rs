@@ -7,7 +7,7 @@
 
 use super::database::{ArrowDir, ArrowHead, BlockDiagram, BlockShape};
 use super::layout::{BlockLayout, PlacedBlock};
-use crate::core::{wrap_label, AsciiCanvas, BoxChars, CharacterSet, LineChars, RenderConfig};
+use crate::core::{wrap_label, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect, RenderConfig};
 use tracing::{debug, span, warn, Level};
 use unicode_width::UnicodeWidthStr;
 
@@ -66,7 +66,7 @@ impl BlockRenderer {
     /// Draw a composite frame (double-line box, optional embedded title)
     fn draw_composite(&self, canvas: &mut AsciiCanvas, p: &PlacedBlock, label: &str) {
         let chars = BoxChars::double(self.style);
-        draw_frame(canvas, p.x, p.y, p.w, p.h, &FrameChars::from_box(&chars));
+        canvas.draw_frame(Rect::new(p.x, p.y, p.w, p.h), &chars);
         let title = label.trim();
         if !title.is_empty() && p.w > UnicodeWidthStr::width(title) + 4 {
             let text = format!(" {title} ");
@@ -188,16 +188,7 @@ impl BlockRenderer {
             }
             BlockShape::Cylinder if p.h >= 4 => {
                 // Divider under the top border suggests a database lid
-                let (l, m, r) = if ascii {
-                    ('+', '-', '+')
-                } else {
-                    ('├', '─', '┤')
-                };
-                canvas.set_char(p.x, p.y + 1, l);
-                for i in 1..p.w - 1 {
-                    canvas.set_char(p.x + i, p.y + 1, m);
-                }
-                canvas.set_char(p.x + p.w - 1, p.y + 1, r);
+                canvas.draw_divider(Rect::new(p.x, p.y, p.w, p.h), p.y + 1, &rect);
             }
             _ => {}
         }

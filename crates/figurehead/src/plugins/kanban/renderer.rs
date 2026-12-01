@@ -16,7 +16,7 @@
 //! rule. The character set (ascii vs unicode) comes from [`RenderConfig`].
 
 use super::layout::{KanbanColumnLayout, KanbanLayout};
-use crate::core::{AsciiCanvas, BoxChars, RenderConfig};
+use crate::core::{AsciiCanvas, BoxChars, Rect, RenderConfig};
 use tracing::{debug, span, trace, Level};
 use unicode_width::UnicodeWidthStr;
 
@@ -76,16 +76,8 @@ impl KanbanRenderer {
         trace!(x, "Rendering kanban column");
 
         // Outer frame
-        canvas.set_char(x, y, outer.top_left);
-        canvas.draw_horizontal_line(x + 1, y, width - 2, outer.horizontal);
-        canvas.set_char(x + width - 1, y, outer.top_right);
-        for row in y + 1..y + height - 1 {
-            canvas.set_char(x, row, outer.vertical);
-            canvas.set_char(x + width - 1, row, outer.vertical);
-        }
-        canvas.set_char(x, y + height - 1, outer.bottom_left);
-        canvas.draw_horizontal_line(x + 1, y + height - 1, width - 2, outer.horizontal);
-        canvas.set_char(x + width - 1, y + height - 1, outer.bottom_right);
+        let frame = Rect::new(x, y, width, height);
+        canvas.draw_frame(frame, &outer);
 
         // Title (centered)
         let mut cy = y + 1;
@@ -97,44 +89,30 @@ impl KanbanRenderer {
         }
 
         // Header separator
-        canvas.set_char(x, cy, outer.t_right);
-        canvas.draw_horizontal_line(x + 1, cy, width - 2, outer.horizontal);
-        canvas.set_char(x + width - 1, cy, outer.t_left);
+        canvas.draw_divider(frame, cy, &outer);
         cy += 1;
 
         // Cards
         let card_x = x + 2;
         let card_width = width - 4;
         for card in &column.cards {
-            // Card top border
-            canvas.set_char(card_x, cy, card_chars.top_left);
-            canvas.draw_horizontal_line(card_x + 1, cy, card_width - 2, card_chars.horizontal);
-            canvas.set_char(card_x + card_width - 1, cy, card_chars.top_right);
+            let card_frame = Rect::new(card_x, cy, card_width, card.height());
+            canvas.draw_frame(card_frame, &card_chars);
             cy += 1;
             // Body text
             for line in &card.text_lines {
-                canvas.set_char(card_x, cy, card_chars.vertical);
-                canvas.set_char(card_x + card_width - 1, cy, card_chars.vertical);
                 canvas.draw_text(card_x + 2, cy, line);
                 cy += 1;
             }
             // Metadata footer
             if !card.meta_lines.is_empty() {
-                canvas.set_char(card_x, cy, card_chars.t_right);
-                canvas.draw_horizontal_line(card_x + 1, cy, card_width - 2, card_chars.horizontal);
-                canvas.set_char(card_x + card_width - 1, cy, card_chars.t_left);
+                canvas.draw_divider(card_frame, cy, &card_chars);
                 cy += 1;
                 for line in &card.meta_lines {
-                    canvas.set_char(card_x, cy, card_chars.vertical);
-                    canvas.set_char(card_x + card_width - 1, cy, card_chars.vertical);
                     canvas.draw_text(card_x + 2, cy, line);
                     cy += 1;
                 }
             }
-            // Card bottom border
-            canvas.set_char(card_x, cy, card_chars.bottom_left);
-            canvas.draw_horizontal_line(card_x + 1, cy, card_width - 2, card_chars.horizontal);
-            canvas.set_char(card_x + card_width - 1, cy, card_chars.bottom_right);
             cy += 1;
         }
     }

@@ -76,7 +76,7 @@ impl TreemapRenderer {
             return;
         }
 
-        draw_box(canvas, r, chars);
+        canvas.draw_frame(r, chars);
         let interior_w = r.w - 2;
         match region.kind {
             RegionKind::Section => {
@@ -119,20 +119,6 @@ impl TreemapRenderer {
             _ => "…",
         }
     }
-}
-
-/// Draw a rectangular border
-fn draw_box(canvas: &mut AsciiCanvas, r: super::layout::Rect, chars: &BoxChars) {
-    let right = r.x + r.w - 1;
-    let bottom = r.y + r.h - 1;
-    canvas.draw_horizontal_line(r.x + 1, r.y, r.w.saturating_sub(2), chars.horizontal);
-    canvas.draw_horizontal_line(r.x + 1, bottom, r.w.saturating_sub(2), chars.horizontal);
-    canvas.draw_vertical_line(r.x, r.y + 1, r.h.saturating_sub(2), chars.vertical);
-    canvas.draw_vertical_line(right, r.y + 1, r.h.saturating_sub(2), chars.vertical);
-    canvas.set_char(r.x, r.y, chars.top_left);
-    canvas.set_char(right, r.y, chars.top_right);
-    canvas.set_char(r.x, bottom, chars.bottom_left);
-    canvas.set_char(right, bottom, chars.bottom_right);
 }
 
 #[cfg(test)]

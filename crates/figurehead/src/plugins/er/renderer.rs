@@ -8,7 +8,7 @@ use tracing::{span, Level};
 use unicode_width::UnicodeWidthStr;
 
 use super::layout::{ErLayoutResult, JunctionSide, PlacedEdge, PlacedEntity};
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet};
+use crate::core::{AsciiCanvas, BoxChars, CharacterSet, Rect};
 
 /// Line drawing characters for relationship edges
 struct EdgeChars {
@@ -98,54 +98,23 @@ impl ErRenderer {
 
     fn draw_entity(&self, canvas: &mut AsciiCanvas, entity: &PlacedEntity) {
         let chars = BoxChars::rectangle(self.style);
-        let x = entity.x;
-        let w = entity.width;
-        let mut cy = entity.y;
-
-        // Top border
-        canvas.set_char(x, cy, chars.top_left);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, cy, chars.top_right);
-        cy += 1;
+        let frame = Rect::new(entity.x, entity.y, entity.width, entity.height);
+        let (x, y) = (entity.x, entity.y);
+        canvas.clear_inside(frame);
 
         // Name header (centered)
-        canvas.set_char(x, cy, chars.vertical);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
         let name_w = UnicodeWidthStr::width(entity.display.as_str());
-        let pad = (w - 2).saturating_sub(name_w) / 2;
-        canvas.draw_text(x + 1 + pad, cy, &entity.display);
-        canvas.set_char(x + w - 1, cy, chars.vertical);
-        cy += 1;
+        let pad = (entity.width - 2).saturating_sub(name_w) / 2;
+        canvas.draw_text(x + 1 + pad, y + 1, &entity.display);
+        for (i, row) in entity.attr_rows.iter().enumerate() {
+            canvas.draw_text(x + 2, y + 3 + i, row);
+        }
 
-        // Attribute rows
+        // The border covers text that is too wide for the box
+        canvas.draw_frame(frame, &chars);
         if !entity.attr_rows.is_empty() {
-            canvas.set_char(x, cy, chars.t_right);
-            canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-            canvas.set_char(x + w - 1, cy, chars.t_left);
-            cy += 1;
-
-            for row in &entity.attr_rows {
-                canvas.set_char(x, cy, chars.vertical);
-                canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
-                canvas.draw_text(x + 2, cy, row);
-                canvas.set_char(x + w - 1, cy, chars.vertical);
-                cy += 1;
-            }
+            canvas.draw_divider(frame, y + 2, &chars);
         }
-
-        // Filler rows if layout stretched the box (e.g. for edge ports)
-        let bottom = entity.y + entity.height - 1;
-        while cy < bottom {
-            canvas.set_char(x, cy, chars.vertical);
-            canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
-            canvas.set_char(x + w - 1, cy, chars.vertical);
-            cy += 1;
-        }
-
-        // Bottom border
-        canvas.set_char(x, cy, chars.bottom_left);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, cy, chars.bottom_right);
     }
 
     fn draw_edge_line(&self, canvas: &mut AsciiCanvas, edge: &PlacedEdge) {

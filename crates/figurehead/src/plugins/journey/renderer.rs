@@ -19,7 +19,7 @@
 //! ```
 
 use super::database::{JourneyDatabase, JourneySection, JourneyTask};
-use crate::core::{wrap_label, AsciiCanvas, BoxChars, CharacterSet};
+use crate::core::{wrap_label, AsciiCanvas, BoxChars, CharacterSet, Rect};
 use anyhow::Result;
 use tracing::{info, span, trace, Level};
 use unicode_width::UnicodeWidthStr;
@@ -182,15 +182,7 @@ impl JourneyRenderer {
         let chars = BoxChars::rectangle(self.style);
         trace!(label = ?lane.label, x, y, "drawing lane");
 
-        // Borders
-        canvas.draw_horizontal_line(x + 1, y, lane.width - 2, chars.horizontal);
-        canvas.draw_horizontal_line(x + 1, y + lane_h - 1, lane.width - 2, chars.horizontal);
-        canvas.draw_vertical_line(x, y + 1, lane_h - 2, chars.vertical);
-        canvas.draw_vertical_line(x + lane.width - 1, y + 1, lane_h - 2, chars.vertical);
-        canvas.set_char(x, y, chars.top_left);
-        canvas.set_char(x + lane.width - 1, y, chars.top_right);
-        canvas.set_char(x, y + lane_h - 1, chars.bottom_left);
-        canvas.set_char(x + lane.width - 1, y + lane_h - 1, chars.bottom_right);
+        canvas.draw_frame(Rect::new(x, y, lane.width, lane_h), &chars);
 
         // Label embedded in the top border: `┌─ Label ─────┐`
         if let Some(label) = &lane.label {
@@ -217,19 +209,9 @@ impl JourneyRenderer {
         name_h: usize,
     ) {
         let chars = BoxChars::rectangle(self.style);
-        let w = task.box_width;
         // name rows (padded to the diagram-wide max) + score + actors
         let content_h = name_h + 1 + task.actor_lines.len();
-        let h = content_h + 2;
-
-        canvas.draw_horizontal_line(x + 1, y, w - 2, chars.horizontal);
-        canvas.draw_horizontal_line(x + 1, y + h - 1, w - 2, chars.horizontal);
-        canvas.draw_vertical_line(x, y + 1, h - 2, chars.vertical);
-        canvas.draw_vertical_line(x + w - 1, y + 1, h - 2, chars.vertical);
-        canvas.set_char(x, y, chars.top_left);
-        canvas.set_char(x + w - 1, y, chars.top_right);
-        canvas.set_char(x, y + h - 1, chars.bottom_left);
-        canvas.set_char(x + w - 1, y + h - 1, chars.bottom_right);
+        canvas.draw_frame(Rect::new(x, y, task.box_width, content_h + 2), &chars);
 
         let mut row = y + 1;
         for line in task

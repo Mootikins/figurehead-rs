@@ -9,7 +9,7 @@ use unicode_width::UnicodeWidthStr;
 use super::layout::{
     ArrowDirection, CornerKind, PositionedNode, PositionedRelationship, RequirementLayoutResult,
 };
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet, LineChars};
+use crate::core::{AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect};
 
 /// Requirement diagram renderer
 pub struct RequirementRenderer {
@@ -31,50 +31,20 @@ impl RequirementRenderer {
     /// Draw a node box: tag header, name, separator, fields
     fn draw_node(&self, canvas: &mut AsciiCanvas, node: &PositionedNode) {
         let chars = BoxChars::rectangle(self.charset);
-        let x = node.x;
-        let w = node.width;
-        let mut cy = node.y;
-
-        // Top border
-        canvas.set_char(x, cy, chars.top_left);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, cy, chars.top_right);
-        cy += 1;
-
-        // Type tag
-        canvas.set_char(x, cy, chars.vertical);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
-        Self::draw_centered(canvas, x + 1, cy, w - 2, &node.type_tag);
-        canvas.set_char(x + w - 1, cy, chars.vertical);
-        cy += 1;
-
-        // Name
-        canvas.set_char(x, cy, chars.vertical);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
-        Self::draw_centered(canvas, x + 1, cy, w - 2, &node.name);
-        canvas.set_char(x + w - 1, cy, chars.vertical);
-        cy += 1;
-
-        // Fields section
-        if !node.fields.is_empty() {
-            canvas.set_char(x, cy, chars.t_right);
-            canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-            canvas.set_char(x + w - 1, cy, chars.t_left);
-            cy += 1;
-
-            for field in &node.fields {
-                canvas.set_char(x, cy, chars.vertical);
-                canvas.draw_horizontal_line(x + 1, cy, w - 2, ' ');
-                canvas.draw_text(x + 2, cy, field);
-                canvas.set_char(x + w - 1, cy, chars.vertical);
-                cy += 1;
-            }
+        let frame = Rect::new(node.x, node.y, node.width, node.height);
+        let (x, y, inner) = (node.x, node.y, node.width - 2);
+        canvas.clear_inside(frame);
+        Self::draw_centered(canvas, x + 1, y + 1, inner, &node.type_tag);
+        Self::draw_centered(canvas, x + 1, y + 2, inner, &node.name);
+        for (i, field) in node.fields.iter().enumerate() {
+            canvas.draw_text(x + 2, y + 4 + i, field);
         }
 
-        // Bottom border
-        canvas.set_char(x, cy, chars.bottom_left);
-        canvas.draw_horizontal_line(x + 1, cy, w - 2, chars.horizontal);
-        canvas.set_char(x + w - 1, cy, chars.bottom_right);
+        // The border covers text that is too wide for the box
+        canvas.draw_frame(frame, &chars);
+        if !node.fields.is_empty() {
+            canvas.draw_divider(frame, y + 3, &chars);
+        }
     }
 
     /// Corner character for the current charset

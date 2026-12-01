@@ -9,8 +9,56 @@
 //! sync with terminal columns, so layouts that size boxes by unicode display
 //! width render aligned borders.
 
+use super::BoxChars;
 use unicode_width::UnicodeWidthChar;
 use unicode_width::UnicodeWidthStr;
+
+/// A rectangle of canvas cells
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Rect {
+    pub x: usize,
+    pub y: usize,
+    pub w: usize,
+    pub h: usize,
+}
+
+impl Rect {
+    pub fn new(x: usize, y: usize, w: usize, h: usize) -> Self {
+        Self { x, y, w, h }
+    }
+
+    /// The first column after the right border
+    pub fn right(&self) -> usize {
+        self.x + self.w
+    }
+
+    /// The first row after the bottom border
+    pub fn bottom(&self) -> usize {
+        self.y + self.h
+    }
+
+    /// The center column
+    pub fn cx(&self) -> usize {
+        self.x + self.w / 2
+    }
+
+    /// The center row
+    pub fn cy(&self) -> usize {
+        self.y + self.h / 2
+    }
+
+    /// True if all of `other` is inside this rectangle
+    pub fn contains(&self, other: &Rect) -> bool {
+        other.x >= self.x
+            && other.y >= self.y
+            && other.right() <= self.right()
+            && other.bottom() <= self.bottom()
+    }
+
+    pub fn contains_point(&self, x: usize, y: usize) -> bool {
+        (self.x..self.right()).contains(&x) && (self.y..self.bottom()).contains(&y)
+    }
+}
 
 /// ASCII canvas representing a character grid for diagram rendering
 #[derive(Debug, Clone)]
@@ -135,6 +183,41 @@ impl AsciiCanvas {
     pub fn draw_vertical_line(&mut self, x: usize, y: usize, length: usize, c: char) {
         for i in 0..length {
             self.set_char(x, y + i, c);
+        }
+    }
+
+    /// Draw only the border of `r`. If the width or the height is less than 2,
+    /// draw nothing.
+    pub(crate) fn draw_frame(&mut self, r: Rect, chars: &BoxChars) {
+        if r.w < 2 || r.h < 2 {
+            return;
+        }
+        let (right, bottom) = (r.right() - 1, r.bottom() - 1);
+        self.draw_horizontal_line(r.x + 1, r.y, r.w - 2, chars.horizontal);
+        self.draw_horizontal_line(r.x + 1, bottom, r.w - 2, chars.horizontal);
+        self.draw_vertical_line(r.x, r.y + 1, r.h - 2, chars.vertical);
+        self.draw_vertical_line(right, r.y + 1, r.h - 2, chars.vertical);
+        self.set_char(r.x, r.y, chars.top_left);
+        self.set_char(right, r.y, chars.top_right);
+        self.set_char(r.x, bottom, chars.bottom_left);
+        self.set_char(right, bottom, chars.bottom_right);
+    }
+
+    /// Draw a line that joins the left and right borders of `r` at row `y` of
+    /// the canvas. If the width is less than 2, draw nothing.
+    pub(crate) fn draw_divider(&mut self, r: Rect, y: usize, chars: &BoxChars) {
+        if r.w < 2 {
+            return;
+        }
+        self.set_char(r.x, y, chars.t_right);
+        self.draw_horizontal_line(r.x + 1, y, r.w - 2, chars.horizontal);
+        self.set_char(r.right() - 1, y, chars.t_left);
+    }
+
+    /// Put a space in each cell of `r` that is not on the border.
+    pub(crate) fn clear_inside(&mut self, r: Rect) {
+        for y in r.y + 1..r.bottom().saturating_sub(1) {
+            self.draw_horizontal_line(r.x + 1, y, r.w.saturating_sub(2), ' ');
         }
     }
 }
@@ -324,5 +407,79 @@ mod tests {
         canvas.draw_text(5, 3, "Test");
         let output = canvas.to_string();
         assert_eq!(output, "Test");
+    }
+
+    /// Show each cell, because `to_string` removes empty rows and columns.
+    fn cells(canvas: &AsciiCanvas) -> Vec<String> {
+        canvas.grid.iter().map(|row| row.iter().collect()).collect()
+    }
+
+    #[test]
+    fn frame_functions_accept_small_sizes() {
+        let chars = BoxChars::ascii();
+        for w in 0..=3 {
+            for h in 0..=3 {
+                // The canvas starts with dots, so that each changed cell shows.
+                let mut dots = AsciiCanvas::new(5, 5);
+                dots.grid = vec![vec!['.'; 5]; 5];
+                let r = Rect::new(1, 1, w, h);
+
+                let mut canvas = dots.clone();
+                canvas.draw_frame(r, &chars);
+                let frame: &[&str] = match (w, h) {
+                    (0 | 1, _) | (_, 0 | 1) => &[],
+                    (2, 2) => &["++", "++"],
+                    (2, _) => &["++", "||", "++"],
+                    (_, 2) => &["+-+", "+-+"],
+                    _ => &["+-+", "|.|", "+-+"],
+                };
+                let mut expected = dots.clone();
+                for (i, row) in frame.iter().enumerate() {
+                    expected.draw_text(1, 1 + i, row);
+                }
+                assert_eq!(cells(&canvas), cells(&expected), "frame {w}x{h}");
+
+                let mut canvas = dots.clone();
+                canvas.draw_divider(r, 2, &chars);
+                let divider = ["", "", "++", "+-+"][w];
+                let mut expected = dots.clone();
+                expected.draw_text(1, 2, divider);
+                assert_eq!(cells(&canvas), cells(&expected), "divider {w}x{h}");
+
+                let mut canvas = dots.clone();
+                canvas.clear_inside(r);
+                let mut expected = dots.clone();
+                if (w, h) == (3, 3) {
+                    expected.set_char(2, 2, ' ');
+                }
+                assert_eq!(cells(&canvas), cells(&expected), "clear {w}x{h}");
+
+                // At the origin, the end of an empty rectangle is 0.
+                canvas.draw_frame(Rect::new(0, 0, w, h), &chars);
+                canvas.draw_divider(Rect::new(0, 0, w, h), 0, &chars);
+                canvas.clear_inside(Rect::new(0, 0, w, h));
+            }
+        }
+    }
+
+    #[test]
+    fn frame_replaces_both_cells_of_a_wide_character() {
+        let mut canvas = AsciiCanvas::new(6, 3);
+        canvas.draw_text(0, 1, "日日日");
+        canvas.draw_frame(Rect::new(1, 0, 4, 3), &BoxChars::ascii());
+        assert_eq!(cells(&canvas), [" +--+ ", " |日\0| ", " +--+ "]);
+    }
+
+    #[test]
+    fn rect_contains_only_its_cells() {
+        let r = Rect::new(2, 3, 10, 4);
+        assert_eq!((r.right(), r.bottom()), (12, 7));
+        assert_eq!((r.cx(), r.cy()), (7, 5));
+        let inner = Rect::new(3, 4, 2, 2);
+        assert!(r.contains(&inner) && !inner.contains(&r));
+        assert!(r.contains_point(2, 3) && r.contains_point(11, 6));
+        assert!(!r.contains_point(1, 3) && !r.contains_point(12, 6));
+        assert!(!r.contains_point(2, 2) && !r.contains_point(11, 7));
+        assert!(!Rect::new(2, 3, 0, 4).contains_point(2, 3));
     }
 }

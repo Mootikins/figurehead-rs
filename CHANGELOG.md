@@ -107,6 +107,9 @@ examples from the official mermaid syntax docs render successfully.
   cells that the canvas uses. Thus wide characters, joined emoji and Arabic
   text do not move or cover the borders of state notes at the top level, the
   quadrant frame, or C4 boxes.
+- In a sequence diagram, if the last section of a block is empty, its label is
+  not drawn. Before, the end of a label wider than the block could show after
+  the bottom border.
 - XY charts place and cut category names by display width. Titles still count
   characters.
 - Enhanced error reporting with structured logging context

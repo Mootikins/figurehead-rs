@@ -7,7 +7,7 @@
 
 use super::database::Side;
 use super::layout::{ArchLayout, NodeKind, PlacedGroup, PlacedNode};
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet, LineChars};
+use crate::core::{AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect};
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, span, Level};
@@ -59,14 +59,7 @@ impl ArchRenderer {
         if w < 2 || h < 2 {
             return;
         }
-        canvas.draw_horizontal_line(x + 1, y, w - 2, chars.horizontal);
-        canvas.draw_horizontal_line(x + 1, y + h - 1, w - 2, chars.horizontal);
-        canvas.draw_vertical_line(x, y + 1, h - 2, chars.vertical);
-        canvas.draw_vertical_line(x + w - 1, y + 1, h - 2, chars.vertical);
-        canvas.set_char(x, y, chars.top_left);
-        canvas.set_char(x + w - 1, y, chars.top_right);
-        canvas.set_char(x, y + h - 1, chars.bottom_left);
-        canvas.set_char(x + w - 1, y + h - 1, chars.bottom_right);
+        canvas.draw_frame(Rect::new(x, y, w, h), &chars);
 
         // Label embedded in the top border: ╔═ (cloud) API ═╗
         if !group.label.is_empty() {
@@ -90,22 +83,11 @@ impl ArchRenderer {
             }
             NodeKind::Service => {
                 let chars = BoxChars::rectangle(self.style);
-                let (x, y, w, h) = (node.x, node.y, node.width, node.height);
+                let frame = Rect::new(node.x, node.y, node.width, node.height);
                 // Clear the interior so edges never bleed through boxes
-                for row in y..y + h {
-                    for col in x..x + w {
-                        canvas.set_char(col, row, ' ');
-                    }
-                }
-                canvas.draw_horizontal_line(x + 1, y, w - 2, chars.horizontal);
-                canvas.draw_horizontal_line(x + 1, y + h - 1, w - 2, chars.horizontal);
-                canvas.draw_vertical_line(x, y + 1, h - 2, chars.vertical);
-                canvas.draw_vertical_line(x + w - 1, y + 1, h - 2, chars.vertical);
-                canvas.set_char(x, y, chars.top_left);
-                canvas.set_char(x + w - 1, y, chars.top_right);
-                canvas.set_char(x, y + h - 1, chars.bottom_left);
-                canvas.set_char(x + w - 1, y + h - 1, chars.bottom_right);
-                canvas.draw_text(x + 2, y + h / 2, &node.content);
+                canvas.clear_inside(frame);
+                canvas.draw_frame(frame, &chars);
+                canvas.draw_text(frame.x + 2, frame.cy(), &node.content);
             }
         }
     }

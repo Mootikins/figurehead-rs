@@ -119,6 +119,13 @@ fn alt_else_block_renders_divider() {
 }
 
 #[test]
+fn empty_last_section_keeps_the_bottom_border() {
+    let out = render("sequenceDiagram\nA->>B: x\nalt one\nB->>A: y\nelse two\nend\n");
+    assert!(!out.contains('├') && !out.contains("two"), "{out}");
+    assert!(out.contains("└────"), "{out}");
+}
+
+#[test]
 fn opt_block() {
     let output = render(
         "sequenceDiagram\n    Alice->>Bob: Hello\n    opt Extra response\n        Bob->>Alice: Thanks for asking\n    end",

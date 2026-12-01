@@ -9,6 +9,7 @@
 //! a legend below the diagram.
 
 use super::database::TreemapDatabase;
+use crate::core::Rect;
 use tracing::{debug, span, trace, Level};
 use unicode_width::UnicodeWidthStr;
 
@@ -22,15 +23,6 @@ pub const MIN_HEIGHT: usize = 8;
 const MIN_CELL_W: usize = 8;
 /// Minimum height of a tiled cell (border + one text row)
 const MIN_CELL_H: usize = 3;
-
-/// A rectangle in canvas coordinates
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rect {
-    pub x: usize,
-    pub y: usize,
-    pub w: usize,
-    pub h: usize,
-}
 
 /// What a region represents
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +39,7 @@ pub enum RegionKind {
 #[derive(Debug, Clone)]
 pub struct Region {
     /// Position and size on the canvas
-    pub rect: Rect,
+    pub(crate) rect: Rect,
     /// Display name (empty for merged regions)
     pub label: String,
     /// Value to display (effective subtree value for sections)
@@ -118,12 +110,7 @@ pub fn compute(db: &TreemapDatabase) -> TreemapLayout {
     layout_children(
         db,
         db.roots(),
-        Rect {
-            x: 0,
-            y: 0,
-            w: WIDTH,
-            h: height,
-        },
+        Rect::new(0, 0, WIDTH, height),
         0,
         &mut layout,
     );
@@ -216,18 +203,8 @@ fn layout_children(
     let mut offset = 0usize;
     for (slot, size) in sizes.iter().enumerate() {
         let sub = match dir {
-            Direction::Horizontal => Rect {
-                x: rect.x + offset,
-                y: rect.y,
-                w: *size,
-                h: rect.h,
-            },
-            Direction::Vertical => Rect {
-                x: rect.x,
-                y: rect.y + offset,
-                w: rect.w,
-                h: *size,
-            },
+            Direction::Horizontal => Rect::new(rect.x + offset, rect.y, *size, rect.h),
+            Direction::Vertical => Rect::new(rect.x, rect.y + offset, rect.w, *size),
         };
         offset += size;
         if slot >= placed.len() {
@@ -288,12 +265,7 @@ fn layout_node(
         collect_leaves(db, index, &mut layout.legend);
         return;
     }
-    let interior = Rect {
-        x: rect.x + 1,
-        y: rect.y + 1,
-        w: rect.w - 2,
-        h: rect.h - 2,
-    };
+    let interior = Rect::new(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2);
     let children = node.children.clone();
     layout_children(db, &children, interior, depth + 1, layout);
 }

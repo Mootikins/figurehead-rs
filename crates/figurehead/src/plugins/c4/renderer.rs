@@ -7,8 +7,8 @@
 //! diagrams additionally number their relationships in statement order).
 
 use super::database::{C4Boundary, C4Diagram, C4Element, C4Item, C4Rel, C4Type};
-use super::layout::{self, Block, Rect};
-use crate::core::{wrap_label, AsciiCanvas, BoxChars, LineChars, RenderConfig};
+use super::layout::{self, Block};
+use crate::core::{wrap_label, AsciiCanvas, BoxChars, LineChars, Rect, RenderConfig};
 use crate::plugins::class::router::{self, Dir, Pass};
 use std::collections::HashMap;
 use tracing::{debug, info, span, warn, Level};
@@ -114,12 +114,7 @@ impl C4Renderer {
         if !boundary.alias.is_empty() {
             block.rects.push((
                 boundary.alias.clone(),
-                Rect {
-                    x: 0,
-                    y: 0,
-                    w: block.width,
-                    h: block.height(),
-                },
+                Rect::new(0, 0, block.width, block.height()),
             ));
         }
         block
@@ -633,12 +628,7 @@ fn element_block(el: &C4Element, chars: &BoxChars) -> Block {
     let mut block = Block::from_lines(lines);
     block.rects.push((
         el.alias.clone(),
-        Rect {
-            x: 0,
-            y: 0,
-            w: block.width,
-            h: block.height(),
-        },
+        Rect::new(0, 0, block.width, block.height()),
     ));
     block
 }
@@ -669,9 +659,7 @@ fn collect_aliases(items: &[C4Item], elements: &mut Vec<String>, boundaries: &mu
 }
 
 fn in_blocked(blocked: &[Rect], x: usize, y: usize) -> bool {
-    blocked
-        .iter()
-        .any(|r| x >= r.x && x < r.right() && y >= r.y && y < r.bottom())
+    blocked.iter().any(|r| r.contains_point(x, y))
 }
 
 /// Draw `c` only on cells that are blank and outside all blocked regions,
