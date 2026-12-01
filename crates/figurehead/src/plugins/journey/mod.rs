@@ -15,7 +15,6 @@ pub use renderer::JourneyRenderer;
 
 use crate::core::{DiagramPipeline, RenderConfig};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `journey` diagram type
 pub struct JourneyPipeline;
@@ -25,18 +24,17 @@ impl DiagramPipeline for JourneyPipeline {
         "journey"
     }
 
+    fn description(&self) -> &'static str {
+        "User journey diagrams"
+    }
+
     fn headers(&self) -> &'static [&'static str] {
         &["journey"]
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_journey", input_len = input.len());
-        let _enter = process_span.enter();
-
         let db = parse_journey(input)?;
-        let output = JourneyRenderer::new(config.style).render(&db)?;
-        info!(output_len = output.len(), "journey pipeline completed");
-        Ok(output)
+        JourneyRenderer::new(config.style).render(&db)
     }
 }
 

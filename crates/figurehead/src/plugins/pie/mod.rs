@@ -27,7 +27,6 @@ pub(crate) use parser::content_lines;
 
 use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `pie` diagram type
 pub struct PiePipeline;
@@ -35,6 +34,10 @@ pub struct PiePipeline;
 impl DiagramPipeline for PiePipeline {
     fn name(&self) -> &'static str {
         "pie"
+    }
+
+    fn description(&self) -> &'static str {
+        "Pie charts"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -46,13 +49,8 @@ impl DiagramPipeline for PiePipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_pie", input_len = input.len());
-        let _enter = process_span.enter();
-
         let chart = PieParser::new().parse(input)?;
-        let output = PieRenderer::new(*config).render(&chart);
-        info!(output_len = output.len(), "Pie pipeline completed");
-        Ok(output)
+        Ok(PieRenderer::new(*config).render(&chart))
     }
 }
 

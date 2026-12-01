@@ -21,7 +21,6 @@ pub use renderer::MindmapRenderer;
 
 use crate::core::{DiagramPipeline, RenderConfig};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `mindmap` diagram type
 pub struct MindmapPipeline;
@@ -31,14 +30,15 @@ impl DiagramPipeline for MindmapPipeline {
         "mindmap"
     }
 
+    fn description(&self) -> &'static str {
+        "Mind maps"
+    }
+
     fn headers(&self) -> &'static [&'static str] {
         &["mindmap"]
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let pipeline_span = span!(Level::INFO, "mindmap_pipeline", input_len = input.len());
-        let _enter = pipeline_span.enter();
-
         let parser = MindmapParser::new();
         let statements = parser.parse(input)?;
 
@@ -51,12 +51,7 @@ impl DiagramPipeline for MindmapPipeline {
         }
 
         let renderer = MindmapRenderer::new(config);
-        let output = renderer.render(&database);
-        info!(
-            node_count = database.node_count(),
-            "Mindmap pipeline completed"
-        );
-        Ok(output)
+        Ok(renderer.render(&database))
     }
 }
 

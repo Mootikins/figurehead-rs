@@ -16,6 +16,11 @@ pub trait DiagramPipeline: Send + Sync {
     /// Unique diagram type name (e.g. "pie")
     fn name(&self) -> &'static str;
 
+    /// Short description for a list of the types
+    fn description(&self) -> &'static str {
+        ""
+    }
+
     /// Keywords that select this type when one is the first word of the diagram
     /// (e.g. "packet" and "packet-beta")
     ///

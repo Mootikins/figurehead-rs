@@ -26,7 +26,8 @@ pub use parser::GitGraphParser;
 pub use renderer::GitGraphRenderer;
 pub use syntax_parser::GitGraphSyntaxParser;
 
-use crate::core::{Detector, Diagram};
+use crate::core::{Detector, Diagram, DiagramPipeline, Parser, RenderConfig, Renderer};
+use anyhow::Result;
 use std::sync::Arc;
 
 /// Git graph diagram implementation
@@ -59,6 +60,33 @@ impl Diagram for GitGraphDiagram {
 
     fn version() -> &'static str {
         "0.1.0"
+    }
+}
+
+/// Pipeline for the git graph type
+pub struct GitGraphPipeline;
+
+impl DiagramPipeline for GitGraphPipeline {
+    fn name(&self) -> &'static str {
+        "gitgraph"
+    }
+
+    fn description(&self) -> &'static str {
+        "Git commit graphs with branch lanes"
+    }
+
+    fn headers(&self) -> &'static [&'static str] {
+        &["gitGraph"]
+    }
+
+    fn confidence(&self, input: &str) -> f64 {
+        GitGraphDetector::new().confidence(input)
+    }
+
+    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+        let mut database = GitGraphDatabase::new();
+        GitGraphParser::new().parse(input, &mut database)?;
+        GitGraphRenderer::with_style(config.style).render(&database)
     }
 }
 

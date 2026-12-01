@@ -25,7 +25,8 @@ pub use layout::{Orientation, StateLayoutAlgorithm, StateLayoutResult};
 pub use parser::StateParser;
 pub use renderer::StateRenderer;
 
-use crate::core::{Detector, Diagram};
+use crate::core::{Detector, Diagram, DiagramPipeline, Parser, RenderConfig};
+use anyhow::Result;
 use std::sync::Arc;
 
 /// State diagram implementation
@@ -58,5 +59,32 @@ impl Diagram for StateDiagram {
 
     fn version() -> &'static str {
         "0.1.0"
+    }
+}
+
+/// Pipeline for the state diagram type
+pub struct StatePipeline;
+
+impl DiagramPipeline for StatePipeline {
+    fn name(&self) -> &'static str {
+        "state"
+    }
+
+    fn description(&self) -> &'static str {
+        "State diagrams with composite states"
+    }
+
+    fn headers(&self) -> &'static [&'static str] {
+        &["stateDiagram", "stateDiagram-v2"]
+    }
+
+    fn confidence(&self, input: &str) -> f64 {
+        StateDetector::new().confidence(input)
+    }
+
+    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+        let mut database = StateDatabase::new();
+        StateParser::new().parse(input, &mut database)?;
+        StateRenderer::with_style(config.style).render(&database)
     }
 }

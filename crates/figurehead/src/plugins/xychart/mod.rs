@@ -15,7 +15,6 @@ pub use renderer::XyChartRenderer;
 
 use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `xychart` diagram type
 pub struct XyChartPipeline;
@@ -23,6 +22,10 @@ pub struct XyChartPipeline;
 impl DiagramPipeline for XyChartPipeline {
     fn name(&self) -> &'static str {
         "xychart"
+    }
+
+    fn description(&self) -> &'static str {
+        "XY charts (bar and line)"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -34,13 +37,8 @@ impl DiagramPipeline for XyChartPipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_xychart", input_len = input.len());
-        let _enter = process_span.enter();
-
         let database = XyChartParser::new().parse(input)?;
-        let output = XyChartRenderer::new(*config).render(&database);
-        info!("xychart pipeline completed");
-        Ok(output)
+        Ok(XyChartRenderer::new(*config).render(&database))
     }
 }
 

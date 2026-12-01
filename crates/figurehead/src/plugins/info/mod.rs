@@ -16,7 +16,6 @@
 use crate::core::{header_confidence, DiagramPipeline, RenderConfig, Source};
 use crate::plugins::pie::{content_lines, first_content_word};
 use anyhow::{anyhow, bail, Result};
-use tracing::{info, span, trace, Level};
 
 /// Pipeline for the `info` diagram type
 pub struct InfoPipeline;
@@ -24,6 +23,10 @@ pub struct InfoPipeline;
 impl DiagramPipeline for InfoPipeline {
     fn name(&self) -> &'static str {
         "info"
+    }
+
+    fn description(&self) -> &'static str {
+        "Version info"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -35,14 +38,8 @@ impl DiagramPipeline for InfoPipeline {
     }
 
     fn process(&self, input: &str, _config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_info", input_len = input.len());
-        let _enter = process_span.enter();
-        trace!("Parsing info diagram");
-
         parse(input)?;
-        let output = format!("v{}", env!("CARGO_PKG_VERSION"));
-        info!(version = %output, "Info pipeline completed");
-        Ok(output)
+        Ok(format!("v{}", env!("CARGO_PKG_VERSION")))
     }
 }
 

@@ -29,7 +29,6 @@ pub use renderer::PacketRenderer;
 use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `packet` diagram type
 pub struct PacketPipeline;
@@ -37,6 +36,10 @@ pub struct PacketPipeline;
 impl DiagramPipeline for PacketPipeline {
     fn name(&self) -> &'static str {
         "packet"
+    }
+
+    fn description(&self) -> &'static str {
+        "Packet diagrams (RFC-style bit layouts)"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -48,13 +51,8 @@ impl DiagramPipeline for PacketPipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_packet", input_len = input.len());
-        let _enter = process_span.enter();
-
         let diagram = PacketParser::new().parse(input)?;
-        let output = PacketRenderer::new(*config).render(&diagram);
-        info!(output_len = output.len(), "Packet pipeline completed");
-        Ok(output)
+        Ok(PacketRenderer::new(*config).render(&diagram))
     }
 }
 

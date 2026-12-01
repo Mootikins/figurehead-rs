@@ -27,7 +27,6 @@ pub use renderer::SankeyRenderer;
 use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `sankey` diagram type
 pub struct SankeyPipeline;
@@ -35,6 +34,10 @@ pub struct SankeyPipeline;
 impl DiagramPipeline for SankeyPipeline {
     fn name(&self) -> &'static str {
         "sankey"
+    }
+
+    fn description(&self) -> &'static str {
+        "Sankey flow diagrams"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -46,13 +49,8 @@ impl DiagramPipeline for SankeyPipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_sankey", input_len = input.len());
-        let _enter = process_span.enter();
-
         let diagram = SankeyParser::new().parse(input)?;
-        let output = SankeyRenderer::new(*config).render(&diagram)?;
-        info!(output_len = output.len(), "Sankey pipeline completed");
-        Ok(output)
+        SankeyRenderer::new(*config).render(&diagram)
     }
 }
 

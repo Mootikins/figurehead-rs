@@ -105,9 +105,7 @@ pub fn render_with_style(input: &str, style: CharacterSet) -> anyhow::Result<Str
     use crate::plugins::orchestrator::Orchestrator;
 
     let config = RenderConfig::new(style, DiamondStyle::default());
-    let mut orchestrator = Orchestrator::all_plugins(config);
-    orchestrator.register_default_detectors();
-    orchestrator.process(input)
+    Orchestrator::all_plugins(config).process(input)
 }
 
 /// Parse Mermaid flowchart syntax into a database without rendering

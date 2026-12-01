@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use crate::colorizer::{colorize_output, colorize_state_output, extract_styles, StyleInfo};
 use figurehead::core::logging::init_logging;
 use figurehead::plugins::state::{StateDatabase, StateParser};
-use figurehead::plugins::Orchestrator;
+use figurehead::plugins::{default_pipelines, Orchestrator};
 use figurehead::{CharacterSet, DiamondStyle, RenderConfig};
 
 /// Figurehead - Convert Mermaid.js diagrams to ASCII art
@@ -207,9 +207,9 @@ impl FigureheadApp {
 
     /// Create a new application instance with a render config
     pub fn with_config(config: RenderConfig) -> Self {
-        let mut orchestrator = Orchestrator::all_plugins(config);
-        orchestrator.register_default_detectors();
-        Self { orchestrator }
+        Self {
+            orchestrator: Orchestrator::all_plugins(config),
+        }
     }
 
     fn build_config(style: StyleChoice, diamond: DiamondChoice) -> RenderConfig {
@@ -280,10 +280,7 @@ impl FigureheadApp {
         }
 
         // Apply style and diamond options to renderer
-        let config = Self::build_config(style, diamond);
-        let mut orchestrator = Orchestrator::all_plugins(config);
-        orchestrator.register_default_detectors();
-        self.orchestrator = orchestrator;
+        self.orchestrator = Orchestrator::all_plugins(Self::build_config(style, diamond));
 
         // Process the diagram
         // For flowcharts, we can get the database for proper style extraction
@@ -401,55 +398,26 @@ impl FigureheadApp {
             eprintln!("Listing supported diagram types");
         }
 
-        const TYPES: &[(&str, &str)] = &[
-            ("architecture", "Architecture diagrams (architecture-beta)"),
-            ("block", "Block diagrams (block-beta)"),
-            (
-                "c4",
-                "C4 diagrams (Context/Container/Component/Dynamic/Deployment)",
-            ),
-            ("class", "Class diagrams with relationships"),
-            ("er", "Entity-relationship diagrams"),
-            (
-                "flowchart",
-                "Flowchart diagrams with nodes, edges, and subgraphs",
-            ),
-            ("gantt", "Gantt charts"),
-            ("gitgraph", "Git commit graphs with branch lanes"),
-            ("info", "Version info"),
-            ("journey", "User journey diagrams"),
-            ("kanban", "Kanban boards"),
-            ("mindmap", "Mind maps"),
-            ("packet", "Packet diagrams (RFC-style bit layouts)"),
-            ("pie", "Pie charts"),
-            ("quadrant", "Quadrant charts"),
-            ("radar", "Radar charts"),
-            ("requirement", "Requirement diagrams"),
-            ("sankey", "Sankey flow diagrams"),
-            ("sequence", "Sequence diagrams"),
-            ("state", "State diagrams with composite states"),
-            ("timeline", "Timelines"),
-            ("treemap", "Treemaps"),
-            ("xychart", "XY charts (bar and line)"),
-        ];
+        let mut types = default_pipelines();
+        types.sort_by_key(|pipeline| pipeline.name());
 
         if json {
             let types = serde_json::json!({
-                "supported_types": TYPES.iter().map(|(name, description)| serde_json::json!({
-                    "name": name,
-                    "description": description,
+                "supported_types": types.iter().map(|pipeline| serde_json::json!({
+                    "name": pipeline.name(),
+                    "description": pipeline.description(),
                     "status": "supported"
                 })).collect::<Vec<_>>(),
-                "total": TYPES.len()
+                "total": types.len()
             });
             println!("{}", serde_json::to_string_pretty(&types)?);
         } else {
             println!("Supported diagram types:");
-            for (name, description) in TYPES {
-                println!("  {name:<13} - {description}");
+            for pipeline in &types {
+                println!("  {:<13} - {}", pipeline.name(), pipeline.description());
             }
             println!();
-            println!("Total: {} diagram types supported", TYPES.len());
+            println!("Total: {} diagram types supported", types.len());
         }
 
         Ok(())

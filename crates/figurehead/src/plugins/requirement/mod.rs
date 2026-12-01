@@ -22,7 +22,7 @@ pub use renderer::RequirementRenderer;
 
 use crate::core::{first_word, DiagramPipeline, RenderConfig};
 use anyhow::Result;
-use tracing::{debug, info, span, Level};
+use tracing::{debug, info};
 
 /// Pipeline for the `requirementDiagram` diagram type
 pub struct RequirementPipeline;
@@ -30,6 +30,10 @@ pub struct RequirementPipeline;
 impl DiagramPipeline for RequirementPipeline {
     fn name(&self) -> &'static str {
         "requirement"
+    }
+
+    fn description(&self) -> &'static str {
+        "Requirement diagrams"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -46,9 +50,6 @@ impl DiagramPipeline for RequirementPipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "requirement_process", input_len = input.len());
-        let _enter = process_span.enter();
-
         let statements = RequirementParser::new().parse_diagram(input)?;
 
         let mut database = RequirementDatabase::new();

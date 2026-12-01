@@ -30,7 +30,6 @@ pub use renderer::TreemapRenderer;
 
 use crate::core::{DiagramPipeline, RenderConfig};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `treemap` diagram type
 pub struct TreemapPipeline;
@@ -40,20 +39,19 @@ impl DiagramPipeline for TreemapPipeline {
         "treemap"
     }
 
+    fn description(&self) -> &'static str {
+        "Treemaps"
+    }
+
     fn headers(&self) -> &'static [&'static str] {
         &["treemap", "treemap-beta"]
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_treemap", input_len = input.len());
-        let _enter = process_span.enter();
-
         let parsed = TreemapParser::new().parse(input)?;
         let db = TreemapDatabase::from_rows(&parsed.rows)?;
         let computed = layout::compute(&db);
-        let output = TreemapRenderer::new(*config).render(&computed, parsed.title.as_deref());
-        info!(output_len = output.len(), "Treemap pipeline completed");
-        Ok(output)
+        Ok(TreemapRenderer::new(*config).render(&computed, parsed.title.as_deref()))
     }
 }
 

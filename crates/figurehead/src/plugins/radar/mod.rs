@@ -28,7 +28,6 @@ pub use renderer::RadarRenderer;
 use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `radar` diagram type
 pub struct RadarPipeline;
@@ -36,6 +35,10 @@ pub struct RadarPipeline;
 impl DiagramPipeline for RadarPipeline {
     fn name(&self) -> &'static str {
         "radar"
+    }
+
+    fn description(&self) -> &'static str {
+        "Radar charts"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -48,13 +51,8 @@ impl DiagramPipeline for RadarPipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_radar", input_len = input.len());
-        let _enter = process_span.enter();
-
         let chart = RadarParser::new().parse(input)?;
-        let output = RadarRenderer::new(*config).render(&chart);
-        info!(output_len = output.len(), "Radar pipeline completed");
-        Ok(output)
+        Ok(RadarRenderer::new(*config).render(&chart))
     }
 }
 

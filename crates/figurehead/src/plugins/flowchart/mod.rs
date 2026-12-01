@@ -3,7 +3,8 @@
 //! This module contains the flowchart diagram implementation for Mermaid.js
 //! flowchart syntax support.
 
-use crate::core::{Detector, Diagram};
+use crate::core::{Detector, Diagram, DiagramPipeline, Parser, RenderConfig, Renderer};
+use anyhow::Result;
 use std::sync::Arc;
 
 mod chumsky_parser;
@@ -51,6 +52,44 @@ impl Diagram for FlowchartDiagram {
 
     fn version() -> &'static str {
         "0.1.0"
+    }
+}
+
+/// Pipeline for the flowchart type
+pub struct FlowchartPipeline;
+
+impl FlowchartPipeline {
+    /// Parse and render the input, and also return the parsed data
+    pub(crate) fn process_with_database(
+        input: &str,
+        config: &RenderConfig,
+    ) -> Result<(String, FlowchartDatabase)> {
+        let mut database = FlowchartDatabase::new();
+        FlowchartParser::new().parse(input, &mut database)?;
+        let output = FlowchartRenderer::with_config(*config).render(&database)?;
+        Ok((output, database))
+    }
+}
+
+impl DiagramPipeline for FlowchartPipeline {
+    fn name(&self) -> &'static str {
+        "flowchart"
+    }
+
+    fn description(&self) -> &'static str {
+        "Flowchart diagrams with nodes, edges, and subgraphs"
+    }
+
+    fn headers(&self) -> &'static [&'static str] {
+        &["graph", "flowchart", "flowchart-elk"]
+    }
+
+    fn confidence(&self, input: &str) -> f64 {
+        FlowchartDetector::new().confidence(input)
+    }
+
+    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+        Ok(Self::process_with_database(input, config)?.0)
     }
 }
 

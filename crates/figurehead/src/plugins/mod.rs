@@ -32,12 +32,20 @@ pub use orchestrator::*;
 
 use crate::core::DiagramPipeline;
 
-/// Default set of self-contained diagram pipelines
+/// Pipelines of all the diagram types
 ///
-/// Diagram types implemented as [`DiagramPipeline`] register here; the
-/// orchestrator's `all_plugins` constructors pick them up automatically.
+/// Add a new type here. The orchestrator's `all_plugins` constructors and the
+/// CLI then use it.
+///
+/// If two confidence values are equal, the first pipeline wins. Thus the
+/// types that can accept text without a header are first.
 pub fn default_pipelines() -> Vec<Box<dyn DiagramPipeline>> {
     vec![
+        Box::new(class::ClassPipeline),
+        Box::new(flowchart::FlowchartPipeline),
+        Box::new(gitgraph::GitGraphPipeline),
+        Box::new(sequence::SequencePipeline),
+        Box::new(state::StatePipeline),
         Box::new(architecture::ArchitecturePipeline),
         Box::new(block::BlockPipeline),
         Box::new(c4::C4Pipeline),

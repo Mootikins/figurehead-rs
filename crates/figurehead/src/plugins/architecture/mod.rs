@@ -18,7 +18,7 @@ pub use renderer::ArchRenderer;
 
 use crate::core::{DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
-use tracing::{debug, info, span, warn, Level};
+use tracing::{debug, info, warn};
 
 /// Pipeline for the `architecture` diagram type
 pub struct ArchitecturePipeline;
@@ -30,14 +30,15 @@ impl DiagramPipeline for ArchitecturePipeline {
         "architecture"
     }
 
+    fn description(&self) -> &'static str {
+        "Architecture diagrams (architecture-beta)"
+    }
+
     fn headers(&self) -> &'static [&'static str] {
         KEYWORDS
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "architecture_process", input_len = input.len());
-        let _enter = process_span.enter();
-
         let body = diagram_body(input);
         debug!(body_len = body.len(), "preprocessed architecture input");
 

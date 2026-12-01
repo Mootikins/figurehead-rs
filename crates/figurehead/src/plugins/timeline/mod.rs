@@ -26,7 +26,6 @@ pub use renderer::TimelineRenderer;
 
 use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `timeline` diagram type
 pub struct TimelinePipeline;
@@ -34,6 +33,10 @@ pub struct TimelinePipeline;
 impl DiagramPipeline for TimelinePipeline {
     fn name(&self) -> &'static str {
         "timeline"
+    }
+
+    fn description(&self) -> &'static str {
+        "Timelines"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -49,14 +52,9 @@ impl DiagramPipeline for TimelinePipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_timeline", input_len = input.len());
-        let _enter = process_span.enter();
-
         let diagram = TimelineParser::new().parse(input)?;
         let layout = TimelineLayoutAlgorithm::new().layout(&diagram);
-        let output = TimelineRenderer::with_config(*config).render(&layout);
-        info!("Timeline pipeline completed");
-        Ok(output)
+        Ok(TimelineRenderer::with_config(*config).render(&layout))
     }
 }
 

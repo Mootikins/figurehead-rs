@@ -16,7 +16,6 @@ pub use renderer::GanttRenderer;
 
 use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `gantt` diagram type
 pub struct GanttPipeline;
@@ -24,6 +23,10 @@ pub struct GanttPipeline;
 impl DiagramPipeline for GanttPipeline {
     fn name(&self) -> &'static str {
         "gantt"
+    }
+
+    fn description(&self) -> &'static str {
+        "Gantt charts"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -35,13 +38,8 @@ impl DiagramPipeline for GanttPipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_gantt", input_len = input.len());
-        let _enter = process_span.enter();
-
         let database = GanttParser::new().parse(input)?;
-        let output = GanttRenderer::new(*config).render(&database);
-        info!("gantt pipeline completed");
-        Ok(output)
+        Ok(GanttRenderer::new(*config).render(&database))
     }
 }
 

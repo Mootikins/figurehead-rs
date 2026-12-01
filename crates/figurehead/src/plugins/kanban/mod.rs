@@ -26,7 +26,6 @@ pub use renderer::KanbanRenderer;
 
 use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `kanban` diagram type
 pub struct KanbanPipeline;
@@ -34,6 +33,10 @@ pub struct KanbanPipeline;
 impl DiagramPipeline for KanbanPipeline {
     fn name(&self) -> &'static str {
         "kanban"
+    }
+
+    fn description(&self) -> &'static str {
+        "Kanban boards"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -47,14 +50,9 @@ impl DiagramPipeline for KanbanPipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_kanban", input_len = input.len());
-        let _enter = process_span.enter();
-
         let board = KanbanParser::new().parse(input)?;
         let layout = KanbanLayoutAlgorithm::new(config.style.is_ascii()).layout(&board);
-        let output = KanbanRenderer::with_config(*config).render(&layout);
-        info!("Kanban pipeline completed");
-        Ok(output)
+        Ok(KanbanRenderer::with_config(*config).render(&layout))
     }
 }
 

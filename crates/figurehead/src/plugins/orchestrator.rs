@@ -4,36 +4,25 @@
 //! Detector → Parser → Database → Layout → Renderer
 
 use anyhow::Result;
-use std::collections::HashMap;
-use tracing::{debug, info, span, trace, warn, Level};
+use std::collections::BTreeMap;
+use tracing::span::EnteredSpan;
+use tracing::{debug, info, info_span, span, trace, warn, Level};
 
-use crate::core::{
-    prepend_title, preprocess, Database, Detector, DiagramPipeline, Parser, RenderConfig, Renderer,
-};
-use crate::plugins::class::ClassDatabase;
-use crate::plugins::flowchart::FlowchartDatabase;
-use crate::plugins::gitgraph::GitGraphDatabase;
-use crate::plugins::sequence::SequenceDatabase;
-use crate::plugins::state::StateDatabase;
+use crate::core::{first_word, prepend_title, preprocess, Detector, DiagramPipeline, RenderConfig};
+use crate::plugins::flowchart::{FlowchartDatabase, FlowchartPipeline};
+
+/// Types whose own detection a registered detector of the same name replaces.
+/// For all other types, the detector and the pipeline both count.
+const DETECTOR_TYPES: [&str; 5] = ["class", "flowchart", "gitgraph", "sequence", "state"];
 
 /// Plugin orchestrator that coordinates the entire pipeline
 ///
-/// The orchestrator wires detectors, parsers, layout, and renderer pieces
-/// together so callers can run a full pipeline without handling each trait
-/// manually.
+/// The orchestrator finds the diagram type of the input and runs the
+/// [`DiagramPipeline`] with that name.
+#[derive(Default)]
 pub struct Orchestrator {
-    detectors: HashMap<String, Box<dyn Detector>>,
-    flowchart_parser: Option<crate::plugins::flowchart::FlowchartParser>,
-    flowchart_layout: Option<crate::plugins::flowchart::FlowchartLayoutAlgorithm>,
-    ascii_renderer: Option<crate::plugins::flowchart::FlowchartRenderer>,
-    gitgraph_parser: Option<crate::plugins::gitgraph::GitGraphParser>,
-    gitgraph_renderer: Option<crate::plugins::gitgraph::GitGraphRenderer>,
-    sequence_parser: Option<crate::plugins::sequence::SequenceParser>,
-    sequence_renderer: Option<crate::plugins::sequence::SequenceRenderer>,
-    class_parser: Option<crate::plugins::class::ClassParser>,
-    class_renderer: Option<crate::plugins::class::ClassRenderer>,
-    state_parser: Option<crate::plugins::state::StateParser>,
-    state_renderer: Option<crate::plugins::state::StateRenderer>,
+    // If two confidence values are equal, the first detector or pipeline wins.
+    detectors: BTreeMap<String, Box<dyn Detector>>,
     pipelines: Vec<Box<dyn DiagramPipeline>>,
     render_config: RenderConfig,
 }
@@ -41,22 +30,7 @@ pub struct Orchestrator {
 impl Orchestrator {
     /// Create a new empty orchestrator
     pub fn new() -> Self {
-        Self {
-            detectors: HashMap::new(),
-            flowchart_parser: None,
-            flowchart_layout: None,
-            ascii_renderer: None,
-            gitgraph_parser: None,
-            gitgraph_renderer: None,
-            sequence_parser: None,
-            sequence_renderer: None,
-            class_parser: None,
-            class_renderer: None,
-            state_parser: None,
-            state_renderer: None,
-            pipelines: Vec::new(),
-            render_config: RenderConfig::default(),
-        }
+        Self::default()
     }
 
     /// Create orchestrator with flowchart plugins using default config
@@ -66,26 +40,10 @@ impl Orchestrator {
 
     /// Create orchestrator with flowchart plugins and render config
     pub fn flowchart(config: RenderConfig) -> Self {
-        let mut layout = crate::plugins::flowchart::FlowchartLayoutAlgorithm::new();
-        layout.config_mut().diamond_style = config.diamond_style;
-
         Self {
-            detectors: HashMap::new(),
-            flowchart_parser: Some(crate::plugins::flowchart::FlowchartParser::new()),
-            flowchart_layout: Some(layout),
-            ascii_renderer: Some(crate::plugins::flowchart::FlowchartRenderer::with_config(
-                config,
-            )),
-            gitgraph_parser: None,
-            gitgraph_renderer: None,
-            sequence_parser: None,
-            sequence_renderer: None,
-            class_parser: None,
-            class_renderer: None,
-            state_parser: None,
-            state_renderer: None,
-            pipelines: Vec::new(),
+            pipelines: vec![Box::new(FlowchartPipeline)],
             render_config: config,
+            ..Self::default()
         }
     }
 
@@ -96,34 +54,10 @@ impl Orchestrator {
 
     /// Create orchestrator with all plugins and render config
     pub fn all_plugins(config: RenderConfig) -> Self {
-        let mut layout = crate::plugins::flowchart::FlowchartLayoutAlgorithm::new();
-        layout.config_mut().diamond_style = config.diamond_style;
-
         Self {
-            detectors: HashMap::new(),
-            flowchart_parser: Some(crate::plugins::flowchart::FlowchartParser::new()),
-            flowchart_layout: Some(layout),
-            ascii_renderer: Some(crate::plugins::flowchart::FlowchartRenderer::with_config(
-                config,
-            )),
-            gitgraph_parser: Some(crate::plugins::gitgraph::GitGraphParser::new()),
-            gitgraph_renderer: Some(crate::plugins::gitgraph::GitGraphRenderer::with_style(
-                config.style,
-            )),
-            sequence_parser: Some(crate::plugins::sequence::SequenceParser::new()),
-            sequence_renderer: Some(crate::plugins::sequence::SequenceRenderer::with_style(
-                config.style,
-            )),
-            class_parser: Some(crate::plugins::class::ClassParser::new()),
-            class_renderer: Some(crate::plugins::class::ClassRenderer::with_charset(
-                config.style,
-            )),
-            state_parser: Some(crate::plugins::state::StateParser::new()),
-            state_renderer: Some(crate::plugins::state::StateRenderer::with_style(
-                config.style,
-            )),
             pipelines: crate::plugins::default_pipelines(),
             render_config: config,
+            ..Self::default()
         }
     }
 
@@ -136,11 +70,16 @@ impl Orchestrator {
     }
 
     /// Register a detector plugin
+    ///
+    /// This replaces a detector that already has this name.
     pub fn register_detector(&mut self, name: String, detector: Box<dyn Detector>) {
         self.detectors.insert(name, detector);
     }
 
     /// Register the default set of detectors (flowchart, gitgraph, sequence, class, state)
+    ///
+    /// The pipelines of these types already use these detectors. Thus this is
+    /// necessary only to detect these types without their pipelines.
     pub fn register_default_detectors(&mut self) -> &mut Self {
         use crate::plugins::class::ClassDetector;
         use crate::plugins::flowchart::FlowchartDetector;
@@ -162,9 +101,7 @@ impl Orchestrator {
 
     /// Check if flowchart plugins are available
     pub fn has_flowchart_plugins(&self) -> bool {
-        self.flowchart_parser.is_some()
-            && self.flowchart_layout.is_some()
-            && self.ascii_renderer.is_some()
+        self.pipeline("flowchart").is_ok()
     }
 
     /// Detect diagram type from input text
@@ -182,15 +119,31 @@ impl Orchestrator {
         // Fast path: an explicit mermaid header keyword on the first content
         // line is authoritative (mirrors mermaid's anchored detector regexes)
         // and immune to keyword substrings elsewhere in the document.
-        if let Some(name) = route_by_header(input) {
-            let registered = self.detectors.contains_key(name)
-                || self.pipelines.iter().any(|p| p.name() == name);
-            if registered {
-                info!(detector = name, "Detected diagram type via header keyword");
-                return Ok(name.to_string());
-            }
+        if let Some(name) = self.route_by_header(input) {
+            info!(detector = name, "Detected diagram type via header keyword");
+            return Ok(name.to_string());
         }
         self.detect_by_confidence(input)
+    }
+
+    /// Find the registered type that has the first word as a header
+    fn route_by_header(&self, input: &str) -> Option<&'static str> {
+        let word = first_word(input).trim_end_matches([';', ':']);
+        let registered = |name| {
+            self.detectors.contains_key(name) || self.pipelines.iter().any(|p| p.name() == name)
+        };
+        // A default type can have only a detector, so also look at its headers.
+        crate::plugins::default_pipelines()
+            .iter()
+            .chain(&self.pipelines)
+            .find(|pipeline| {
+                let ignore_case = matches!(pipeline.name(), "flowchart" | "gitgraph");
+                registered(pipeline.name())
+                    && pipeline.headers().iter().any(|header| {
+                        word == *header || ignore_case && word.eq_ignore_ascii_case(header)
+                    })
+            })
+            .map(|pipeline| pipeline.name())
     }
 
     /// Heuristic detection for inputs without an explicit header keyword
@@ -210,6 +163,10 @@ impl Orchestrator {
             .chain(
                 self.pipelines
                     .iter()
+                    .filter(|pipeline| {
+                        !DETECTOR_TYPES.contains(&pipeline.name())
+                            || !self.detectors.contains_key(pipeline.name())
+                    })
                     .map(|pipeline| (pipeline.name(), pipeline.confidence(input))),
             );
 
@@ -239,9 +196,9 @@ impl Orchestrator {
     /// Process input through the complete pipeline
     ///
     /// The input is preprocessed first (frontmatter, `%%{...}%%` directives,
-    /// and `%%` comments stripped), then runs detector → parser → renderer
-    /// using registered plugins. A frontmatter `title:` is rendered as a
-    /// centered line above the diagram output.
+    /// and `%%` comments stripped), then the pipeline of the detected type
+    /// runs. A frontmatter `title:` is rendered as a centered line above the
+    /// diagram output.
     pub fn process(&self, input: &str) -> Result<String> {
         let process_span = span!(Level::INFO, "process_diagram", input_len = input.len());
         let _enter = process_span.enter();
@@ -259,77 +216,39 @@ impl Orchestrator {
         debug!(diagram_type, "Diagram type detected");
         drop(_detect_enter);
 
-        let output = match diagram_type.as_str() {
-            "flowchart" => self.process_flowchart(clean),
-            // The gitgraph plugin reads frontmatter itself (gitGraph config +
-            // title), so it gets the original input and handles its own title.
-            "gitgraph" => return self.process_gitgraph(input),
-            "sequence" => self.process_sequence(clean),
-            "class" => self.process_class(clean),
-            "state" => self.process_state(clean),
-            _ => {
-                if let Some(pipeline) = self
-                    .pipelines
-                    .iter()
-                    .find(|p| p.name() == diagram_type.as_str())
-                {
-                    pipeline.process(clean, &self.render_config)
-                } else {
-                    warn!(diagram_type, "Unsupported diagram type");
-                    Err(anyhow::anyhow!(
-                        "Unsupported diagram type: {}",
-                        diagram_type
-                    ))
-                }
-            }
-        }?;
+        // The gitgraph plugin reads frontmatter itself (gitGraph config +
+        // title), so it gets the original input and handles its own title.
+        if diagram_type == "gitgraph" {
+            return self.run(&diagram_type, input);
+        }
+        let output = self.run(&diagram_type, clean)?;
 
-        // Step 3: Render frontmatter title (if any) above the diagram
+        // Step 2: Render frontmatter title (if any) above the diagram
         Ok(prepend_title(&output, preprocessed.title.as_deref()))
+    }
+
+    /// Find the pipeline with this name
+    fn pipeline(&self, name: &str) -> Result<&dyn DiagramPipeline> {
+        self.pipelines
+            .iter()
+            .find(|pipeline| pipeline.name() == name)
+            .map(|pipeline| pipeline.as_ref())
+            .ok_or_else(|| anyhow::anyhow!("Unsupported diagram type: {}", name))
+    }
+
+    /// Run the pipeline with this name. This does not add a title.
+    fn run(&self, name: &str, input: &str) -> Result<String> {
+        let _span = run_span(name, input);
+        let output = self.pipeline(name)?.process(input, &self.render_config)?;
+        info!(output_len = output.len(), "Pipeline completed successfully");
+        Ok(output)
     }
 
     /// Process flowchart input directly (skip detection)
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_flowchart(&self, input: &str) -> Result<String> {
-        let flowchart_span = span!(Level::INFO, "process_flowchart", input_len = input.len());
-        let _enter = flowchart_span.enter(); // Enter span to track total pipeline duration
-
-        info!("Processing flowchart diagram");
-
-        // Step 1: Parse the input
-        let parse_span = span!(Level::DEBUG, "pipeline_parse");
-        let _parse_enter = parse_span.enter();
-        let parser = self
-            .flowchart_parser
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No flowchart parser available"))?;
-
-        let mut database = FlowchartDatabase::new();
-        parser.parse(input, &mut database)?;
-        debug!(
-            node_count = database.node_count(),
-            edge_count = database.edge_count(),
-            "Parsing completed"
-        );
-        drop(_parse_enter);
-
-        // Step 2: Render the result
-        let render_span = span!(Level::DEBUG, "pipeline_render");
-        let _render_enter = render_span.enter();
-        let renderer = self
-            .ascii_renderer
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No ASCII renderer available"))?;
-
-        let canvas = renderer.render(&database)?;
-        debug!(output_len = canvas.len(), "Rendering completed");
-        drop(_render_enter);
-
-        info!("Pipeline completed successfully");
-
-        // Step 3: Convert canvas to string
-        Ok(canvas)
+        self.run("flowchart", input)
     }
 
     /// Process flowchart input and return both output and the parsed database
@@ -340,269 +259,42 @@ impl Orchestrator {
         &self,
         input: &str,
     ) -> Result<(String, FlowchartDatabase)> {
-        let flowchart_span = span!(
-            Level::INFO,
-            "process_flowchart_with_db",
-            input_len = input.len()
-        );
-        let _enter = flowchart_span.enter();
-
-        info!("Processing flowchart diagram (with database)");
-
-        // Step 1: Parse the input
-        let parse_span = span!(Level::DEBUG, "pipeline_parse");
-        let _parse_enter = parse_span.enter();
-        let parser = self
-            .flowchart_parser
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No flowchart parser available"))?;
-
-        let mut database = FlowchartDatabase::new();
-        parser.parse(input, &mut database)?;
-        debug!(
-            node_count = database.node_count(),
-            edge_count = database.edge_count(),
-            "Parsing completed"
-        );
-        drop(_parse_enter);
-
-        // Step 2: Render the result
-        let render_span = span!(Level::DEBUG, "pipeline_render");
-        let _render_enter = render_span.enter();
-        let renderer = self
-            .ascii_renderer
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No ASCII renderer available"))?;
-
-        let canvas = renderer.render(&database)?;
-        debug!(output_len = canvas.len(), "Rendering completed");
-        drop(_render_enter);
-
-        info!("Pipeline completed successfully");
-
-        Ok((canvas, database))
+        let _span = run_span("flowchart", input);
+        self.pipeline("flowchart")?;
+        FlowchartPipeline::process_with_database(input, &self.render_config)
     }
 
     /// Process git graph input directly (skip detection)
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_gitgraph(&self, input: &str) -> Result<String> {
-        let gitgraph_span = span!(Level::INFO, "process_gitgraph", input_len = input.len());
-        let _enter = gitgraph_span.enter();
-
-        info!("Processing git graph diagram");
-
-        // Step 1: Parse the input
-        let parse_span = span!(Level::DEBUG, "pipeline_parse");
-        let _parse_enter = parse_span.enter();
-        let parser = self
-            .gitgraph_parser
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No git graph parser available"))?;
-
-        let mut database = GitGraphDatabase::new();
-        parser.parse(input, &mut database)?;
-        debug!(
-            node_count = database.node_count(),
-            edge_count = database.edge_count(),
-            "Parsing completed"
-        );
-        drop(_parse_enter);
-
-        // Step 2: Render the result
-        let render_span = span!(Level::DEBUG, "pipeline_render");
-        let _render_enter = render_span.enter();
-        let renderer = self
-            .gitgraph_renderer
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No git graph renderer available"))?;
-
-        let canvas = renderer.render(&database)?;
-        debug!(output_len = canvas.len(), "Rendering completed");
-        drop(_render_enter);
-
-        info!("Git graph processing completed successfully");
-        Ok(canvas)
+        self.run("gitgraph", input)
     }
 
     /// Process sequence diagram input directly (skip detection)
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_sequence(&self, input: &str) -> Result<String> {
-        let sequence_span = span!(Level::INFO, "process_sequence", input_len = input.len());
-        let _enter = sequence_span.enter();
-
-        info!("Processing sequence diagram");
-
-        // Step 1: Parse the input
-        let parse_span = span!(Level::DEBUG, "pipeline_parse");
-        let _parse_enter = parse_span.enter();
-        let parser = self
-            .sequence_parser
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No sequence parser available"))?;
-
-        let mut database = SequenceDatabase::new();
-        parser.parse(input, &mut database)?;
-        debug!(
-            participant_count = database.participant_count(),
-            message_count = database.message_count(),
-            "Parsing completed"
-        );
-        drop(_parse_enter);
-
-        // Step 2: Render the result
-        let render_span = span!(Level::DEBUG, "pipeline_render");
-        let _render_enter = render_span.enter();
-        let renderer = self
-            .sequence_renderer
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No sequence renderer available"))?;
-
-        let canvas = renderer.render(&database)?;
-        debug!(output_len = canvas.len(), "Rendering completed");
-        drop(_render_enter);
-
-        info!("Sequence diagram processing completed successfully");
-        Ok(canvas)
+        self.run("sequence", input)
     }
 
     /// Process class diagram input directly (skip detection)
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_class(&self, input: &str) -> Result<String> {
-        let class_span = span!(Level::INFO, "process_class", input_len = input.len());
-        let _enter = class_span.enter();
-
-        info!("Processing class diagram");
-
-        // Step 1: Parse the input
-        let parse_span = span!(Level::DEBUG, "pipeline_parse");
-        let _parse_enter = parse_span.enter();
-        let parser = self
-            .class_parser
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No class parser available"))?;
-
-        let mut database = ClassDatabase::new();
-        parser.parse(input, &mut database)?;
-        debug!(
-            class_count = database.class_count(),
-            relationship_count = database.relationship_count(),
-            "Parsing completed"
-        );
-        drop(_parse_enter);
-
-        // Step 2: Render the result
-        let render_span = span!(Level::DEBUG, "pipeline_render");
-        let _render_enter = render_span.enter();
-        let renderer = self
-            .class_renderer
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No class renderer available"))?;
-
-        let canvas = renderer.render_database(&database)?;
-        debug!(output_len = canvas.len(), "Rendering completed");
-        drop(_render_enter);
-
-        info!("Class diagram processing completed successfully");
-        Ok(canvas)
+        self.run("class", input)
     }
 
     /// Process state diagram input directly (skip detection)
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_state(&self, input: &str) -> Result<String> {
-        let state_span = span!(Level::INFO, "process_state", input_len = input.len());
-        let _enter = state_span.enter();
-
-        info!("Processing state diagram");
-
-        // Step 1: Parse the input
-        let parse_span = span!(Level::DEBUG, "pipeline_parse");
-        let _parse_enter = parse_span.enter();
-        let parser = self
-            .state_parser
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No state parser available"))?;
-
-        let mut database = StateDatabase::new();
-        parser.parse(input, &mut database)?;
-        debug!(
-            state_count = database.state_count(),
-            transition_count = database.transition_count(),
-            "Parsing completed"
-        );
-        drop(_parse_enter);
-
-        // Step 2: Render the result
-        let render_span = span!(Level::DEBUG, "pipeline_render");
-        let _render_enter = render_span.enter();
-        let renderer = self
-            .state_renderer
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No state renderer available"))?;
-
-        let canvas = renderer.render(&database)?;
-        debug!(output_len = canvas.len(), "Rendering completed");
-        drop(_render_enter);
-
-        info!("State diagram processing completed successfully");
-        Ok(canvas)
+        self.run("state", input)
     }
 }
 
-impl Default for Orchestrator {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Map an explicit mermaid header keyword (first word of the first content
-/// line) to the registered diagram type name, if any.
-fn route_by_header(input: &str) -> Option<&'static str> {
-    let first_line = input
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with("%%"))?;
-    let word = first_line
-        .split_whitespace()
-        .next()?
-        .trim_end_matches([';', ':']);
-    let route = if word.eq_ignore_ascii_case("graph")
-        || word.eq_ignore_ascii_case("flowchart")
-        || word.eq_ignore_ascii_case("flowchart-elk")
-    {
-        "flowchart"
-    } else if word.eq_ignore_ascii_case("gitgraph") {
-        "gitgraph"
-    } else {
-        match word {
-            "sequenceDiagram" => "sequence",
-            "classDiagram" | "classDiagram-v2" => "class",
-            "stateDiagram" | "stateDiagram-v2" => "state",
-            "erDiagram" => "er",
-            "pie" => "pie",
-            "gantt" => "gantt",
-            "journey" => "journey",
-            "timeline" => "timeline",
-            "kanban" => "kanban",
-            "mindmap" => "mindmap",
-            "quadrantChart" => "quadrant",
-            "xychart" | "xychart-beta" => "xychart",
-            "packet" | "packet-beta" => "packet",
-            "requirementDiagram" | "requirement" => "requirement",
-            "info" => "info",
-            "block" | "block-beta" => "block",
-            "architecture" | "architecture-beta" => "architecture",
-            "treemap" | "treemap-beta" => "treemap",
-            "sankey" | "sankey-beta" => "sankey",
-            "radar" | "radar-beta" => "radar",
-            "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => "c4",
-            _ => return None,
-        }
-    };
-    Some(route)
+fn run_span(name: &str, input: &str) -> EnteredSpan {
+    info_span!("run_pipeline", diagram_type = name, input_len = input.len()).entered()
 }
 
 #[cfg(test)]
@@ -695,8 +387,10 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(
             result.unwrap_err().to_string(),
-            "No flowchart parser available"
+            "Unsupported diagram type: flowchart"
         );
+        assert!(orchestrator.process_flowchart(input).is_err());
+        assert!(orchestrator.process_flowchart_with_database(input).is_err());
     }
 
     #[test]

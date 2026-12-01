@@ -126,9 +126,7 @@ pub fn parse_flowchart(input: &str) -> String {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn render_diagram(input: &str) -> Result<String, JsValue> {
-    let mut orchestrator = Orchestrator::with_all_plugins();
-    orchestrator.register_default_detectors();
-    orchestrator
+    Orchestrator::with_all_plugins()
         .process(input)
         .map_err(|e| JsValue::from_str(&format!("{}", e)))
 }
@@ -151,9 +149,7 @@ pub fn render_diagram_with_style(input: &str, style: &str) -> Result<String, JsV
         style: character_set,
         ..Default::default()
     };
-    let mut orchestrator = Orchestrator::all_plugins(config);
-    orchestrator.register_default_detectors();
-    orchestrator
+    Orchestrator::all_plugins(config)
         .process(input)
         .map_err(|e| JsValue::from_str(&format!("{}", e)))
 }
@@ -187,10 +183,8 @@ pub fn render_diagram_json(input: &str, style: &str) -> String {
         style: character_set,
         ..Default::default()
     };
-    let mut orchestrator = Orchestrator::all_plugins(config);
-    orchestrator.register_default_detectors();
 
-    match orchestrator.process(input) {
+    match Orchestrator::all_plugins(config).process(input) {
         Ok(output) => {
             let warnings = take_warnings();
             serde_json::json!({

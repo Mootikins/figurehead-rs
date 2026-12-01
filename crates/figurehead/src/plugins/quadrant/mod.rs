@@ -24,7 +24,6 @@ pub use renderer::QuadrantRenderer;
 
 use crate::core::{DiagramPipeline, RenderConfig};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `quadrantChart` diagram type
 pub struct QuadrantPipeline;
@@ -34,21 +33,18 @@ impl DiagramPipeline for QuadrantPipeline {
         "quadrant"
     }
 
+    fn description(&self) -> &'static str {
+        "Quadrant charts"
+    }
+
     fn headers(&self) -> &'static [&'static str] {
         &["quadrantChart"]
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_quadrant", input_len = input.len());
-        let _enter = process_span.enter();
-        info!("Processing quadrant chart");
-
         let db = QuadrantParser::new().parse(input)?;
         let layout_result = layout::layout(&db);
-        let output = QuadrantRenderer::new(*config).render(&db, &layout_result);
-
-        info!("Quadrant chart processing completed");
-        Ok(output)
+        Ok(QuadrantRenderer::new(*config).render(&db, &layout_result))
     }
 }
 

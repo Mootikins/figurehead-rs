@@ -34,7 +34,6 @@ pub use renderer::C4Renderer;
 
 use crate::core::{DiagramPipeline, RenderConfig};
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `C4Context` diagram type
 pub struct C4Pipeline;
@@ -42,6 +41,10 @@ pub struct C4Pipeline;
 impl DiagramPipeline for C4Pipeline {
     fn name(&self) -> &'static str {
         "c4"
+    }
+
+    fn description(&self) -> &'static str {
+        "C4 diagrams (Context/Container/Component/Dynamic/Deployment)"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -55,13 +58,8 @@ impl DiagramPipeline for C4Pipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_c4", input_len = input.len());
-        let _enter = process_span.enter();
-
         let diagram = C4Parser::new().parse(input)?;
-        let output = C4Renderer::new(*config).render(&diagram);
-        info!(output_len = output.len(), "c4 pipeline completed");
-        Ok(output)
+        Ok(C4Renderer::new(*config).render(&diagram))
     }
 }
 

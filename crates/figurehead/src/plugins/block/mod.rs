@@ -32,7 +32,6 @@ pub use renderer::BlockRenderer;
 use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
-use tracing::{info, span, Level};
 
 /// Pipeline for the `block` diagram type
 pub struct BlockPipeline;
@@ -40,6 +39,10 @@ pub struct BlockPipeline;
 impl DiagramPipeline for BlockPipeline {
     fn name(&self) -> &'static str {
         "block"
+    }
+
+    fn description(&self) -> &'static str {
+        "Block diagrams (block-beta)"
     }
 
     fn headers(&self) -> &'static [&'static str] {
@@ -51,14 +54,9 @@ impl DiagramPipeline for BlockPipeline {
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "process_block", input_len = input.len());
-        let _enter = process_span.enter();
-
         let diagram = BlockParser::new().parse(input)?;
         let layout = BlockLayoutEngine::new().layout(&diagram);
-        let output = BlockRenderer::new(*config).render(&diagram, &layout);
-        info!(output_len = output.len(), "Block pipeline completed");
-        Ok(output)
+        Ok(BlockRenderer::new(*config).render(&diagram, &layout))
     }
 }
 

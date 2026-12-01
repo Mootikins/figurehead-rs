@@ -45,8 +45,11 @@ const OTHER_TYPES: &str =
 
 fn detect(input: &str) -> Option<String> {
     let mut orchestrator = Orchestrator::with_all_plugins();
+    let detected = orchestrator.detect_diagram_type(input).ok();
+    // This call must not change the result.
     orchestrator.register_default_detectors();
-    orchestrator.detect_diagram_type(input).ok()
+    assert_eq!(orchestrator.detect_diagram_type(input).ok(), detected);
+    detected
 }
 
 #[track_caller]

@@ -18,7 +18,7 @@ pub use renderer::ErRenderer;
 
 use crate::core::{DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
-use tracing::{debug, info, span, Level};
+use tracing::{debug, info};
 
 /// Pipeline for the `erDiagram` diagram type
 pub struct ErPipeline;
@@ -28,14 +28,15 @@ impl DiagramPipeline for ErPipeline {
         "er"
     }
 
+    fn description(&self) -> &'static str {
+        "Entity-relationship diagrams"
+    }
+
     fn headers(&self) -> &'static [&'static str] {
         &["erDiagram"]
     }
 
     fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let process_span = span!(Level::INFO, "er_process", input_len = input.len());
-        let _enter = process_span.enter();
-
         let body = diagram_body(input);
         debug!(body_len = body.len(), "preprocessed er input");
 
