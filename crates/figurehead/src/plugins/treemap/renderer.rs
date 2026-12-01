@@ -98,17 +98,14 @@ impl TreemapRenderer {
                 let rows = 1 + usize::from(region.show_value);
                 let inner_h = r.h - 2;
                 let top = r.y + 1 + inner_h.saturating_sub(rows) / 2;
-                let center_x = r.x + r.w / 2;
-                canvas.draw_text_centered(center_x, top, &name);
+                canvas.draw_text_centered(r.cx(), top, &name);
                 if region.show_value {
                     let value = region.value.map(format_value).unwrap_or_default();
-                    canvas.draw_text_centered(center_x, top + 1, &value);
+                    canvas.draw_text_centered(r.cx(), top + 1, &value);
                 }
             }
             RegionKind::Merged => {
-                let center_x = r.x + r.w / 2;
-                let mid = r.y + r.h / 2;
-                canvas.draw_text_centered(center_x, mid, self.ellipsis());
+                canvas.draw_text_centered(r.cx(), r.cy(), self.ellipsis());
             }
         }
     }

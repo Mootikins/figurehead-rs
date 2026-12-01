@@ -96,15 +96,14 @@ impl FlowchartRenderer {
         }
     }
 
-    /// Draw a subgraph boundary with centered title
+    /// Draw a subgraph boundary without its title
     fn draw_subgraph(&self, canvas: &mut AsciiCanvas, subgraph: &PositionedSubgraph) {
         let frame = Rect::new(subgraph.x, subgraph.y, subgraph.width, subgraph.height);
         canvas.draw_frame(frame, &BoxChars::double(self.style));
-        self.draw_subgraph_top(canvas, subgraph);
     }
 
-    /// Draw the top border and its title. A second call, after the edges,
-    /// removes the edges that cross it.
+    /// Draw the top border again, with its centered title. This call comes
+    /// after the edges, and removes the edges that cross the border.
     fn draw_subgraph_top(&self, canvas: &mut AsciiCanvas, subgraph: &PositionedSubgraph) {
         let chars = BoxChars::double(self.style);
         let (x, y, w) = (subgraph.x, subgraph.y, subgraph.width);

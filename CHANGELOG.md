@@ -109,7 +109,8 @@ examples from the official mermaid syntax docs render successfully.
   quadrant frame, or C4 boxes.
 - Flowchart subgraph titles show wide characters, and long titles do not cover
   the corners. A `<br>` in a title becomes a space. As in other text, a
-  character without a width, such as a combining accent, or a tab is not drawn.
+  character without a width, such as a combining accent or a Thai vowel mark, or
+  a tab is not drawn.
 - In a sequence diagram, if the last section of a block is empty, its label is
   not drawn. Before, the end of a label wider than the block could show after
   the bottom border.
