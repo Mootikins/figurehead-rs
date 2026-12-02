@@ -15,6 +15,50 @@ use figurehead::plugins::state::{StateDatabase, StateParser};
 use figurehead::plugins::{default_pipelines, Orchestrator};
 use figurehead::{prepend_title, preprocess, CharacterSet, DiamondStyle, RenderConfig};
 
+/// Collects the WARN and ERROR events of the parsers. It ignores layout and
+/// renderer events, because these do not show a bad input statement.
+#[derive(Default)]
+struct WarnCollector(std::sync::Mutex<Vec<String>>);
+
+impl tracing::Subscriber for WarnCollector {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        let target = metadata.target();
+        metadata.is_event()
+            && *metadata.level() <= tracing::Level::WARN
+            && target.starts_with("figurehead")
+            && !target.ends_with("::layout")
+            && !target.ends_with("::renderer")
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Fields(String);
+        impl tracing::field::Visit for Fields {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                use std::fmt::Write;
+                let _ = match field.name() {
+                    "message" => write!(self.0, "{value:?}"),
+                    name => write!(self.0, " {name}={value:?}"),
+                };
+            }
+        }
+        let mut fields = Fields(String::new());
+        event.record(&mut fields);
+        self.0.lock().unwrap().push(fields.0);
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
 /// Figurehead - Convert Mermaid.js diagrams to ASCII art
 #[derive(Parser)]
 #[command(name = "figurehead")]
@@ -442,8 +486,21 @@ impl FigureheadApp {
                     eprintln!("Detected diagram type: {}", diagram_type);
                 }
 
-                // Try to process it
-                match self.orchestrator.process(&content) {
+                // A parser logs a WARN event when it skips a statement.
+                let collector = std::sync::Arc::new(WarnCollector::default());
+                let result = tracing::subscriber::with_default(collector.clone(), || {
+                    self.orchestrator.process(&content)
+                });
+                let skipped = std::mem::take(&mut *collector.0.lock().unwrap());
+                let result = result.and_then(|output| match skipped.len() {
+                    0 => Ok(output),
+                    _ => Err(anyhow!(
+                        "the parser skipped input:\n  {}",
+                        skipped.join("\n  ")
+                    )),
+                });
+
+                match result {
                     Ok(_) => {
                         println!("✓ Valid {} diagram", diagram_type);
                         Ok(())

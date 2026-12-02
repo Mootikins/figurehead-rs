@@ -75,6 +75,10 @@ examples from the official mermaid syntax docs render successfully.
   - Component filtering: Ability to filter logs by specific components using RUST_LOG syntax
 
 ### Changed
+- `figurehead validate` fails if a parser skips a statement. It shows the
+  warnings of the parser. `convert` continues to skip a bad statement. The
+  sequence, gitGraph, timeline, journey, kanban and info parsers do not report
+  a skipped line, thus `validate` cannot find it in these types.
 - Large diagrams render faster. The output does not change. Examples with the
   release build: a chain of 2000 classes takes 0.20 s (was 3.4 s), a C4
   diagram with 2000 relations takes 0.64 s (was 12.7 s), 500 nested composite
