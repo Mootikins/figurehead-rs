@@ -485,6 +485,7 @@ fn resolve_edges(
                 index.get(edge.rhs_id.as_str()),
             ) else {
                 warn!(
+                    skipped = true,
                     lhs = %edge.lhs_id,
                     rhs = %edge.rhs_id,
                     "edge references undeclared id; skipping"

@@ -1064,7 +1064,7 @@ impl StateRenderer {
             .filter_map(|note| {
                 if let Some(target) = &note.target {
                     if !layout.states.iter().any(|s| &s.id == target) {
-                        warn!(skipped = true, target = %target, "Note target not present in layout; skipping note");
+                        warn!(target = %target, "Note target not present in layout; skipping note");
                         return None;
                     }
                 }
