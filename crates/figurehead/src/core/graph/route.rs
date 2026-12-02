@@ -34,6 +34,13 @@
 //!
 //! Note for item B6: each route lists the lane cells that it shares with
 //! other routes, so many edges to one end give n² cells in the output.
+//!
+//! Known limit: the ports. Each edge needs a port cell at each end, except
+//! where edges share a trunk, and a self loop needs two port cells of one
+//! box. A 5 x 5 node has about 12 port cells, so it has room for about 6
+//! self loops. No retry adds ports: such an edge keeps a `Violation`. Of 77
+//! failed edges in 2000 random plain graphs, 70 are self loops on nodes
+//! with 7 to 13 loops, and 3 are parallel edges in a set of 7.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
