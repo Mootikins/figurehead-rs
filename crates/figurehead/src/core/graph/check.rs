@@ -125,8 +125,15 @@ fn add(found: &mut Vec<Violation>, rule: Rule, item: Item, other: Option<Item>) 
     found.push(Violation { rule, item, other });
 }
 
+/// True if two rectangles share a cell. A rectangle of size 0 has no cell.
 fn overlaps(a: &Rect, b: &Rect) -> bool {
-    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+    let cells = |r: &Rect| r.w > 0 && r.h > 0;
+    cells(a)
+        && cells(b)
+        && a.x < b.right()
+        && b.x < a.right()
+        && a.y < b.bottom()
+        && b.y < a.bottom()
 }
 
 /// The cells inside the border of `r`
@@ -1224,5 +1231,12 @@ mod tests {
             .edges
             .push(route(&path(&[(2, 3), (2, 4), (3, 4), (3, 5)])));
         assert_eq!(check(&graph, &layout), []);
+    }
+
+    #[test]
+    fn a_rectangle_of_size_0_overlaps_nothing() {
+        let line = Rect::new(11, 15, 0, 2);
+        assert!(!overlaps(&Rect::new(10, 16, 4, 1), &line));
+        assert!(overlaps(&Rect::new(10, 16, 4, 1), &Rect::new(11, 15, 1, 2)));
     }
 }
