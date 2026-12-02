@@ -75,6 +75,9 @@ examples from the official mermaid syntax docs render successfully.
   - Component filtering: Ability to filter logs by specific components using RUST_LOG syntax
 
 ### Changed
+- A packet diagram shows a legend below the diagram when a box cuts a label.
+  The legend gives the bit range and the full text of each such label, for
+  example `110: SYN`.
 - The WASM build does not use `tracing-wasm` now. That crate brought in
   `tracing-subscriber` 0.2.25, which has a known vulnerability. The browser
   console shows only WARN and ERROR events, and the editor makes no

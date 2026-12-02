@@ -396,3 +396,23 @@ fn detection_works_through_frontmatter() {
         "pie".to_string()
     );
 }
+
+#[test]
+fn packet_legend_gives_the_full_text_of_a_cut_label() {
+    let input = "packet\n0-3: \"Data Offset\"\n4: \"SYN\"\n5-7: \"Res\"\n8-71: \"Very long field name that the box cuts on two rows\"\n";
+    let output = convert(input).unwrap();
+    let legend: Vec<&str> = output.lines().skip_while(|l| !l.is_empty()).collect();
+    assert_eq!(
+        legend,
+        [
+            "",
+            "  0-3: Data Offset",
+            "  4: SYN",
+            "  8-71: Very long field name that the box cuts on two rows",
+        ],
+        "{output}"
+    );
+    // No legend when each label fits. The blank line follows the title.
+    let udp = convert(PACKET_UDP).unwrap();
+    assert_eq!(udp.lines().filter(|l| l.is_empty()).count(), 1, "{udp}");
+}

@@ -4,8 +4,8 @@
 //! boxed fields spanning their bit ranges at 2 characters per bit, a byte
 //! offset gutter per row, and fields wrapping across 32-bit rows.
 
-use super::database::PacketDiagram;
-use super::layout::{layout, PacketRow};
+use super::database::{PacketDiagram, PacketField};
+use super::layout::{layout, PacketRow, RowSegment};
 use crate::core::{pad_text, text_cells, truncate_to_width, CharacterSet, RenderConfig};
 use tracing::{debug, span, Level};
 
@@ -116,6 +116,34 @@ impl PacketRenderer {
             border_line(last_bits, None, &chars)
         ));
 
+        // The full text of each label that its box cuts, below the diagram.
+        let mut cut: Vec<&PacketField> = Vec::new();
+        for row in &rows {
+            for seg in row
+                .segments
+                .iter()
+                .filter(|s| text_cells(&s.label) > inner_width(s))
+            {
+                let bit = row.start_bit + seg.start;
+                // The fields are in bit order, and they have no gaps.
+                let field = &diagram.fields[diagram.fields.partition_point(|f| f.end < bit)];
+                if cut.last().is_none_or(|c| c.start != field.start) {
+                    cut.push(field);
+                }
+            }
+        }
+        if !cut.is_empty() {
+            lines.push(String::new());
+        }
+        for field in cut {
+            let bits = if field.start == field.end {
+                field.start.to_string()
+            } else {
+                format!("{}-{}", field.start, field.end)
+            };
+            lines.push(format!("{gutter_pad}{bits}: {}", pad_text(&field.label, 0)));
+        }
+
         let output = lines
             .iter()
             .map(|l| l.trim_end())
@@ -175,12 +203,17 @@ fn border_line(above: Option<u64>, below: Option<u64>, chars: &PacketChars) -> S
     line
 }
 
+/// The number of cells between the two bars of a segment
+fn inner_width(seg: &RowSegment) -> usize {
+    (2 * (seg.end - seg.start + 1) - 1) as usize
+}
+
 /// Build a row's content line: field separators plus centered labels. The
 /// fields of a row have no gaps between them.
 fn content_line(row: &PacketRow, chars: &PacketChars) -> String {
     let mut line = String::new();
     for seg in &row.segments {
-        let inner_width = (2 * (seg.end - seg.start + 1) - 1) as usize;
+        let inner_width = inner_width(seg);
         let label = truncate_to_width(&seg.label, inner_width, "");
         let pad = (inner_width - text_cells(&label)) / 2;
         line.push(chars.bar);
