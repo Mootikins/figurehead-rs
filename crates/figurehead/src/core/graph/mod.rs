@@ -29,6 +29,8 @@ pub(crate) use labels::{place_labels, Unplaced};
 pub(crate) use place::{place, place_with, Placement, Ranks};
 pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};
 
+use std::collections::BTreeMap;
+
 use super::{Direction, Rect};
 
 /// A width and a height in cells
@@ -367,6 +369,14 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
         .iter()
         .map(|e| e.labels.places().iter().flatten().count())
         .sum();
+    // The edges at each end, to find the neighbours of a failed edge
+    let mut at_end: BTreeMap<End, Vec<usize>> = BTreeMap::new();
+    for (e, edge) in edges.iter().enumerate() {
+        at_end.entry(edge.from).or_default().push(e);
+        if edge.to != edge.from {
+            at_end.entry(edge.to).or_default().push(e);
+        }
+    }
     // The graph with the node gap of the retry
     let mut spaced = graph.clone();
     let mut grow: Vec<usize> = Vec::new();
@@ -408,9 +418,11 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
         let mut again = vec![false; edges.len()];
         for s in &routed.stuck {
             let stuck = &edges[s.edge.0];
-            let ends = [stuck.from, stuck.to];
-            for (e, edge) in edges.iter().enumerate() {
-                again[e] |= e == s.edge.0 || ends.contains(&edge.from) || ends.contains(&edge.to);
+            again[s.edge.0] = true;
+            for end in [stuck.from, stuck.to] {
+                for &e in at_end.get(&end).into_iter().flatten() {
+                    again[e] = true;
+                }
             }
         }
         for u in &unplaced {
