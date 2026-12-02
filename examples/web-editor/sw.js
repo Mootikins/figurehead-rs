@@ -1,7 +1,7 @@
 // Figurehead Service Worker
 // Provides offline capability by caching app shell and WASM
 
-const CACHE_NAME = 'figurehead-v1';
+const CACHE_NAME = 'figurehead-v0.5.0';
 const ASSETS = [
   '/',
   '/index.html',
