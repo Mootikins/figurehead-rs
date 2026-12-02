@@ -1,0 +1,191 @@
+//! Builders and random graphs for the tests of the graph core.
+
+use proptest::prelude::*;
+
+use super::{
+    Direction, Edge, EdgeLabels, End, Graph, Group, GroupFlow, GroupId, Marks, Node, NodeId, Side,
+    Sides, Size, Spacing, StyleClass,
+};
+
+pub(super) const SPACING: Spacing = Spacing {
+    node_gap: 1,
+    rank_gap: 2,
+    padding: 1,
+};
+
+pub(super) fn node(w: usize, h: usize, group: Option<usize>) -> Node {
+    let size = Size::new(w, h);
+    Node {
+        size,
+        group: group.map(GroupId),
+        ports: Sides::inside_corners(size),
+        beside: None,
+    }
+}
+
+pub(super) fn note(w: usize, h: usize, group: Option<usize>, target: End, side: Side) -> Node {
+    Node {
+        beside: Some((target, side)),
+        ..node(w, h, group)
+    }
+}
+
+pub(super) fn edge(from: End, to: End) -> Edge {
+    Edge {
+        from,
+        to,
+        labels: EdgeLabels::default(),
+        style: StyleClass(0),
+        marks: Marks::default(),
+        visible: true,
+    }
+}
+
+pub(super) fn n(i: usize) -> End {
+    End::Node(NodeId(i))
+}
+
+pub(super) fn group(parent: Option<usize>, title: Size) -> Group {
+    Group {
+        parent: parent.map(GroupId),
+        title,
+        flow: GroupFlow::Shared,
+    }
+}
+
+pub(super) fn graph(
+    direction: Direction,
+    nodes: Vec<Node>,
+    groups: Vec<Group>,
+    edges: Vec<Edge>,
+) -> Graph {
+    Graph {
+        direction,
+        nodes,
+        groups,
+        edges,
+        spacing: SPACING,
+    }
+}
+
+pub(super) const DIRECTIONS: [Direction; 4] = [
+    Direction::TopDown,
+    Direction::BottomUp,
+    Direction::LeftRight,
+    Direction::RightLeft,
+];
+
+/// A random graph: nodes, nested groups, notes, and edges between
+/// nodes, notes and groups, with self loops, parallel edges and cycles.
+/// The group of a note is random: the core uses the group of its target.
+pub(super) fn graphs() -> impl Strategy<Value = Graph> {
+    graphs_with(Shape::ANY)
+}
+
+/// The limits of a random graph
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Shape {
+    /// The smallest width and height of a node
+    pub min_side: usize,
+    /// The smallest gaps and padding
+    pub min_gap: usize,
+    /// The number of edge styles
+    pub styles: u8,
+    /// Random marks at the ends of the edges
+    pub marks: bool,
+    /// A mark at the end of each edge, as a flowchart arrow
+    pub end_marks: bool,
+}
+
+impl Shape {
+    pub const ANY: Shape = Shape {
+        min_side: 1,
+        min_gap: 0,
+        styles: 1,
+        marks: false,
+        end_marks: false,
+    };
+}
+
+/// A random graph with the limits of `shape`
+pub(super) fn graphs_with(shape: Shape) -> impl Strategy<Value = Graph> {
+    let low = shape.min_side.max(1);
+    let sizes = (low..9.max(low + 1), low..5.max(low + 1));
+    let index = any::<prop::sample::Index>;
+    let maybe = any::<Option<prop::sample::Index>>;
+    (
+        prop::collection::vec((sizes.clone(), maybe()), 1..12),
+        prop::collection::vec((maybe(), (0usize..7, 0usize..3)), 0..6),
+        prop::collection::vec((sizes, index(), any::<bool>(), 0usize..4, maybe()), 0..4),
+        prop::collection::vec(
+            (
+                index(),
+                index(),
+                0u8..10,
+                any::<u8>(),
+                any::<(bool, bool)>(),
+            ),
+            0..16,
+        ),
+        (0usize..4, 0usize..3, 0usize..4, 0usize..3),
+    )
+        .prop_map(
+            move |(raw_nodes, raw_groups, raw_notes, raw_edges, (d, gap, rank_gap, pad))| {
+                // A parent always has a smaller index, so the tree has no cycle.
+                let groups: Vec<Group> = raw_groups
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (parent, title))| {
+                        let parent = parent.filter(|_| i > 0).map(|p| p.index(i));
+                        group(parent, Size::new(title.0, title.1))
+                    })
+                    .collect();
+                let pick = |g: Option<prop::sample::Index>| {
+                    g.filter(|_| !groups.is_empty())
+                        .map(|g| g.index(groups.len()))
+                };
+                let mut nodes: Vec<Node> = raw_nodes
+                    .iter()
+                    .map(|((w, h), g)| node(*w, *h, pick(*g)))
+                    .collect();
+                let base = nodes.len();
+                for ((w, h), target, on_group, side, g) in raw_notes {
+                    let target = if on_group && !groups.is_empty() {
+                        End::Group(GroupId(target.index(groups.len())))
+                    } else {
+                        n(target.index(base))
+                    };
+                    nodes.push(note(w, h, pick(g), target, Side::ALL[side]));
+                }
+                let end = |i: prop::sample::Index, kind: u8| {
+                    if kind == 0 && !groups.is_empty() {
+                        End::Group(GroupId(i.index(groups.len())))
+                    } else {
+                        n(i.index(nodes.len()))
+                    }
+                };
+                let edges = raw_edges
+                    .into_iter()
+                    .map(|(a, b, kind, style, (start, end_mark))| Edge {
+                        style: StyleClass(style % shape.styles.max(1)),
+                        marks: Marks {
+                            start: shape.marks && start,
+                            end: shape.end_marks || (shape.marks && end_mark),
+                        },
+                        ..edge(end(a, kind), end(b, kind % 5))
+                    })
+                    .collect();
+                Graph {
+                    direction: DIRECTIONS[d],
+                    nodes,
+                    groups,
+                    edges,
+                    spacing: Spacing {
+                        node_gap: gap + shape.min_gap,
+                        rank_gap: rank_gap + shape.min_gap,
+                        padding: pad + shape.min_gap,
+                    },
+                }
+            },
+        )
+}

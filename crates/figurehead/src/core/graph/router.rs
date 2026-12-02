@@ -43,7 +43,7 @@ impl Dir {
     }
 
     /// One step in this direction; `None` when it would leave the grid
-    fn step(self, x: usize, y: usize) -> Option<(usize, usize)> {
+    pub fn step(self, x: usize, y: usize) -> Option<(usize, usize)> {
         match self {
             Dir::Up => y.checked_sub(1).map(|y| (x, y)),
             Dir::Down => Some((x, y + 1)),

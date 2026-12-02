@@ -16,11 +16,15 @@ mod notes;
 mod order;
 mod place;
 mod rank;
+mod route;
 pub(crate) mod router;
+#[cfg(test)]
+mod testing;
 mod tree;
 
 pub(crate) use check::{check, Rule};
 pub(crate) use place::{place, Placement};
+pub(crate) use route::{layout, route};
 
 use super::{Direction, Rect};
 

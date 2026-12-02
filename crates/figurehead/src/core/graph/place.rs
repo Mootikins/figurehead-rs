@@ -613,72 +613,9 @@ fn needs(tree: &Tree, sizes: &[GroupSize], extra: &[usize]) -> (Vec<usize>, Vec<
 mod tests {
     use proptest::prelude::*;
 
-    use super::super::{
-        check, Edge, EdgeLabels, Group, GroupFlow, GroupId, Layout, Marks, Node, NodeId, Spacing,
-        StyleClass,
-    };
+    use super::super::testing::*;
+    use super::super::{check, Edge, GroupId, Layout, NodeId, StyleClass};
     use super::*;
-
-    const SPACING: Spacing = Spacing {
-        node_gap: 1,
-        rank_gap: 2,
-        padding: 1,
-    };
-
-    fn node(w: usize, h: usize, group: Option<usize>) -> Node {
-        let size = Size::new(w, h);
-        Node {
-            size,
-            group: group.map(GroupId),
-            ports: Sides::inside_corners(size),
-            beside: None,
-        }
-    }
-
-    fn note(w: usize, h: usize, group: Option<usize>, target: End, side: Side) -> Node {
-        Node {
-            beside: Some((target, side)),
-            ..node(w, h, group)
-        }
-    }
-
-    fn edge(from: End, to: End) -> Edge {
-        Edge {
-            from,
-            to,
-            labels: EdgeLabels::default(),
-            style: StyleClass(0),
-            marks: Marks::default(),
-            visible: true,
-        }
-    }
-
-    fn n(i: usize) -> End {
-        End::Node(NodeId(i))
-    }
-
-    fn group(parent: Option<usize>, title: Size) -> Group {
-        Group {
-            parent: parent.map(GroupId),
-            title,
-            flow: GroupFlow::Shared,
-        }
-    }
-
-    fn graph(
-        direction: Direction,
-        nodes: Vec<Node>,
-        groups: Vec<Group>,
-        edges: Vec<Edge>,
-    ) -> Graph {
-        Graph {
-            direction,
-            nodes,
-            groups,
-            edges,
-            spacing: SPACING,
-        }
-    }
 
     /// The violations of R1 to R6 for a placement without routes
     fn violations(graph: &Graph, placed: &Placement) -> Vec<super::super::Violation> {
@@ -705,13 +642,6 @@ mod tests {
             Direction::RightLeft => b.right() <= a.x,
         }
     }
-
-    const DIRECTIONS: [Direction; 4] = [
-        Direction::TopDown,
-        Direction::BottomUp,
-        Direction::LeftRight,
-        Direction::RightLeft,
-    ];
 
     #[test]
     fn an_empty_graph_has_no_size() {
@@ -1168,74 +1098,6 @@ mod tests {
         );
         let placed = place(&g);
         assert_eq!(center(&placed.nodes[0]), center(&placed.nodes[1]));
-    }
-
-    /// A random graph: nodes, nested groups, notes, and edges between
-    /// nodes, notes and groups, with self loops, parallel edges and cycles.
-    /// The group of a note is random: the core uses the group of its target.
-    fn graphs() -> impl Strategy<Value = Graph> {
-        let sizes = (1usize..9, 1usize..5);
-        let index = any::<prop::sample::Index>;
-        let maybe = any::<Option<prop::sample::Index>>;
-        (
-            prop::collection::vec((sizes.clone(), maybe()), 1..12),
-            prop::collection::vec((maybe(), (0usize..7, 0usize..3)), 0..6),
-            prop::collection::vec((sizes, index(), any::<bool>(), 0usize..4, maybe()), 0..4),
-            prop::collection::vec((index(), index(), 0u8..10), 0..16),
-            (0usize..4, 0usize..3, 0usize..4, 0usize..3),
-        )
-            .prop_map(
-                |(raw_nodes, raw_groups, raw_notes, raw_edges, (d, gap, rank_gap, pad))| {
-                    // A parent always has a smaller index, so the tree has no cycle.
-                    let groups: Vec<Group> = raw_groups
-                        .iter()
-                        .enumerate()
-                        .map(|(i, (parent, title))| {
-                            let parent = parent.filter(|_| i > 0).map(|p| p.index(i));
-                            group(parent, Size::new(title.0, title.1))
-                        })
-                        .collect();
-                    let pick = |g: Option<prop::sample::Index>| {
-                        g.filter(|_| !groups.is_empty())
-                            .map(|g| g.index(groups.len()))
-                    };
-                    let mut nodes: Vec<Node> = raw_nodes
-                        .iter()
-                        .map(|((w, h), g)| node(*w, *h, pick(*g)))
-                        .collect();
-                    let base = nodes.len();
-                    for ((w, h), target, on_group, side, g) in raw_notes {
-                        let target = if on_group && !groups.is_empty() {
-                            End::Group(GroupId(target.index(groups.len())))
-                        } else {
-                            n(target.index(base))
-                        };
-                        nodes.push(note(w, h, pick(g), target, Side::ALL[side]));
-                    }
-                    let end = |i: prop::sample::Index, kind: u8| {
-                        if kind == 0 && !groups.is_empty() {
-                            End::Group(GroupId(i.index(groups.len())))
-                        } else {
-                            n(i.index(nodes.len()))
-                        }
-                    };
-                    let edges = raw_edges
-                        .into_iter()
-                        .map(|(a, b, kind)| edge(end(a, kind), end(b, kind % 5)))
-                        .collect();
-                    Graph {
-                        direction: DIRECTIONS[d],
-                        nodes,
-                        groups,
-                        edges,
-                        spacing: Spacing {
-                            node_gap: gap,
-                            rank_gap,
-                            padding: pad,
-                        },
-                    }
-                },
-            )
     }
 
     /// A graph from [`graphs`] with only edges between nodes that go to a
