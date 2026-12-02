@@ -47,11 +47,13 @@ pub(super) struct Growth {
     pub gaps: Vec<usize>,
     /// More cells for the margin around the layout
     pub margin: usize,
+    /// More cells for the gap between two boxes in one rank
+    pub node_gap: usize,
 }
 
 impl Growth {
     pub fn is_empty(&self) -> bool {
-        self.margin == 0 && self.gaps.iter().all(|&g| g == 0)
+        self.margin == 0 && self.node_gap == 0 && self.gaps.iter().all(|&g| g == 0)
     }
 }
 
@@ -61,18 +63,22 @@ impl Growth {
 ///   (one free lane and its side).
 /// - A segment with no rank gap of its own (a self loop), and an edge that
 ///   is stuck at the same segment as in the round before, also grow the
-///   margin by 2: such a route needs room around the boxes.
+///   margin and the node gap by 2: such a route needs room beside the
+///   boxes, which a rank gap does not give.
 /// - A label without room grows the rank gap of its segment by the size of
-///   the label along the ranks plus 2.
+///   the label along the ranks plus 2. A label with no rank gap of its own,
+///   or without room in the round before too, also grows the node gap by
+///   the size of the label across the ranks plus 2.
 pub(super) fn growth(
     ranks: &Ranks,
     edges: &[Edge],
     stuck: &[Stuck],
-    before: &[Stuck],
+    before: (&[Stuck], &[Unplaced]),
     unplaced: &[Unplaced],
 ) -> Growth {
     let mut add = vec![0; ranks.bands.len().saturating_sub(1)];
     let mut margin = 0;
+    let mut node_gap = 0;
     let mut grow = |gaps: Vec<usize>, by: usize| {
         for g in gaps {
             if let Some(a) = add.get_mut(g) {
@@ -83,8 +89,9 @@ pub(super) fn growth(
     for s in stuck {
         let e = s.edge.0;
         let (gaps, own) = gaps_of(ranks, &edges[e], &ranks.lane[e], s.segment);
-        if !own || before.contains(s) {
+        if !own || before.0.contains(s) {
             margin = 2;
+            node_gap = node_gap.max(2);
         }
         grow(gaps, 2);
     }
@@ -96,9 +103,18 @@ pub(super) fn growth(
             Place::End => lanes.len(),
         };
         let along = if ranks.across { u.size.w } else { u.size.h };
-        grow(gaps_of(ranks, &edges[u.edge], lanes, segment).0, along + 2);
+        let (gaps, own) = gaps_of(ranks, &edges[u.edge], lanes, segment);
+        if !own || before.1.contains(u) {
+            let across = if ranks.across { u.size.h } else { u.size.w };
+            node_gap = node_gap.max(across + 2);
+        }
+        grow(gaps, along + 2);
     }
-    Growth { gaps: add, margin }
+    Growth {
+        gaps: add,
+        margin,
+        node_gap,
+    }
 }
 
 /// True for each gap whose size changed between two placements
