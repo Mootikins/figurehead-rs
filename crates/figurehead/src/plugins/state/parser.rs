@@ -193,9 +193,8 @@ impl StateParser {
     /// - `id` (standalone declaration)
     fn parse_state_decl_tail(&self, tail: &str) -> Result<Statement> {
         let tail = tail.trim();
-        if tail.starts_with('"') {
+        if let Some(rest) = tail.strip_prefix('"') {
             // state "description" as id
-            let rest = &tail[1..];
             let close = rest
                 .find('"')
                 .ok_or_else(|| anyhow::anyhow!("Unterminated quoted description"))?;
@@ -250,9 +249,8 @@ impl StateParser {
     /// the line opens a multi-line note block instead.
     fn parse_note_line(&self, line: &str) -> Result<Option<Statement>> {
         let tail = line[4..].trim(); // strip "note"
-        if tail.starts_with('"') {
+        if let Some(rest) = tail.strip_prefix('"') {
             // Floating note: note "text" as id
-            let rest = &tail[1..];
             let close = rest
                 .find('"')
                 .ok_or_else(|| anyhow::anyhow!("Unterminated floating note text"))?;

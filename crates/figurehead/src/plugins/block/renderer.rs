@@ -515,7 +515,7 @@ mod tests {
     fn renders_simple_boxes_ascii() {
         let out = render("block\n  a b\n", CharacterSet::Ascii);
         assert!(out.contains('+'), "ascii corners:\n{out}");
-        assert!(!out.chars().any(|c| !c.is_ascii()), "pure ascii:\n{out}");
+        assert!(out.is_ascii(), "pure ascii:\n{out}");
     }
 
     #[test]
@@ -578,9 +578,6 @@ mod tests {
             "block\n  columns 2\n  db[(\"DB\")] c((\"c\"))\n  block:ID\n    A\n  end\n  ar<[\"x\"]>(down)\n  A --> db\n",
             CharacterSet::Ascii,
         );
-        assert!(
-            !out.chars().any(|c| !c.is_ascii()),
-            "pure ascii output:\n{out}"
-        );
+        assert!(out.is_ascii(), "pure ascii output:\n{out}");
     }
 }

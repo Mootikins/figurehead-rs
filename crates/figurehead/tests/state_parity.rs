@@ -555,10 +555,7 @@ fn ascii_mode_output_is_pure_ascii() {
     Comp --> [*]
 ";
     let output = render_ascii(input);
-    assert!(
-        output.chars().all(|c| c.is_ascii()),
-        "non-ascii char in:\n{output}"
-    );
+    assert!(output.is_ascii(), "non-ascii char in:\n{output}");
     assert!(output.contains("(*)"));
 }
 

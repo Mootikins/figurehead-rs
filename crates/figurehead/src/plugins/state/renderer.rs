@@ -1127,6 +1127,7 @@ impl StateRenderer {
     /// Draw the planned notes: left notes in the reserved left margin, right
     /// notes to the right of the diagram content, floating notes at the
     /// bottom
+    #[allow(clippy::too_many_arguments)]
     fn draw_notes(
         &self,
         canvas: &mut AsciiCanvas,

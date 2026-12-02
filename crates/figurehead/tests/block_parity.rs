@@ -222,10 +222,7 @@ fn ascii_mode_stays_pure_ascii() {
     let out = render_ascii(
         "block\ncolumns 1\n  db((\"DB\"))\n  arrow<[\"go\"]>(down)\n  block:ID\n    A B\n  end\n  space\n  D\n  ID --> D\n",
     );
-    assert!(
-        out.chars().all(|c| c.is_ascii()),
-        "non-ascii characters in ascii mode:\n{out}"
-    );
+    assert!(out.is_ascii(), "non-ascii characters in ascii mode:\n{out}");
     assert!(out.contains('v'), "ascii down arrowhead:\n{out}");
     assert!(out.contains('+'), "ascii corners:\n{out}");
 }

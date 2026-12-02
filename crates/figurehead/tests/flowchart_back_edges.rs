@@ -33,9 +33,9 @@ fn assert_segments_avoid_nodes(input: &str) {
                     continue;
                 }
                 let overlaps = hix >= node.x
-                    && lox <= node.x + node.width - 1
+                    && lox < node.x + node.width
                     && hiy >= node.y
-                    && loy <= node.y + node.height - 1;
+                    && loy < node.y + node.height;
                 assert!(
                     !overlaps,
                     "edge {}->{} segment ({},{})-({},{}) crosses node '{}' \

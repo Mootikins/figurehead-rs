@@ -82,8 +82,8 @@ fn sequence_cjk_participant_boxes_aligned() {
     let box_cols = border_cols(lines[0], VERTICALS);
     assert_eq!(box_cols.len(), 4, "expected two boxes:\n{output}");
     let centers = [
-        (box_cols[0] + box_cols[1] + 1) / 2,
-        (box_cols[2] + box_cols[3] + 1) / 2,
+        (box_cols[0] + box_cols[1]).div_ceil(2),
+        (box_cols[2] + box_cols[3]).div_ceil(2),
     ];
     // The last line is lifeline-only.
     let lifelines = border_cols(lines.last().unwrap(), &['│']);

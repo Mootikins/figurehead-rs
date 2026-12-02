@@ -213,9 +213,9 @@ impl C4Renderer {
                         }
                     }
                 }
-            } else if l_rel_is_clear(&blocked, a, b) {
-                self.draw_l_rel(canvas, &blocked, a, b, rel, &chars, corner, &label);
-            } else if !self.route_rel(canvas, &blocked, a, b, rel, &chars, corner, &label) {
+            } else if l_rel_is_clear(&blocked, a, b)
+                || !self.route_rel(canvas, &blocked, a, b, rel, &chars, corner, &label)
+            {
                 self.draw_l_rel(canvas, &blocked, a, b, rel, &chars, corner, &label);
             }
         } else if !x_overlap && y_overlap {

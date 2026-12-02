@@ -154,13 +154,12 @@ fn item_parser<'src>() -> impl Parser<'src, &'src str, (String, Option<f64>)> {
 
     // Leaf: name (":" | ",") value [:::class]
     let leaf = name
-        .clone()
         .then_ignore(inline_whitespace())
         .then_ignore(one_of(":,"))
         .then_ignore(inline_whitespace())
         .then(number)
         .then_ignore(inline_whitespace())
-        .then_ignore(class_selector.clone().or_not())
+        .then_ignore(class_selector.or_not())
         .then_ignore(inline_whitespace())
         .then_ignore(end())
         .map(|(n, v)| (n, Some(v)));

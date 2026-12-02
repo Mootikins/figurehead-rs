@@ -396,10 +396,7 @@ fn test_ascii_charset_lane_rendering() {
     assert!(output.contains('@'), "ascii merge glyph:\n{output}");
     assert!(output.contains('|'), "ascii vertical:\n{output}");
     assert!(output.contains('+'), "ascii junction:\n{output}");
-    assert!(
-        output.chars().all(|c| c.is_ascii()),
-        "no unicode in ascii mode:\n{output}"
-    );
+    assert!(output.is_ascii(), "no unicode in ascii mode:\n{output}");
 }
 
 // =============================================================================

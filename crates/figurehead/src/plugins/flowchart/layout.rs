@@ -1166,9 +1166,9 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                                 && n.width > 0
                                 && n.height > 0
                                 && hix >= n.x
-                                && lox <= n.x + n.width - 1
+                                && lox < n.x + n.width
                                 && hiy >= n.y
-                                && loy <= n.y + n.height - 1
+                                && loy < n.y + n.height
                         })
                     };
                     let route_x = max_width + 2; // Route 2 cells past right edge

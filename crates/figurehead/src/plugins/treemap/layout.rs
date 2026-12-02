@@ -74,7 +74,7 @@ enum Direction {
 
 impl Direction {
     fn at_depth(depth: usize) -> Self {
-        if depth % 2 == 0 {
+        if depth.is_multiple_of(2) {
             Direction::Horizontal
         } else {
             Direction::Vertical

@@ -447,8 +447,7 @@ fn rel_routes_around_blocking_boundary() {
     let bot = lines.iter().position(|l| l.contains('╚')).unwrap();
     // The connector must bypass the boundary, visible beside the frame on
     // every row the frame occupies -- not vanish behind it.
-    for row in top..=bot {
-        let line = lines[row];
+    for (row, line) in lines.iter().enumerate().take(bot + 1).skip(top) {
         let last_frame = line
             .char_indices()
             .filter(|(_, c)| matches!(c, '║' | '╗' | '╝'))

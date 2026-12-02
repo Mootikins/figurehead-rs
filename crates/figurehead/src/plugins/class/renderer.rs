@@ -411,8 +411,7 @@ impl ClassRenderer {
             // Vertical: the shared column must lie strictly inside both
             // boxes and cross no other box on the way
             let x = rel.from_x;
-            let inside =
-                |c: &PositionedClass| c.width >= 3 && x >= c.x + 1 && x <= c.x + c.width - 2;
+            let inside = |c: &PositionedClass| c.width >= 3 && x > c.x && x <= c.x + c.width - 2;
             let (Some(from), Some(to)) = (
                 layout.classes.iter().find(|c| c.name == rel.from_class),
                 layout.classes.iter().find(|c| c.name == rel.to_class),

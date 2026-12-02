@@ -139,7 +139,7 @@ impl Detector for FlowchartDetector {
         // Competing headers only count when they START a line — substring
         // matches false-positive on ordinary words ("pie" in "copied").
         let competing_header = input.lines().any(|line| {
-            let word = line.trim().split_whitespace().next().unwrap_or("");
+            let word = line.split_whitespace().next().unwrap_or("");
             matches!(
                 word,
                 "classDiagram" | "sequenceDiagram" | "gantt" | "pie" | "journey" | "erDiagram"
