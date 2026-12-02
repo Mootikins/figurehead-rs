@@ -9,7 +9,7 @@ use super::layout::{
     ClassLayoutAlgorithm, ClassLayoutResult, PositionedClass, PositionedNamespace, PositionedNote,
     PositionedRelationship,
 };
-use super::router::{self, Dir, Pass, RectMask};
+use crate::core::graph::router::{self, Dir, Pass, RectMask};
 use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet, Rect};
 
 /// Direction an arrowhead points (toward the class it touches)

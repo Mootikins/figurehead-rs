@@ -8,10 +8,10 @@
 
 use super::database::{C4Boundary, C4Diagram, C4Element, C4Item, C4Rel, C4Type};
 use super::layout::{self, Block};
+use crate::core::graph::router::{self, Dir, Pass, RectMask};
 use crate::core::{
     skip, text_cells, wrap_label, AsciiCanvas, BoxChars, Diagnostics, LineChars, Rect, RenderConfig,
 };
-use crate::plugins::class::router::{self, Dir, Pass, RectMask};
 use std::collections::HashMap;
 use tracing::{debug, info, span, warn, Level};
 

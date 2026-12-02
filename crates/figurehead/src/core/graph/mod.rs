@@ -11,6 +11,7 @@
 //! [`check`] states the rules R1 to R6 that each layout must obey.
 
 mod check;
+pub(crate) mod router;
 
 pub(crate) use check::{check, Rule};
 
