@@ -133,8 +133,9 @@ because it is an external Mermaid plugin.
   `pipeline_render`. One event, `Pipeline completed successfully`, replaces
   the last event of each type.
 - The compact and pretty log formats show control characters as escapes. The
-  pretty format has no colors. The JSON format escapes only the control
-  characters.
+  pretty format has no colors. The compact format has colors only if stderr
+  is a terminal and `NO_COLOR` is not set. The JSON format escapes only the
+  control characters.
 - Flowchart edges, state splits and merges, and the CLI colors do not change
   between runs. Figurehead draws them in the order of the source text. If two
   composite states declare the same state ID, the first block gets the
@@ -189,6 +190,8 @@ because it is an external Mermaid plugin.
   `PROMPT.md`, `TASKS.md` and `err.txt`, because they were out of date. `AGENTS.md` describes the
   architecture.
 - The root `tests/wasm_integration.rs`. Cargo never compiled it.
+- The old debug examples `debug_lr`, `test_labels` and `test_lr` of the
+  `figurehead` crate.
 
 ### Fixed
 
@@ -219,6 +222,7 @@ because it is an external Mermaid plugin.
 - gitGraph skips an `accDescr { ... }` block. Before, it read the text in
   the block as statements.
 - A gitGraph tag that contains U+001F stays one tag.
+- The `figurehead` and `figurehead-cli` packages contain the `LICENSE` file.
 
 ### Known limits
 
