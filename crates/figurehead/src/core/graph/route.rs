@@ -31,6 +31,9 @@
 //! - An end cell is next to a port of its box, and the route leaves it
 //!   straight (R4). An edge between a group and a member ends inside the
 //!   border.
+//!
+//! Note for item B6: each route lists the lane cells that it shares with
+//! other routes, so many edges to one end give n² cells in the output.
 
 use std::collections::{HashMap, HashSet};
 
