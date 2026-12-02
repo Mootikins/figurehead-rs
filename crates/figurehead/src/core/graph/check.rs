@@ -33,6 +33,7 @@ pub(crate) enum Rule {
     /// R4. A visible edge has a route; an invisible edge has none. A route
     /// is a connected orthogonal path inside the layout, with no cell two
     /// times. Each end cell is next to a port and leaves the side straight.
+    /// A route of one cell has at most one mark.
     Path,
     /// R5. A route meets the frame of a group only where it crosses a
     /// border or a divider straight. It never enters a title or a corner.
@@ -40,7 +41,8 @@ pub(crate) enum Rule {
     GroupFrame,
     /// R6. Two routes share a cell only where they cross straight, or where
     /// they have the same style and the same start or the same end. A mark
-    /// cell is shared only with a mark of the same end.
+    /// cell is shared only with a mark of the same end. Two edges with the
+    /// same ends do not use the same cells, so the reader sees both.
     SharedCell,
 }
 
@@ -118,7 +120,7 @@ pub(crate) fn check(graph: &Graph, layout: &Layout) -> Vec<Violation> {
     check_boxes(graph, layout, &mut found);
     let visits = check_paths(graph, layout, &mut found);
     check_cells(layout, &visits, &mut found);
-    check_shared(graph, &visits, &mut found);
+    check_shared(graph, layout, &visits, &mut found);
     check_labels(graph, layout, &visits, &mut found);
     found.sort_unstable();
     found.dedup();
@@ -185,7 +187,7 @@ fn check_boxes(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) {
         if !has_size(r, node.size) || !whole.contains(r) {
             add(found, Rule::Boxes, item, None);
         }
-        parts[node.group.map_or(top, |g| g.0)].push((*r, item));
+        parts[graph.group_of(NodeId(i)).map_or(top, |g| g.0)].push((*r, item));
     }
     for (i, (group, b)) in graph.groups.iter().zip(&layout.groups).enumerate() {
         let item = Item::Group(GroupId(i));
@@ -256,12 +258,47 @@ fn outward((x, y): (usize, usize), side: Side) -> Option<(usize, usize)> {
     }
 }
 
+/// The side of group rectangle `r` that `cell` is next to, from inside
+fn inner_side(r: &Rect, (x, y): (usize, usize)) -> Option<Side> {
+    let i = interior(r);
+    if !i.contains_point(x, y) {
+        None
+    } else if y == i.y {
+        Some(Side::Top)
+    } else if y + 1 == i.bottom() {
+        Some(Side::Bottom)
+    } else if x == i.x {
+        Some(Side::Left)
+    } else if x + 1 == i.right() {
+        Some(Side::Right)
+    } else {
+        None
+    }
+}
+
 /// True if the end cell `cells[0]` is next to a port of `end`, and the route
-/// leaves that side straight
-fn end_is_good(graph: &Graph, layout: &Layout, end: End, cells: &[(usize, usize)]) -> bool {
-    let (rect, ports) = end_box(graph, layout, end);
-    port_side(&rect, &ports, cells[0])
-        .is_some_and(|side| cells.len() == 1 || outward(cells[0], side) == Some(cells[1]))
+/// leaves that side straight.
+///
+/// An edge between a group and a node or group inside it ends inside the
+/// border: the route goes from the inner end to the inner side of the
+/// border.
+fn end_is_good(
+    graph: &Graph,
+    layout: &Layout,
+    end: End,
+    other: End,
+    cells: &[(usize, usize)],
+) -> bool {
+    // The second cell is one step away from the side.
+    let straight = |away: Side| cells.len() == 1 || outward(cells[0], away) == Some(cells[1]);
+    match end {
+        End::Group(g) if graph.inside(other, g) => inner_side(&layout.groups[g.0].rect, cells[0])
+            .is_some_and(|side| straight(side.opposite())),
+        _ => {
+            let (rect, ports) = end_box(graph, layout, end);
+            port_side(&rect, &ports, cells[0]).is_some_and(straight)
+        }
+    }
 }
 
 fn adjacent(a: (usize, usize), b: (usize, usize)) -> bool {
@@ -291,8 +328,10 @@ fn check_paths(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) -> Vi
             || cells
                 .iter()
                 .any(|&(x, y)| x >= layout.size.w || y >= layout.size.h)
-            || !end_is_good(graph, layout, edge.from, cells)
-            || !end_is_good(graph, layout, edge.to, &reversed)
+            || !end_is_good(graph, layout, edge.from, edge.to, cells)
+            || !end_is_good(graph, layout, edge.to, edge.from, &reversed)
+            // One cell cannot hold two marks.
+            || (cells.len() == 1 && edge.marks.start && edge.marks.end)
         {
             add(found, Rule::Path, item, None);
         }
@@ -376,8 +415,34 @@ fn may_share(a: &Edge, b: &Edge) -> bool {
     a.style == b.style && (a.from == b.from || a.to == b.to)
 }
 
+/// The cells of a route
+type Cells = Vec<(usize, usize)>;
+
 /// R6
-fn check_shared(graph: &Graph, visits: &Visits, found: &mut Vec<Violation>) {
+fn check_shared(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec<Violation>) {
+    // Parallel edges: the same ends, the same cells
+    // (from, to, edge, sorted cells)
+    let mut routed: Vec<(End, End, usize, Cells)> = graph
+        .edges
+        .iter()
+        .zip(&layout.edges)
+        .enumerate()
+        .filter_map(|(i, (e, r))| {
+            let mut cells = r.as_ref()?.cells.clone();
+            cells.sort_unstable();
+            Some((e.from, e.to, i, cells))
+        })
+        .collect();
+    routed.sort_unstable();
+    for same_ends in routed.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+        for (k, a) in same_ends.iter().enumerate() {
+            for b in same_ends[k + 1..].iter().filter(|b| b.3 == a.3) {
+                let (a, b) = (Item::Edge(EdgeId(a.2)), Item::Edge(EdgeId(b.2)));
+                add(found, Rule::SharedCell, a, Some(b));
+            }
+        }
+    }
+
     for same_cell in visits.by_row.chunk_by(|a, b| (a.x, a.y) == (b.x, b.y)) {
         for (k, a) in same_cell.iter().enumerate() {
             for b in &same_cell[k + 1..] {
@@ -849,8 +914,11 @@ mod tests {
 
     #[test]
     fn r3_a_member_outside_its_group() {
-        let (mut graph, layout) = group();
+        let (mut graph, mut layout) = group();
         graph.nodes[2].group = Some(GroupId(0));
+        // Edge 1 would then go from a member to its group: remove its route.
+        graph.edges[1].visible = false;
+        layout.edges[1] = None;
         assert_eq!(rules(&graph, &layout), [Rule::Boxes]);
     }
 
@@ -1093,5 +1161,59 @@ mod tests {
                 other: Some(Item::Edge(EdgeId(2))),
             }]
         );
+    }
+
+    #[test]
+    fn r6_parallel_edges_on_the_same_cells() {
+        let (mut graph, mut layout) = columns();
+        graph.edges.push(graph.edges[0].clone());
+        layout.edges.push(layout.edges[0].clone());
+        assert_eq!(
+            check(&graph, &layout),
+            [Violation {
+                rule: Rule::SharedCell,
+                item: Item::Edge(EdgeId(0)),
+                other: Some(Item::Edge(EdgeId(2))),
+            }]
+        );
+    }
+
+    #[test]
+    fn r4_a_route_of_one_cell_with_two_marks() {
+        let (mut graph, mut layout) = columns();
+        layout.nodes[1] = Rect::new(0, 4, 5, 3);
+        layout.edges[0] = route(&[(2, 3)]);
+        assert_eq!(check(&graph, &layout), []);
+        graph.edges[0].marks.start = true;
+        assert_eq!(rules(&graph, &layout), [Rule::Path]);
+    }
+
+    #[test]
+    fn an_edge_from_a_member_to_its_group_ends_inside_the_border() {
+        let (mut graph, mut layout) = group();
+        graph.edges.push(edge(n(0), End::Group(GroupId(0)), 0));
+        layout.edges.push(route(&[(1, 3)]));
+        assert_eq!(check(&graph, &layout), []);
+    }
+
+    #[test]
+    fn r4_an_edge_from_a_member_to_its_group_that_stops_short() {
+        let (mut graph, mut layout) = group();
+        graph.edges.push(edge(n(0), End::Group(GroupId(0)), 0));
+        layout.edges.push(route(&[(3, 5), (3, 6)]));
+        assert_eq!(rules(&graph, &layout), [Rule::Path]);
+    }
+
+    #[test]
+    fn a_note_is_in_the_group_of_its_target() {
+        let (mut graph, mut layout) = group();
+        // The note says no group, but its target A is in group 0.
+        let note = Node {
+            beside: Some((n(0), Side::Bottom)),
+            ..node(2, 1, None)
+        };
+        graph.nodes.push(note);
+        layout.nodes.push(Rect::new(5, 6, 2, 1));
+        assert_eq!(check(&graph, &layout), []);
     }
 }

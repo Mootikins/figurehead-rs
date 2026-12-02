@@ -60,6 +60,15 @@ pub(crate) enum Side {
 
 impl Side {
     pub const ALL: [Side; 4] = [Side::Top, Side::Right, Side::Bottom, Side::Left];
+
+    pub fn opposite(self) -> Side {
+        match self {
+            Side::Top => Side::Bottom,
+            Side::Right => Side::Left,
+            Side::Bottom => Side::Top,
+            Side::Left => Side::Right,
+        }
+    }
 }
 
 /// One value for each side of a rectangle
@@ -156,7 +165,8 @@ pub(crate) struct Spacing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Node {
     pub size: Size,
-    /// The innermost group that holds the node
+    /// The innermost group that holds the node. The core ignores this
+    /// field for a note: see [`Graph::group_of`]
     pub group: Option<GroupId>,
     pub ports: Sides<Span>,
     /// A note: the core puts it on this side of its target. The target is
@@ -187,7 +197,7 @@ pub(crate) struct Group {
 }
 
 /// One end of an edge
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum End {
     Node(NodeId),
     /// The edge stops at the border of the group
@@ -259,6 +269,52 @@ pub(crate) struct Graph {
     pub groups: Vec<Group>,
     pub edges: Vec<Edge>,
     pub spacing: Spacing,
+}
+
+impl Graph {
+    /// The target and the side of node `v`, if `v` is a note.
+    ///
+    /// A node with `beside` is a note only if its target exists and is not
+    /// a note. Otherwise the core treats it as an ordinary node.
+    pub fn note(&self, v: NodeId) -> Option<(End, Side)> {
+        let (target, side) = self.nodes[v.0].beside?;
+        let valid = match target {
+            End::Node(t) => t != v && self.nodes.get(t.0)?.beside.is_none(),
+            End::Group(g) => g.0 < self.groups.len(),
+        };
+        valid.then_some((target, side))
+    }
+
+    /// The innermost group that holds node `v`.
+    ///
+    /// A note is always in the group of its target: beside a node, in the
+    /// group of the node; beside a group, in the parent of the group. This
+    /// rule replaces `Node::group` for a note.
+    pub fn group_of(&self, v: NodeId) -> Option<GroupId> {
+        match self.note(v) {
+            Some((End::Node(t), _)) => self.nodes[t.0].group,
+            Some((End::Group(g), _)) => self.groups[g.0].parent,
+            None => self.nodes[v.0].group,
+        }
+    }
+
+    /// True if `end` is inside group `g`, at any depth. A group is not
+    /// inside itself.
+    pub fn inside(&self, end: End, g: GroupId) -> bool {
+        let mut at = match end {
+            End::Node(v) => self.group_of(v),
+            End::Group(h) => self.groups[h.0].parent,
+        };
+        // A cycle of parents is not valid; the limit stops the walk.
+        for _ in 0..=self.groups.len() {
+            match at {
+                Some(h) if h == g => return true,
+                Some(h) => at = self.groups[h.0].parent,
+                None => return false,
+            }
+        }
+        false
+    }
 }
 
 /// The place of a group in a layout
