@@ -67,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `timeline`, `journey` and `sequenceDiagram` header keyword; a timeline
   line that starts with `accTitle` or `accDescr` without `:` (a period); a
   gitGraph `title` statement (the diagram title).
+- State diagrams show a note on a state inside a composite state, also if
+  the `note` line is outside the composite block.
 
 ## [0.5.0] - 2026-12-02
 
@@ -294,8 +296,6 @@ because it is an external Mermaid plugin.
   defects.
 - A subgraph title can cover an edge that enters through the top border.
 - The labels of a state split can overlap.
-- Figurehead drops a state note if its state is in a composite state and the
-  `note` line is outside the composite block.
 - Very deep nests are slow. 1000 levels of composite states take about 5 s,
   and 2000 levels take about 40 s. A program that renders untrusted input
   must limit the input size.

@@ -260,3 +260,38 @@ fn first_declared_composite_owns_a_repeated_state() {
     };
     assert_eq!([label("P"), label("Q")], ["Hello", "X"]);
 }
+
+#[test]
+fn note_outside_the_composite_block_is_shown_on_the_inner_state() {
+    let input = "stateDiagram-v2
+    state Outer {
+        Inner --> Other
+    }
+    note right of Inner : hello note
+";
+    let db = parse(input);
+    assert!(db.notes().is_empty(), "the note stays at the top level");
+    let output = render(input);
+    assert!(output.contains("hello note"), "{output}");
+}
+
+#[test]
+fn note_in_a_nested_composite_and_a_region_is_shown() {
+    let input = "stateDiagram-v2
+    state A {
+        state B {
+            C --> D
+        }
+    }
+    state R {
+        X --> Y
+        --
+        Z --> W
+    }
+    note left of C : deep note
+    note right of Z : region note
+";
+    let output = render(input);
+    assert!(output.contains("deep note"), "{output}");
+    assert!(output.contains("region note"), "{output}");
+}

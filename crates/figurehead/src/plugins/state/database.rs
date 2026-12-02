@@ -341,8 +341,19 @@ impl StateDatabase {
     }
 
     /// Add a note
+    ///
+    /// A note on a state inside a composite state or a region goes to the
+    /// database of that state, as for a transition.
     pub fn add_note(&mut self, note: StateNote) {
-        self.notes.push(note);
+        let placement = note
+            .target
+            .as_deref()
+            .map_or(EndpointPlacement::Local, |id| self.locate_endpoint(id));
+        match placement {
+            EndpointPlacement::InComposite(idx) => self.composites[idx].1.add_note(note),
+            EndpointPlacement::InRegion(idx) => self.regions[idx].add_note(note),
+            EndpointPlacement::Local | EndpointPlacement::Unknown => self.notes.push(note),
+        }
     }
 
     /// All notes
