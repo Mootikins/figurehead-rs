@@ -128,6 +128,12 @@ impl StateLayoutAlgorithm {
             return ranks;
         };
 
+        // The targets of each state, in the order of the transitions
+        let mut targets: HashMap<&str, Vec<&String>> = HashMap::new();
+        for edge in db.transitions() {
+            targets.entry(&edge.from).or_default().push(&edge.to);
+        }
+
         // BFS from start
         queue.push_back((start, 0));
 
@@ -139,9 +145,9 @@ impl StateLayoutAlgorithm {
             ranks.insert(state_id.clone(), rank);
 
             // Add all states reachable from this one
-            for edge in db.transitions() {
-                if edge.from == state_id && !visited.contains(&edge.to) {
-                    queue.push_back((edge.to.clone(), rank + 1));
+            for &to in targets.get(state_id.as_str()).into_iter().flatten() {
+                if !visited.contains(to) {
+                    queue.push_back((to.clone(), rank + 1));
                 }
             }
         }
