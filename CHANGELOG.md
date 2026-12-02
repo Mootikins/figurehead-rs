@@ -86,10 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Its children keep their link to it. A repeat directly after the first
   copy gets no edge to itself. The new `GitGraphDatabase::replace_commit`
   does this (a 0.5.0 known limit).
-- gitGraph: a link from a later commit to an earlier commit on the same
-  branch, for example to a merge from a repeated commit ID, leaves the
-  branch line, as the backward arrow in Mermaid does. Before, the link was
-  on the branch line and could not be seen.
+- gitGraph: a link from a later commit to an earlier commit, for example to
+  a merge from a repeated commit ID, leaves the branch line of the later
+  commit, as the backward arrow in Mermaid does. Before, the link ran on a
+  branch line, through other commits or out of sight.
 - Flowchart: a quoted label can continue on more lines, as in Mermaid. Each
   line is a text row without its indentation. A quoted `click` tooltip can
   also continue on more lines. A quote without a closing quote ends at the

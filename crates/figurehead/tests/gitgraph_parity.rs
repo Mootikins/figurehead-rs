@@ -671,3 +671,42 @@ fn test_title_statement_sets_the_title_and_accessibility_text_does_not() {
     let db = parse(input).unwrap();
     assert_eq!(db.title(), Some("New"));
 }
+
+/// X is repeated later on dev and is the second parent of the earlier merge
+/// commit c1. The backward link must not run through D1 on the dev lane.
+const BACKWARD_FROM_OTHER_LANE: &str = "gitGraph\n  commit id:\"A\"\n  branch dev\n  commit id:\"X\"\n  checkout main\n  merge dev id:\"c1\"\n  checkout dev\n  commit id:\"D1\"\n  commit id:\"X\"\n";
+
+fn link_cells(input: &str, from: &str, to: &str) -> (Vec<(usize, usize)>, (usize, usize)) {
+    use figurehead::core::LayoutAlgorithm;
+    use figurehead::plugins::gitgraph::GitGraphLayoutAlgorithm;
+    let db = parse(input).unwrap();
+    let layout = GitGraphLayoutAlgorithm::new().layout(&db).unwrap();
+    let edge = layout
+        .edges
+        .iter()
+        .find(|e| e.from_id == from && e.to_id == to)
+        .unwrap();
+    let mut cells = Vec::new();
+    for pair in edge.waypoints.windows(2) {
+        let ((x1, y1), (x2, y2)) = (pair[0], pair[1]);
+        for x in x1.min(x2)..=x1.max(x2) {
+            for y in y1.min(y2)..=y1.max(y2) {
+                cells.push((x, y));
+            }
+        }
+    }
+    let d1 = layout.commits.iter().find(|c| c.id == "D1").unwrap();
+    (cells, (d1.x, d1.y))
+}
+
+#[test]
+fn test_backward_link_from_another_lane_does_not_cross_a_commit() {
+    for header in ["gitGraph\n", "gitGraph TB:\n"] {
+        let input = BACKWARD_FROM_OTHER_LANE.replace("gitGraph\n", header);
+        let (cells, d1) = link_cells(&input, "X", "c1");
+        assert!(
+            !cells.contains(&d1),
+            "{header}: {cells:?} crosses D1 at {d1:?}"
+        );
+    }
+}
