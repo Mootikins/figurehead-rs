@@ -173,17 +173,6 @@ When debugging diagram processing issues, enable debug logging to see:
 - **Layout**: Layer assignment, node positioning, edge routing, and canvas dimensions
 - **Rendering**: Canvas creation, nodes/edges drawn, and final output size
 
-Example output with `--log-level debug --log-format pretty`:
-
-```
-INFO  figurehead::plugins::orchestrator: Starting diagram processing pipeline
-DEBUG figurehead::plugins::orchestrator: Diagram type detected diagram_type=flowchart
-DEBUG figurehead::plugins::flowchart::parser: Parsing completed node_count=3 edge_count=2
-DEBUG figurehead::plugins::flowchart::layout: Layout completed node_count=3 edge_count=2 width=45 height=12
-DEBUG figurehead::plugins::flowchart::renderer: Rendering completed output_len=234 canvas_width=45 canvas_height=12
-INFO  figurehead::plugins::orchestrator: Pipeline completed successfully
-```
-
 ## Development
 
 ### Building

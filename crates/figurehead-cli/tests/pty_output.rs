@@ -6,20 +6,6 @@
 use expectrl::{spawn, Expect, Regex};
 use std::time::Duration;
 
-/// Helper to build the CLI binary path
-fn cli_binary() -> std::path::PathBuf {
-    // Find workspace root by looking for Cargo.toml with [workspace]
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::env::current_dir().unwrap());
-
-    // Go up to workspace root
-    let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
-
-    // Binary is in target/debug/figurehead
-    workspace_root.join("target/debug/figurehead")
-}
-
 /// Spawn CLI with given args and input, return output
 fn run_cli(args: &[&str], input: &str) -> Result<String, Box<dyn std::error::Error>> {
     // Write input to temp file
@@ -28,14 +14,7 @@ fn run_cli(args: &[&str], input: &str) -> Result<String, Box<dyn std::error::Err
     std::fs::write(&input_path, input)?;
 
     // Build command
-    let bin = cli_binary();
-    if !bin.exists() {
-        return Err(format!(
-            "Binary not found at {:?}. Run `cargo build -p figurehead-cli` first.",
-            bin
-        )
-        .into());
-    }
+    let bin = env!("CARGO_BIN_EXE_figurehead");
 
     let mut cmd_args = vec!["convert", "-i", input_path.to_str().unwrap()];
     cmd_args.extend(args);
@@ -44,7 +23,7 @@ fn run_cli(args: &[&str], input: &str) -> Result<String, Box<dyn std::error::Err
     let script_path = temp_dir.path().join("run.sh");
     let script_content = format!(
         "#!/bin/sh\nexport FIGUREHEAD_LOG_LEVEL=off\nexec {} {}\n",
-        bin.display(),
+        bin,
         cmd_args.join(" ")
     );
     std::fs::write(&script_path, &script_content)?;

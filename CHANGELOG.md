@@ -174,7 +174,7 @@ because it is an external Mermaid plugin.
   states take 0.5 s (was 3.8 to 5.6 s), and 2000 nested subgraphs take 0.4 s
   (was 7.4 s).
 - The release profile uses `lto = true` and `codegen-units = 1`. The WASM
-  file is 1.88 MB (was 2.13 MB). Release builds take more time.
+  file is 1.92 MB (was 2.13 MB). Release builds take more time.
 - The web editor server ignores the query string, so `/?diagram=...` opens
   the editor. The server serves only files in `pkg/`, the editor and the two
   PWA files. The manifest has no icons, because the icons did not exist.
@@ -187,8 +187,8 @@ because it is an external Mermaid plugin.
 ### Removed
 
 - `ARCHITECTURE.md`, `COVERAGE_ANALYSIS.md`, `COVERAGE_SUMMARY.md`,
-  `PROMPT.md`, `TASKS.md` and `err.txt`, because they were out of date. `AGENTS.md` describes the
-  architecture.
+  `PROMPT.md`, `TASKS.md` and `err.txt`, because they were out of date.
+  `AGENTS.md` describes the architecture.
 - The root `tests/wasm_integration.rs`. Cargo never compiled it.
 - The old debug examples `debug_lr`, `test_labels` and `test_lr` of the
   `figurehead` crate.
