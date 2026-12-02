@@ -77,6 +77,12 @@ examples from the official mermaid syntax docs render successfully.
   - Component filtering: Ability to filter logs by specific components using RUST_LOG syntax
 
 ### Changed
+- Large diagrams render faster. The output does not change. Examples with the
+  release build: a chain of 2000 classes takes 0.20 s (was 3.4 s), a C4
+  diagram with 2000 relations takes 0.64 s (was 12.7 s), 500 nested composite
+  states take 0.5 s (was 3.8 to 5.6 s), and 2000 nested subgraphs take 0.4 s
+  (was 7.4 s). Sankey diagrams and long state chains are also faster. Many
+  copies of one state transition do not use gigabytes of memory now.
 - `PreprocessResult::text` keeps one blank line for each line that `preprocess`
   removes, and it keeps the blank lines at the start. Thus the line numbers in
   error messages agree with the input.
