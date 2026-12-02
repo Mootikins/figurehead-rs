@@ -177,9 +177,6 @@ cargo test
 # All tests
 cargo test
 
-# Core trait tests
-cargo test --test core_traits
-
 # Run with colors
 cargo test -- --nocapture
 

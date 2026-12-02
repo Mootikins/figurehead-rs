@@ -16,7 +16,7 @@ This example demonstrates how to use Figurehead in a web browser using WebAssemb
 
    Or manually:
    ```bash
-   wasm-pack build --target web --out-dir examples/web-editor/pkg
+   wasm-pack build crates/figurehead --target web --out-dir ../../examples/web-editor/pkg
    ```
 
 ## Running

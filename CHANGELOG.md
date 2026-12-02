@@ -225,10 +225,11 @@ examples from the official mermaid syntax docs render successfully.
 - **Breaking:** the `flowchart`, `sequence` and `class` features of the
   `figurehead` crate are removed. They controlled no code. All diagram types
   are always available.
-- The CLI does not depend on `serde`, `tracing`, `tracing-subscriber` or
-  `text-to-png`, and the library does not depend on `wasm-bindgen-test`.
-  These crates were not used. `anyhow`, `rand` and `rustix` have new patch
-  versions in `Cargo.lock`, because of security notices.
+- The CLI does not depend on `serde`, `tracing-subscriber` or `text-to-png`,
+  and the library does not depend on `wasm-bindgen-test`. These crates were
+  not used.
+- `Cargo.lock` has new versions of `anyhow`, `libm`, `linux-raw-sys`, `rand`
+  and `rustix`.
 - The root `tests/wasm_integration.rs` is removed. Cargo never compiled it.
 - `ARCHITECTURE.md`, `COVERAGE_ANALYSIS.md`, `COVERAGE_SUMMARY.md` and `err.txt`
   are removed, because they were out of date. `AGENTS.md` describes the
