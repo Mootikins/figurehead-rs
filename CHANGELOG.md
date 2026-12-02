@@ -197,6 +197,12 @@ examples from the official mermaid syntax docs render successfully.
   a part of `Starter`.
 - `nodes`, `source_nodes` and `sink_nodes` of `GitGraphDatabase` give the
   commits in the order in which you add them.
+- The web editor server ignores the query string. Thus `/?diagram=...` opens
+  the editor with the diagram. Before, the server gave 404.
+- The web editor does not ask for app icons and `favicon.ico`, which do not
+  exist. The manifest has no icons now.
+- The release profile uses `lto = true` and `codegen-units = 1`. The WASM file
+  is 1.88 MB (was 2.13 MB), and release builds take more time.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 

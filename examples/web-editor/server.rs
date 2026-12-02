@@ -52,6 +52,8 @@ fn main() -> std::io::Result<()> {
 
 /// Map a request path to a file in the web folder and its content type
 fn resolve_path(path: &str) -> Option<(&str, &'static str)> {
+    // The page reads the query string itself, for example `/?diagram=...`.
+    let path = path.split('?').next().unwrap_or_default();
     match path {
         "/" | "/index.html" => Some(("index.html", "text/html")),
         "/manifest.json" => Some(("manifest.json", "application/manifest+json")),
@@ -151,6 +153,19 @@ mod tests {
         ] {
             assert_eq!(resolve_path(path), Some(expected), "{path}");
         }
+    }
+
+    #[test]
+    fn ignores_the_query_string() {
+        for (path, expected) in [
+            ("/?diagram=graph%20LR", ("index.html", "text/html")),
+            ("/index.html?new=1", ("index.html", "text/html")),
+            ("/manifest.json?v=2", ("manifest.json", "application/manifest+json")),
+            ("/pkg/figurehead.js?v=2", ("pkg/figurehead.js", "application/javascript")),
+        ] {
+            assert_eq!(resolve_path(path), Some(expected), "{path}");
+        }
+        assert_eq!(resolve_path("/pkg/../x?a"), None);
     }
 
     #[test]
