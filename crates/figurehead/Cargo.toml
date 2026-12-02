@@ -30,10 +30,3 @@ serde_json.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-wasm-bindgen-test = "0.3"
-
-[features]
-default = ["flowchart"]
-flowchart = []
-sequence = []
-class = []

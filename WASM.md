@@ -97,15 +97,15 @@ To see logs, open your browser's developer console (F12).
 - **Node.js**: `wasm-pack build --target nodejs` (for Node.js environments)
 - **Bundler**: `wasm-pack build --target bundler` (for webpack, etc.)
 
-## Integration Testing
+## Checking the WASM Build
 
-Run WASM integration tests:
+To check that the library compiles for WASM, run:
 
 ```bash
-cargo test --test wasm_integration -- --ignored
+cargo check -p figurehead --target wasm32-unknown-unknown
 ```
 
-Note: These tests require `wasm-pack` to be installed and are ignored by default.
+CI runs the same check.
 
 ## Browser Compatibility
 
