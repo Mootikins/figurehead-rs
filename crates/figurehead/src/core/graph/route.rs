@@ -46,6 +46,9 @@ use super::{
 /// The empty cells around the placement, for routes that go around
 pub(crate) const MARGIN: usize = 2;
 
+/// The side of a tile of the block index (see `Statics`)
+const TILE: usize = 16;
+
 /// The extra cost of a step that crosses a border or another route
 const CROSS_COST: u32 = 4;
 
@@ -391,9 +394,11 @@ enum Fixed {
 #[derive(Debug)]
 struct Statics {
     size: Size,
-    /// Nodes, titles and corners, sorted by x
+    /// Nodes, titles and corners
     blocks: Vec<Rect>,
-    widest: usize,
+    /// The blocks in each tile of `TILE` x `TILE` cells, for a lookup that
+    /// does not depend on the number of boxes in a row or a column
+    tiles: HashMap<(usize, usize), Vec<usize>>,
     /// Vertical lines `(x, rows)`, sorted by x
     columns: Vec<(usize, usize, usize)>,
     /// Horizontal lines `(y, columns)`, sorted by y
@@ -430,13 +435,24 @@ impl Statics {
                 rows.push((y, r.x + 1, r.right().saturating_sub(1)));
             }
         }
-        blocks.sort_by_key(|r| (r.x, r.y));
+        let mut tiles: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (i, r) in blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.w > 0 && r.h > 0)
+        {
+            for ty in r.y / TILE..=(r.bottom() - 1) / TILE {
+                for tx in r.x / TILE..=(r.right() - 1) / TILE {
+                    tiles.entry((tx, ty)).or_default().push(i);
+                }
+            }
+        }
         columns.sort_unstable();
         rows.sort_unstable();
         Self {
             size: boxes.size,
-            widest: blocks.iter().map(|r| r.w).max().unwrap_or(0),
             blocks,
+            tiles,
             columns,
             rows,
         }
@@ -463,13 +479,15 @@ impl Statics {
         for &(y, x0, x1) in self.rows[lo..].iter().take_while(|r| r.0 < window.bottom()) {
             paint(x0, x1, y, y + 1, Fixed::CrossDown);
         }
-        let first = window.x.saturating_sub(self.widest);
-        let lo = self.blocks.partition_point(|r| r.x < first);
-        for r in self.blocks[lo..]
-            .iter()
-            .take_while(|r| r.x < window.right())
-        {
-            paint(r.x, r.right(), r.y, r.bottom(), Fixed::Blocked);
+        if window.w > 0 && window.h > 0 {
+            for ty in window.y / TILE..=(window.bottom() - 1) / TILE {
+                for tx in window.x / TILE..=(window.right() - 1) / TILE {
+                    for &i in self.tiles.get(&(tx, ty)).into_iter().flatten() {
+                        let r = self.blocks[i];
+                        paint(r.x, r.right(), r.y, r.bottom(), Fixed::Blocked);
+                    }
+                }
+            }
         }
         out
     }
@@ -1130,6 +1148,22 @@ mod tests {
         g.edges.iter_mut().for_each(|e| e.marks.end = true);
         g.spacing.rank_gap = 3;
         assert_eq!(layout(&g).violations, []);
+    }
+
+    #[test]
+    fn occupied_cells_are_the_boxes_and_the_routes() {
+        let g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, None); 2],
+            vec![],
+            edges(&[(0, 1)]),
+        );
+        let boxes = Boxes::new(&g, super::super::place(&g));
+        let routed = route(&boxes, &g.edges);
+        let route = &routed.routes[0].as_ref().unwrap().cells;
+        assert!(!routed.occupied.is_free((1, 1)));
+        assert!(!routed.occupied.is_free(route[0]));
+        assert!(routed.occupied.is_free((0, 3)));
     }
 
     #[test]
