@@ -1,14 +1,15 @@
-//! The order of the nodes in each rank, by the barycenter method.
+//! The order of the units in each rank, by the barycenter method.
 //!
-//! Only pairs between two adjacent ranks count. The method does not insert
-//! a dummy node for a pair that spans more ranks.
+//! A unit is a node or a lane cell of a long edge (a dummy node). Only
+//! pairs between two adjacent ranks count: the placement gives a long edge
+//! one dummy in each rank that it crosses, and a chain of adjacent pairs.
 
 /// The number of sweeps. Even sweeps go down, odd sweeps go up.
 const SWEEPS: usize = 4;
 
 /// Sort each layer to reduce the crossings.
 ///
-/// `layers[r]` holds the nodes of rank `r`, in a start order. `pairs` go
+/// `layers[r]` holds the units of rank `r`, in a start order. `pairs` go
 /// from a lower rank to a higher rank. The function keeps the order with
 /// the fewest crossings that it finds. The tie rule is fixed: equal
 /// barycenters keep their current order, and a node without a neighbour in
