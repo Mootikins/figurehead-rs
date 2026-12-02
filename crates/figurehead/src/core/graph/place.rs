@@ -1245,7 +1245,8 @@ mod tests {
                             .iter()
                             .any(|r| !inside(r) && r.bottom() <= b.rect.y);
                         let vertical = matches!(g.direction, Direction::TopDown | Direction::BottomUp);
-                        if vertical && inside(cell) && crosses_top {
+                        // A title of height 0 has no cells.
+                        if vertical && inside(cell) && crosses_top && b.title.h > 0 {
                             let title = b.title;
                             prop_assert!(!(title.x..title.right()).contains(&cell.x));
                         }
