@@ -13,7 +13,7 @@
 //! `%%` comments, blank lines, `\r\n` endings and a YAML frontmatter block
 //! (which may carry `kanban.ticketBaseUrl` config — meaningless in ASCII).
 
-use crate::core::{Source, SourceLine};
+use crate::core::{skip, Diagnostics, Source, SourceLine};
 use anyhow::Result;
 use tracing::{debug, span, trace, warn, Level};
 
@@ -252,7 +252,7 @@ impl KanbanParser {
     }
 
     /// Parse kanban markup into a [`KanbanBoard`]
-    pub fn parse(&self, input: &str) -> Result<KanbanBoard> {
+    pub fn parse(&self, input: &str, diagnostics: &mut Diagnostics) -> Result<KanbanBoard> {
         let parse_span = span!(Level::INFO, "parse_kanban", input_len = input.len());
         let _enter = parse_span.enter();
         trace!("Starting kanban parsing");
@@ -264,13 +264,19 @@ impl KanbanParser {
 
         let source = Source::new(input);
         let mut lines = source.lines().peekable();
-        while let Some(SourceLine { text: line, .. }) = lines.next() {
+        while let Some(SourceLine { text: line, number }) = lines.next() {
             let mut trimmed = line.trim();
 
             if !seen_header {
                 let header = trimmed.split_whitespace().next().unwrap_or("");
                 if header.eq_ignore_ascii_case("kanban") {
                     seen_header = true;
+                    let rest = trimmed[header.len()..].trim();
+                    if !rest.is_empty() {
+                        // shortcut: Mermaid reads this text as a node; add it if a user asks.
+                        let reason = "figurehead does not read text after the 'kanban' header";
+                        skip!(diagnostics, Some(number), rest, reason);
+                    }
                     continue;
                 }
                 anyhow::bail!(
@@ -302,6 +308,15 @@ impl KanbanParser {
             let indent = indent_of(line);
             let node = parse_node_line(trimmed);
             if node.text.is_empty() && node.id.is_none() {
+                // Mermaid puts an icon or a class on the node before; figurehead does not show them.
+                if !trimmed.starts_with("::icon(") && !trimmed.starts_with(":::") {
+                    skip!(
+                        diagnostics,
+                        Some(number),
+                        trimmed,
+                        "a node needs a text or an id"
+                    );
+                }
                 continue;
             }
             auto_id += 1;
@@ -368,7 +383,9 @@ mod tests {
     use super::*;
 
     fn parse(input: &str) -> KanbanBoard {
-        KanbanParser::new().parse(input).unwrap()
+        KanbanParser::new()
+            .parse(input, &mut crate::core::Diagnostics::default())
+            .unwrap()
     }
 
     #[test]
@@ -490,8 +507,12 @@ mod tests {
 
     #[test]
     fn test_missing_header_is_error() {
-        assert!(KanbanParser::new().parse("flowchart LR\n").is_err());
-        assert!(KanbanParser::new().parse("").is_err());
+        assert!(KanbanParser::new()
+            .parse("flowchart LR\n", &mut crate::core::Diagnostics::default())
+            .is_err());
+        assert!(KanbanParser::new()
+            .parse("", &mut crate::core::Diagnostics::default())
+            .is_err());
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //! else (themes, `rotateCommitLabel`, `parallelCommits`, ...) is tolerated
 //! and ignored so real-world diagrams never fail to parse.
 
+use super::syntax_parser::strip_keyword;
 use crate::core::{preprocess, skip, Diagnostics, Direction};
 use tracing::{debug, warn};
 
@@ -114,6 +115,15 @@ impl GitGraphConfig {
             .find(|(_, text)| text.to_lowercase().starts_with("gitgraph"));
         if let Some((index, header)) = header {
             config.apply_header(header, index + 1, diagnostics);
+        }
+        // A `title` statement replaces the title of the frontmatter, as in Mermaid.
+        let statement_title = preprocessed
+            .text
+            .lines()
+            .filter_map(|line| strip_keyword(line.trim(), "title"))
+            .next_back();
+        if let Some(title) = statement_title {
+            config.title = Some(title.trim().to_string()).filter(|title| !title.is_empty());
         }
 
         debug!(?config, "Extracted git graph config");
@@ -299,5 +309,12 @@ mod tests {
         let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
         assert_eq!(config.title.as_deref(), Some("T"));
         assert_eq!(config.direction, Some(Direction::TopDown));
+    }
+
+    #[test]
+    fn a_title_statement_replaces_the_frontmatter_title() {
+        let input = "---\ntitle: Old\n---\ngitGraph\n  title New\n  commit\n";
+        let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
+        assert_eq!(config.title.as_deref(), Some("New"));
     }
 }

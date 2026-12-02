@@ -17,8 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - These methods take a `&mut Diagnostics` as a new last parameter:
   `ErParser::parse_body`, `ArchParser::parse_body`, `BlockParser::parse`,
   `BlockRenderer::render`, `C4Parser::parse`, `C4Renderer::render`,
-  `TimelineParser::parse`, `ChumskyClassParser::parse_diagram` and
-  `GitGraphConfig::from_input`.
+  `TimelineParser::parse`, `ChumskyClassParser::parse_diagram`,
+  `GitGraphConfig::from_input`, `KanbanParser::parse` and
+  `journey::parse_journey`.
+- The class `Statement::Direction` holds a `ClassDirection`, not a string.
 - `figurehead::plugins::flowchart::take_warnings` and `clear_warnings` are
   removed. Use `Orchestrator::process_with` and `Diagnostics::items`.
 
@@ -50,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   undeclared node, and it does not add the edge to the database.
 - Quadrant charts: an unrecognized statement gives only the error, not also
   a warning with `skipped = true`.
+- Sequence, gitGraph, timeline, journey, kanban and info diagrams report
+  each line that they drop, with its line number. `figurehead validate`
+  fails for such a line. In the Mermaid docs, no example changes its
+  `validate` result.
 
 ### Fixed
 
@@ -57,6 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Skipped invalid statements` is removed. Before, it showed the statements
   again as escaped Debug text.
 - A gitGraph header with an unknown orientation gives one warning, not two.
+- These lines are now read as Mermaid reads them, not dropped: text after
+  the `timeline`, `journey` and `sequenceDiagram` header keyword; a timeline
+  line that starts with `accTitle` or `accDescr` without `:` (a period); a
+  gitGraph `title` statement (the diagram title).
 
 ## [0.5.0] - 2026-12-02
 
@@ -289,8 +299,6 @@ because it is an external Mermaid plugin.
 - Very deep nests are slow. 1000 levels of composite states take about 5 s,
   and 2000 levels take about 40 s. A program that renders untrusted input
   must limit the input size.
-- `validate` cannot find a dropped line in sequence, gitGraph, timeline,
-  journey, kanban and info diagrams.
 - Flowchart does not support a quoted label on more than one line, except a
   Markdown string. Class does not support nested generics in a class name,
   such as `class Box~List~T~~`.

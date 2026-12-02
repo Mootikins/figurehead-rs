@@ -253,3 +253,42 @@ fn validate_gives_the_line_of_each_skip_where_the_parser_knows_it() {
         assert!(stdout.contains(&format!("\n  {line}")), "{input}\n{stdout}");
     }
 }
+
+#[test]
+fn validate_fails_for_a_dropped_line_in_each_line_based_type() {
+    let cases = [
+        (
+            "sequenceDiagram\n  Alice->>Bob: hi\n  @@@ x\n",
+            "Line 3: '@@@ x'",
+        ),
+        ("gitGraph\n  commit\n  @@@ x\n", "Line 3: '@@@ x'"),
+        // This skip was there before A2.
+        ("timeline\n  : a\n  2020 : b\n", "Line 2: ': a'"),
+        ("journey\n  section S\n  : 5: Me\n", "Line 3: ': 5: Me'"),
+        ("kanban\n  Todo\n    []\n", "Line 3: '[]'"),
+        ("info\n  @@@ x\n", "Line 2: '@@@ x'"),
+    ];
+    for (input, line) in cases {
+        let output = run("validate", input, &["--log-level", "error"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{input}\n{stdout}");
+        assert!(stdout.contains(&format!("\n  {line}")), "{input}\n{stdout}");
+    }
+}
+
+#[test]
+fn validate_accepts_lines_that_mermaid_accepts_in_line_based_types() {
+    let cases = [
+        "sequenceDiagram Alice->>Bob: hi\n",
+        "gitGraph\n  title History\n  accTitle: T\n  commit\n",
+        "timeline\n  accTitle: T\n  2020 : a\n       : b\n",
+        "journey\n  title T\n  section S\n  Task: 5: Me\n",
+        "kanban\n  Todo\n    Card\n    ::icon(x)\n",
+        "info\n  showInfo\n  title T\n",
+    ];
+    for input in cases {
+        let output = run("validate", input, &["--log-level", "error"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{input}\n{stdout}");
+    }
+}

@@ -9,7 +9,9 @@ use super::database::{
     ArrowType, BlockKind, Message, Note, NotePosition, Participant, ParticipantBox,
     ParticipantKind, SequenceDatabase, SequenceItem,
 };
-use crate::core::{decode_entities, skip, split_breaks, Diagnostics, Parser, Source};
+use crate::core::{
+    decode_entities, invalid_statement, skip, split_breaks, Diagnostics, Parser, Source,
+};
 use anyhow::Result;
 use tracing::{debug, span, trace, Level};
 
@@ -356,9 +358,9 @@ impl SequenceParser {
             return Ok(());
         }
 
-        // Diagram header
-        if line.to_ascii_lowercase().starts_with("sequencediagram") {
-            return Ok(());
+        // Diagram header. Mermaid reads text after it as a statement.
+        if let Some(rest) = Self::strip_keyword(line, "sequenceDiagram") {
+            return self.handle_statement(rest, line_no, database, state, diagnostics);
         }
 
         // Graceful-ignore statements (meaningless in a terminal)
@@ -434,7 +436,14 @@ impl SequenceParser {
         }
         // destroy lifecycle: terminate the lifeline at the next message
         if let Some(rest) = Self::strip_keyword(line, "destroy") {
-            if !rest.is_empty() {
+            if rest.is_empty() {
+                skip!(
+                    diagnostics,
+                    Some(line_no),
+                    line,
+                    "'destroy' needs a participant"
+                );
+            } else {
                 database.add_item(SequenceItem::Destroy(rest.to_string()));
             }
             return Ok(());
@@ -452,14 +461,28 @@ impl SequenceParser {
 
         // Activations
         if let Some(rest) = Self::strip_keyword(line, "activate") {
-            if !rest.is_empty() {
+            if rest.is_empty() {
+                skip!(
+                    diagnostics,
+                    Some(line_no),
+                    line,
+                    "'activate' needs a participant"
+                );
+            } else {
                 database.ensure_participant(rest)?;
                 database.add_item(SequenceItem::Activate(rest.to_string()));
             }
             return Ok(());
         }
         if let Some(rest) = Self::strip_keyword(line, "deactivate") {
-            if !rest.is_empty() {
+            if rest.is_empty() {
+                skip!(
+                    diagnostics,
+                    Some(line_no),
+                    line,
+                    "'deactivate' needs a participant"
+                );
+            } else {
                 database.add_item(SequenceItem::Deactivate(rest.to_string()));
             }
             return Ok(());
@@ -511,6 +534,13 @@ impl SequenceParser {
                     database.add_item(SequenceItem::BlockDivider {
                         label: Self::clean_label(rest),
                     });
+                } else {
+                    skip!(
+                        diagnostics,
+                        Some(line_no),
+                        line,
+                        format!("'{kw}' outside a block")
+                    );
                 }
                 return Ok(());
             }
@@ -541,7 +571,12 @@ impl SequenceParser {
             return Ok(());
         }
 
-        debug!(statement = %line, "Skipping unrecognized line");
+        skip!(
+            diagnostics,
+            Some(line_no),
+            line,
+            invalid_statement("sequence")
+        );
         Ok(())
     }
 }

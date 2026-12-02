@@ -36,9 +36,9 @@ impl DiagramPipeline for JourneyPipeline {
         &self,
         input: &str,
         config: &RenderConfig,
-        _diagnostics: &mut Diagnostics,
+        diagnostics: &mut Diagnostics,
     ) -> Result<String> {
-        let db = parse_journey(input)?;
+        let db = parse_journey(input, diagnostics)?;
         JourneyRenderer::new(config.style).render(&db)
     }
 }

@@ -13,7 +13,10 @@
 //! optional `showInfo` keyword is accepted on the header line or on a
 //! following line, matching the upstream langium grammar.
 
-use crate::core::{header_confidence, Diagnostics, DiagramPipeline, RenderConfig, Source};
+use crate::core::{
+    header_confidence, invalid_statement, skip, skip_accessibility, Diagnostics, DiagramPipeline,
+    RenderConfig, Source,
+};
 use crate::plugins::pie::{content_lines, first_content_word};
 use anyhow::{anyhow, bail, Result};
 
@@ -41,20 +44,21 @@ impl DiagramPipeline for InfoPipeline {
         &self,
         input: &str,
         _config: &RenderConfig,
-        _diagnostics: &mut Diagnostics,
+        diagnostics: &mut Diagnostics,
     ) -> Result<String> {
-        parse(input)?;
+        parse(input, diagnostics)?;
         Ok(format!("v{}", env!("CARGO_PKG_VERSION")))
     }
 }
 
 /// Validate the info markup: `info` header plus an optional `showInfo`.
 ///
-/// Accessibility statements and unknown trailing lines are tolerated
-/// (parse-and-ignore) since they cannot affect the rendered version string.
-fn parse(input: &str) -> Result<()> {
+/// A title and accessibility statements are valid, and the output does not
+/// show them. Each other line goes to `diagnostics`.
+fn parse(input: &str, diagnostics: &mut Diagnostics) -> Result<()> {
     let source = Source::new(input);
-    let (header_no, header) = content_lines(&source)
+    let mut lines = content_lines(&source);
+    let (header_no, header) = lines
         .next()
         .map(|line| (line.number, line.text))
         .ok_or_else(|| anyhow!("Empty input: expected 'info' header"))?;
@@ -66,13 +70,30 @@ fn parse(input: &str) -> Result<()> {
             header
         );
     }
-    match words.next() {
-        None | Some("showInfo") => {}
+    let mut show_info = match words.next() {
+        None => false,
+        Some("showInfo") => true,
         Some(other) => bail!(
             "Line {}: unexpected token after 'info' header: '{}'",
             header_no,
             other
         ),
+    };
+    for line in skip_accessibility(lines) {
+        let text = line.text.trim();
+        let title = text
+            .strip_prefix("title")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
+        if text == "showInfo" && !show_info {
+            show_info = true;
+        } else if !title {
+            skip!(
+                diagnostics,
+                Some(line.number),
+                text,
+                invalid_statement("info")
+            );
+        }
     }
     Ok(())
 }

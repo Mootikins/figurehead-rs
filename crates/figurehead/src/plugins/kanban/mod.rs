@@ -55,9 +55,9 @@ impl DiagramPipeline for KanbanPipeline {
         &self,
         input: &str,
         config: &RenderConfig,
-        _diagnostics: &mut Diagnostics,
+        diagnostics: &mut Diagnostics,
     ) -> Result<String> {
-        let board = KanbanParser::new().parse(input)?;
+        let board = KanbanParser::new().parse(input, diagnostics)?;
         let layout = KanbanLayoutAlgorithm::new(config.style.is_ascii()).layout(&board);
         Ok(KanbanRenderer::with_config(*config).render(&layout))
     }

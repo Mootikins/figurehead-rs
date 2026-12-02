@@ -16,9 +16,11 @@
 //! - `accTitle` / `accDescr` (single-line and `{ ... }` block): parse-and-ignore
 
 use super::database::{JourneyDatabase, JourneyTask};
-use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source};
+use crate::core::{
+    invalid_statement, skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source,
+};
 use thiserror::Error;
-use tracing::{debug, info, span, trace, Level};
+use tracing::{info, span, trace, Level};
 
 /// Errors produced while parsing journey markup
 #[derive(Debug, Error)]
@@ -84,7 +86,12 @@ fn parse_task(line: &str) -> Option<JourneyTask> {
 }
 
 /// Parse journey markup into a [`JourneyDatabase`].
-pub fn parse_journey(input: &str) -> Result<JourneyDatabase, JourneyParseError> {
+///
+/// Each line that the parser drops goes to `diagnostics`.
+pub fn parse_journey(
+    input: &str,
+    diagnostics: &mut Diagnostics,
+) -> Result<JourneyDatabase, JourneyParseError> {
     let parse_span = span!(Level::INFO, "parse_journey", input_len = input.len());
     let _enter = parse_span.enter();
     trace!("starting journey parse");
@@ -94,48 +101,68 @@ pub fn parse_journey(input: &str) -> Result<JourneyDatabase, JourneyParseError> 
     let source = Source::new(input);
 
     for line in skip_accessibility(source.lines()) {
-        let line_no = line.number;
+        let number = line.number;
+        let line_no = Some(number);
         // `#` starts a comment anywhere in a line (jison: `\#[^\n]*`)
-        let line = line.text.split('#').next().unwrap_or("").trim();
+        let mut line = line.text.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
             continue;
         }
 
         if !seen_header {
-            if strip_keyword(line, "journey").is_some() {
-                seen_header = true;
-                trace!(line = line_no, "found journey header");
-                continue;
+            match strip_keyword(line, "journey") {
+                Some(rest) => {
+                    seen_header = true;
+                    trace!(line = line_no, "found journey header");
+                    // Mermaid reads text after the keyword as a statement.
+                    line = rest.trim();
+                    if line.is_empty() {
+                        continue;
+                    }
+                }
+                None => {
+                    return Err(JourneyParseError::MissingHeader {
+                        line: number,
+                        found: line.to_string(),
+                    })
+                }
             }
-            return Err(JourneyParseError::MissingHeader {
-                line: line_no,
-                found: line.to_string(),
-            });
         }
 
-        if let Some(rest) = strip_keyword(line, "title") {
+        // A statement ends at `;`. Mermaid rejects text after it.
+        let (statement, after) = line.split_once(';').unwrap_or((line, ""));
+        if !after.trim().is_empty() {
+            skip!(diagnostics, line_no, line, "text after ';' is not valid");
+        }
+        if let Some(rest) = strip_keyword(statement, "title") {
             db.title = Some(rest.trim().to_string());
             trace!(title = ?db.title, "parsed title");
-        } else if strip_keyword(line, "accTitle").is_some()
-            || strip_keyword(line, "accDescr").is_some()
+        } else if strip_keyword(statement, "accTitle").is_some()
+            || strip_keyword(statement, "accDescr").is_some()
         {
-            debug!(line = line_no, "ignoring accessibility keyword");
-        } else if let Some(rest) = strip_keyword(line, "section") {
-            // section name stops at `:`/`;` per the jison lexer
-            let name = rest
-                .split([':', ';'])
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
+            // `skip_accessibility` takes the valid forms, with `:` or `{`.
+            skip!(diagnostics, line_no, line, invalid_statement("journey"));
+        } else if let Some(rest) = strip_keyword(statement, "section") {
+            // section name stops at `:` per the jison lexer
+            let (name, after) = rest.split_once(':').unwrap_or((rest, ""));
+            if !after.trim().is_empty() {
+                skip!(
+                    diagnostics,
+                    line_no,
+                    line,
+                    "text after the section name is not valid"
+                );
+            }
+            let name = name.trim().to_string();
             trace!(section = %name, "parsed section");
             db.add_section(name);
         } else {
-            // Tolerate `;` line terminators mermaid would reject
-            let line = line.split(';').next().unwrap_or("").trim_end();
-            if let Some(task) = parse_task(line) {
-                trace!(task = %task.name, score = ?task.score, "parsed task");
-                db.add_task(task);
+            match parse_task(statement.trim_end()) {
+                Some(task) => {
+                    trace!(task = %task.name, score = ?task.score, "parsed task");
+                    db.add_task(task);
+                }
+                None => skip!(diagnostics, line_no, line, "a task needs a name"),
             }
         }
     }
@@ -155,8 +182,7 @@ mod tests {
     #[test]
     fn parses_doc_example() {
         let db = parse_journey(
-            "journey\ntitle My working day\nsection Go to work\nMake tea: 5: Me\nGo upstairs: 3: Me\nDo work: 1: Me, Cat\nsection Go home\nGo downstairs: 5: Me\nSit down: 5: Me\n",
-        )
+            "journey\ntitle My working day\nsection Go to work\nMake tea: 5: Me\nGo upstairs: 3: Me\nDo work: 1: Me, Cat\nsection Go home\nGo downstairs: 5: Me\nSit down: 5: Me\n", &mut Diagnostics::default())
         .unwrap();
         assert_eq!(db.title.as_deref(), Some("My working day"));
         assert_eq!(db.section_count(), 2);
@@ -169,13 +195,17 @@ mod tests {
 
     #[test]
     fn missing_header_is_an_error() {
-        assert!(parse_journey("pie\n\"a\": 1\n").is_err());
+        assert!(parse_journey("pie\n\"a\": 1\n", &mut Diagnostics::default()).is_err());
     }
 
     #[test]
     fn keyword_prefix_does_not_match_longer_words() {
         // "sectional" is a task, not a section
-        let db = parse_journey("journey\nsectional sofa: 3: Me\n").unwrap();
+        let db = parse_journey(
+            "journey\nsectional sofa: 3: Me\n",
+            &mut Diagnostics::default(),
+        )
+        .unwrap();
         assert_eq!(db.sections.len(), 1);
         assert_eq!(db.sections[0].name, None);
         assert_eq!(db.sections[0].tasks[0].name, "sectional sofa");
@@ -183,14 +213,18 @@ mod tests {
 
     #[test]
     fn hash_comments_are_stripped() {
-        let db = parse_journey("journey\nsection S # trailing\nTask: 3: Me # note\n").unwrap();
+        let db = parse_journey(
+            "journey\nsection S # trailing\nTask: 3: Me # note\n",
+            &mut Diagnostics::default(),
+        )
+        .unwrap();
         assert_eq!(db.sections[0].name.as_deref(), Some("S"));
         assert_eq!(db.sections[0].tasks[0].actors, vec!["Me"]);
     }
 
     #[test]
     fn score_only_task_data() {
-        let db = parse_journey("journey\nTask: 4\n").unwrap();
+        let db = parse_journey("journey\nTask: 4\n", &mut Diagnostics::default()).unwrap();
         let task = &db.sections[0].tasks[0];
         assert_eq!(task.score, Some(4.0));
         assert!(task.actors.is_empty());
@@ -198,27 +232,34 @@ mod tests {
 
     #[test]
     fn unparsable_score_is_none() {
-        let db = parse_journey("journey\nTask: high: Me\n").unwrap();
+        let db = parse_journey("journey\nTask: high: Me\n", &mut Diagnostics::default()).unwrap();
         assert_eq!(db.sections[0].tasks[0].score, None);
     }
 
     #[test]
     fn frontmatter_is_skipped() {
-        let db =
-            parse_journey("\n---\ntitle: nope\n---\njourney\ntitle Real\nTask: 3: Me\n").unwrap();
+        let db = parse_journey(
+            "\n---\ntitle: nope\n---\njourney\ntitle Real\nTask: 3: Me\n",
+            &mut Diagnostics::default(),
+        )
+        .unwrap();
         assert_eq!(db.title.as_deref(), Some("Real"));
         assert_eq!(db.task_count(), 1);
     }
 
     #[test]
     fn acc_descr_block_is_skipped() {
-        let db = parse_journey("journey\naccDescr {\n multi\n line\n}\nTask: 3: Me\n").unwrap();
+        let db = parse_journey(
+            "journey\naccDescr {\n multi\n line\n}\nTask: 3: Me\n",
+            &mut Diagnostics::default(),
+        )
+        .unwrap();
         assert_eq!(db.task_count(), 1);
     }
 
     #[test]
     fn empty_input_after_header_is_ok() {
-        let db = parse_journey("journey\n").unwrap();
+        let db = parse_journey("journey\n", &mut Diagnostics::default()).unwrap();
         assert_eq!(db.task_count(), 0);
         assert_eq!(db.section_count(), 0);
     }

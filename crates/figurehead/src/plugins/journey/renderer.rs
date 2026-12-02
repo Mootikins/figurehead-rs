@@ -238,7 +238,7 @@ mod tests {
     use crate::plugins::journey::parser::parse_journey;
 
     fn render(input: &str, style: CharacterSet) -> String {
-        let db = parse_journey(input).unwrap();
+        let db = parse_journey(input, &mut crate::core::Diagnostics::default()).unwrap();
         JourneyRenderer::new(style).render(&db).unwrap()
     }
 

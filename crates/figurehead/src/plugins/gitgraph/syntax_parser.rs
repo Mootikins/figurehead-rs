@@ -20,7 +20,8 @@
 use super::database::{CommitMeta, CommitType, EdgeKind};
 use super::errors::GitGraphError;
 use crate::core::{
-    skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source, SourceLine,
+    invalid_statement, skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source,
+    SourceLine,
 };
 use anyhow::Result;
 use std::collections::HashMap;
@@ -530,8 +531,10 @@ impl GitGraphSyntaxParser {
                 Self::handle_checkout(&mut state, rest)?;
             } else if let Some(rest) = strip_keyword(line, "merge") {
                 Self::handle_merge(&mut state, rest, &source_line, diagnostics)?;
-            } else {
-                trace!(line, "Ignoring unrecognized git graph line");
+            } else if strip_keyword(line, "title").is_none() {
+                // `GitGraphConfig` reads the title.
+                let reason = invalid_statement("gitGraph");
+                skip!(diagnostics, Some(source_line.number), line, reason);
             }
         }
 
@@ -546,7 +549,7 @@ impl GitGraphSyntaxParser {
 
 /// Strip a statement keyword from a line (case-insensitive), requiring the
 /// keyword to be followed by whitespace or end-of-line
-fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
+pub(super) fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
     strip_prefix_ignore_case(line, keyword)
         .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }

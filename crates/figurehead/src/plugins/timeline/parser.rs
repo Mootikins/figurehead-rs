@@ -113,19 +113,22 @@ impl TimelineParser {
         let source = Source::new(input);
 
         for line in skip_accessibility(content_lines(&source)) {
-            let trimmed = line.text.trim();
+            let mut trimmed = line.text.trim();
 
             if !seen_header {
                 let header = trimmed.split_whitespace().next().unwrap_or("");
                 if header.eq_ignore_ascii_case("timeline") {
                     seen_header = true;
-                    // Anything after the keyword on the same line is ignored
-                    // (mermaid treats the header as a bare keyword).
-                    continue;
+                    // Mermaid reads text after the keyword as a statement.
+                    trimmed = trimmed[header.len()..].trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                } else {
+                    anyhow::bail!(
+                        "timeline diagrams must start with the 'timeline' keyword, found: {trimmed}"
+                    );
                 }
-                anyhow::bail!(
-                    "timeline diagrams must start with the 'timeline' keyword, found: {trimmed}"
-                );
             }
 
             if let Some(title) = keyword_arg(trimmed, "title") {
@@ -141,14 +144,6 @@ impl TimelineParser {
                 debug!(section = name, "Parsed timeline section");
                 continue;
             }
-            // Also ignore accessibility keywords without `:` or `{`
-            if ["accTitle", "accDescr"]
-                .iter()
-                .any(|keyword| strip_prefix_ignore_case(trimmed, keyword).is_some())
-            {
-                continue;
-            }
-
             let parts = split_on_event_colons(trimmed);
             let (period_text, events) = parts.split_first().expect("split always non-empty");
             let events: Vec<String> = events.iter().filter(|e| !e.is_empty()).cloned().collect();
@@ -278,6 +273,19 @@ mod tests {
     fn test_frontmatter_and_comments_skipped() {
         let d = parse("---\nconfig: x\n---\ntimeline\n%% comment\n# hash comment\n2002 : A\n");
         assert_eq!(d.sections[0].periods[0].label, "2002");
+    }
+
+    #[test]
+    fn text_after_the_header_is_a_period() {
+        let d = parse("timeline 2020 : a\n2021 : b\n");
+        assert_eq!(d.period_count(), 2);
+        assert_eq!(d.sections[0].periods[0].label, "2020");
+    }
+
+    #[test]
+    fn an_acc_keyword_without_colon_is_a_period() {
+        let d = parse("timeline\naccTitle foo\n");
+        assert_eq!(d.sections[0].periods[0].label, "accTitle foo");
     }
 
     #[test]

@@ -125,7 +125,9 @@ mod tests {
     use crate::core::CharacterSet;
 
     fn render_with(input: &str, style: CharacterSet) -> String {
-        let board = KanbanParser::new().parse(input).unwrap();
+        let board = KanbanParser::new()
+            .parse(input, &mut crate::core::Diagnostics::default())
+            .unwrap();
         let layout = KanbanLayoutAlgorithm::new(style.is_ascii()).layout(&board);
         KanbanRenderer::with_config(RenderConfig {
             style,

@@ -196,7 +196,9 @@ mod tests {
     use super::*;
 
     fn layout_of(input: &str) -> KanbanLayout {
-        let board = KanbanParser::new().parse(input).unwrap();
+        let board = KanbanParser::new()
+            .parse(input, &mut crate::core::Diagnostics::default())
+            .unwrap();
         KanbanLayoutAlgorithm::new(false).layout(&board)
     }
 
