@@ -362,6 +362,36 @@ pub(crate) struct Layout {
     pub violations: Vec<Violation>,
 }
 
+/// The direction of a route through a cell where it does not turn
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Axis {
+    Across,
+    Down,
+}
+
+/// The axis of `cells[k]` if the route goes straight through the cell.
+/// `None` at an end cell or a corner.
+pub(crate) fn straight_at(cells: &[(usize, usize)], k: usize) -> Option<Axis> {
+    let cell = cells[k];
+    match (k.checked_sub(1).map(|p| cells[p]), cells.get(k + 1)) {
+        (Some(p), Some(n)) if p.1 == cell.1 && n.1 == cell.1 => Some(Axis::Across),
+        (Some(p), Some(n)) if p.0 == cell.0 && n.0 == cell.0 => Some(Axis::Down),
+        _ => None,
+    }
+}
+
+/// The end that the mark in cell `k` of a route of `len` cells points to,
+/// if the cell holds a mark of `edge`
+pub(crate) fn mark_at(edge: &Edge, k: usize, len: usize) -> Option<End> {
+    if k == 0 && edge.marks.start {
+        Some(edge.from)
+    } else if k + 1 == len && edge.marks.end {
+        Some(edge.to)
+    } else {
+        None
+    }
+}
+
 /// The part of a graph that a [`Violation`] is about
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Item {

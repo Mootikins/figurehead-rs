@@ -10,8 +10,8 @@
 use std::ops::Range;
 
 use super::{
-    Edge, EdgeId, EdgeLabels, End, Graph, GroupBox, GroupId, Item, Layout, NodeId, Rect, Route,
-    Side, Sides, Size, Span, Violation,
+    mark_at, straight_at, Axis, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox, GroupId, Item,
+    Layout, NodeId, Rect, Route, Side, Sides, Size, Span, Violation,
 };
 
 /// A rule of section 2.2 of the plan
@@ -45,13 +45,6 @@ pub(crate) enum Rule {
     /// the same ends, neither has all its cells in the other route: the
     /// reader must see both.
     SharedCell,
-}
-
-/// The direction of a route through a cell where it does not turn
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Axis {
-    Across,
-    Down,
 }
 
 /// One route cell
@@ -337,20 +330,9 @@ fn check_paths(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) -> Vi
             add(found, Rule::Path, item, None);
         }
 
-        let last = cells.len() - 1;
         for (k, &(x, y)) in cells.iter().enumerate() {
-            let straight = match (k.checked_sub(1).map(|p| cells[p]), cells.get(k + 1)) {
-                (Some(p), Some(n)) if p.1 == y && n.1 == y => Some(Axis::Across),
-                (Some(p), Some(n)) if p.0 == x && n.0 == x => Some(Axis::Down),
-                _ => None,
-            };
-            let mark = if k == 0 && edge.marks.start {
-                Some(edge.from)
-            } else if k == last && edge.marks.end {
-                Some(edge.to)
-            } else {
-                None
-            };
+            let straight = straight_at(cells, k);
+            let mark = mark_at(edge, k, cells.len());
             visits.push(Visit {
                 x,
                 y,

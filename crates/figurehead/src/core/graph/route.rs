@@ -35,8 +35,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::router::{self, Dir, Endpoint, Pass};
 use super::{
-    place, Direction, Edge, EdgeId, EdgeLabels, End, Graph, Item, Layout, Placement, Rect, Route,
-    Rule, Side, Size, Span, Violation,
+    mark_at, place, straight_at, Axis, Direction, Edge, EdgeId, EdgeLabels, End, Graph, Item,
+    Layout, Placement, Rect, Route, Rule, Side, Size, Span, Violation,
 };
 
 /// The empty cells around the placement, for routes that go around
@@ -120,13 +120,6 @@ pub(crate) fn route(graph: &Graph, placed: &Placement) -> (Vec<Option<Route>>, V
         }));
     }
     (routes, violations)
-}
-
-/// The direction of a route through a cell where it does not turn
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Axis {
-    Across,
-    Down,
 }
 
 impl Axis {
@@ -238,20 +231,9 @@ impl Grid {
             .iter()
             .flat_map(|r| r.cells.iter().map(move |&c| (c, Axis::of(r.dir))))
             .collect();
-        let last = cells.len() - 1;
         for (k, &cell) in cells.iter().enumerate() {
-            let straight = match (k.checked_sub(1).map(|p| cells[p]), cells.get(k + 1)) {
-                (Some(p), Some(n)) if p.1 == cell.1 && n.1 == cell.1 => Some(Axis::Across),
-                (Some(p), Some(n)) if p.0 == cell.0 && n.0 == cell.0 => Some(Axis::Down),
-                _ => None,
-            };
-            let mark = if k == 0 && edge.marks.start {
-                Some(edge.from)
-            } else if k == last && edge.marks.end {
-                Some(edge.to)
-            } else {
-                None
-            };
+            let straight = straight_at(cells, k);
+            let mark = mark_at(edge, k, cells.len());
             if let Some(&axis) = lane.get(&cell) {
                 if straight == Some(axis) && mark.is_none() {
                     continue;
@@ -404,16 +386,17 @@ impl Statics {
     }
 }
 
-/// A cell where a search starts or ends, with the directions that it
-/// allows: the direction that leaves a start, or that enters a goal
+/// A cell where a search starts or ends
 #[derive(Debug, Clone)]
 struct Terminal {
     cell: (usize, usize),
-    dirs: Vec<Dir>,
+    /// The direction that leaves a start, or that enters a goal
+    dir: Dir,
     /// The end whose mark the cell holds
     mark: Option<End>,
-    /// The side of the box that the cell is next to
-    side: Side,
+    /// The side of the box that the cell is next to. `None` for the end of
+    /// a lane run
+    side: Option<Side>,
 }
 
 /// The search for the route of one edge
@@ -442,16 +425,14 @@ impl Search<'_> {
         for run in runs {
             let goal = Terminal {
                 cell: run.cells[0],
-                dirs: vec![run.dir],
+                dir: run.dir,
                 mark: None,
-                side: Side::Top,
+                side: None,
             };
             // Most lanes keep their column from rank to rank: the route then
             // goes straight through the gap, without a search.
             let path = match (cells.last(), &starts[..]) {
-                (Some(&last), [only]) if only.dirs == [run.dir] => {
-                    self.straight(last, &goal, &used)
-                }
+                (Some(&last), [only]) if only.dir == run.dir => self.straight(last, &goal, &used),
                 _ => None,
             };
             let path = match path {
@@ -462,9 +443,9 @@ impl Search<'_> {
             append(&mut cells, &mut used, run.cells.clone());
             starts = vec![Terminal {
                 cell: run.cells[run.cells.len() - 1],
-                dirs: vec![run.dir],
+                dir: run.dir,
                 mark: None,
-                side: Side::Top,
+                side: None,
             }];
         }
         let mut goals = self.ports(edge.to, edge.from, false, end_mark);
@@ -479,10 +460,16 @@ impl Search<'_> {
             return Side::ALL
                 .iter()
                 .filter_map(|&side| {
-                    let starts: Vec<Terminal> =
-                        starts.iter().filter(|t| t.side == side).cloned().collect();
-                    let goals: Vec<Terminal> =
-                        goals.iter().filter(|t| t.side != side).cloned().collect();
+                    let starts: Vec<Terminal> = starts
+                        .iter()
+                        .filter(|t| t.side == Some(side))
+                        .cloned()
+                        .collect();
+                    let goals: Vec<Terminal> = goals
+                        .iter()
+                        .filter(|t| t.side != Some(side))
+                        .cloned()
+                        .collect();
                     self.find(&starts, &goals, &HashSet::new())
                 })
                 .min_by_key(Vec::len);
@@ -500,7 +487,18 @@ impl Search<'_> {
         goal: &Terminal,
         used: &HashSet<(usize, usize)>,
     ) -> Option<Vec<(usize, usize)>> {
-        let dir = goal.dirs[0];
+        let dir = goal.dir;
+        // The goal must be on the line from `from` in the direction `dir`.
+        let (dx, dy) = (goal.cell.0.cmp(&from.0), goal.cell.1.cmp(&from.1));
+        let aligned = match dir {
+            Dir::Down => dx.is_eq() && dy.is_gt(),
+            Dir::Up => dx.is_eq() && dy.is_lt(),
+            Dir::Right => dy.is_eq() && dx.is_gt(),
+            Dir::Left => dy.is_eq() && dx.is_lt(),
+        };
+        if !aligned {
+            return None;
+        }
         let mut path = vec![from];
         let mut at = from;
         while at != goal.cell {
@@ -551,9 +549,9 @@ impl Search<'_> {
     fn ports(&self, end: End, other: End, start: bool, mark: Option<End>) -> Vec<Terminal> {
         let terminal = |cell, out: Dir, side: Side| Terminal {
             cell,
-            dirs: vec![if start { out } else { out.opposite() }],
+            dir: if start { out } else { out.opposite() },
             mark,
-            side,
+            side: Some(side),
         };
         let mut out = Vec::new();
         match end {
@@ -674,7 +672,7 @@ impl Search<'_> {
                 return Pass::Blocked;
             }
             let mut terminals = starts.iter().chain(goals).filter(|t| t.cell == cell);
-            let mut ends = terminals.clone().filter(|t| t.dirs.contains(&d)).peekable();
+            let mut ends = terminals.clone().filter(|t| t.dir == d).peekable();
             if ends.peek().is_some() {
                 // A step out of a start or into a goal: no crossing there.
                 // One cell can be a start and a goal: a mark of either one
@@ -695,13 +693,11 @@ impl Search<'_> {
         let local = |ts: &[Terminal]| -> Vec<Endpoint> {
             ts.iter()
                 .filter(|t| window.contains_point(t.cell.0, t.cell.1))
-                .flat_map(|t| {
-                    t.dirs.iter().map(move |&dir| Endpoint {
-                        x: t.cell.0 - window.x,
-                        y: t.cell.1 - window.y,
-                        dir,
-                        cost: 0,
-                    })
+                .map(|t| Endpoint {
+                    x: t.cell.0 - window.x,
+                    y: t.cell.1 - window.y,
+                    dir: t.dir,
+                    cost: 0,
                 })
                 .collect()
         };
