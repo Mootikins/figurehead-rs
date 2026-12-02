@@ -1,0 +1,91 @@
+//! Error messages do not send raw control characters from the input to the terminal
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+const HEADERS: [&str; 23] = [
+    "architecture-beta",
+    "block-beta",
+    "C4Context",
+    "classDiagram",
+    "erDiagram",
+    "flowchart LR",
+    "gantt",
+    "gitGraph",
+    "info",
+    "journey",
+    "kanban",
+    "mindmap",
+    "packet-beta",
+    "pie",
+    "quadrantChart",
+    "radar-beta",
+    "requirementDiagram",
+    "sankey-beta",
+    "sequenceDiagram",
+    "stateDiagram-v2",
+    "timeline",
+    "treemap-beta",
+    "xychart-beta",
+];
+
+fn run(command: &str, input: &str) -> (bool, String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_figurehead"))
+        .arg(command)
+        .args(if command == "convert" {
+            &["--color", "never"][..]
+        } else {
+            &[]
+        })
+        .env("FIGUREHEAD_LOG_LEVEL", "off")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    (
+        output.status.success(),
+        text(output.stdout),
+        text(output.stderr),
+    )
+}
+
+#[test]
+fn errors_show_control_characters_as_escapes() {
+    let mut errors = 0;
+    for header in HEADERS {
+        let input = format!("{header}\n\u{1b}[31mbad\u{7}\r(\n");
+        for command in ["convert", "validate"] {
+            let (success, stdout, stderr) = run(command, &input);
+            for text in [&stdout, &stderr] {
+                assert!(
+                    !text.chars().any(|c| c.is_control() && c != '\n'),
+                    "{command} {header}: {text:?}"
+                );
+            }
+            if !success {
+                errors += 1;
+                if stderr.contains("bad") {
+                    assert!(
+                        stderr.contains("\\u{1b}[31mbad\\u{7}"),
+                        "{command} {header}: {stderr:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(errors >= 16, "{errors}");
+    let (_, _, stderr) = run("convert", "pie\n\u{1b}[31mbad\n");
+    assert_eq!(
+        stderr,
+        "Error: Line 2: invalid pie statement: '\\u{1b}[31mbad'\n"
+    );
+}

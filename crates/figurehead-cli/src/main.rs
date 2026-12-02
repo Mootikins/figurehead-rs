@@ -12,7 +12,7 @@ fn main() {
     let mut app = cli::FigureheadApp::new();
 
     if let Err(e) = app.run(cli_args) {
-        eprintln!("Error: {}", e);
+        eprintln!("Error: {}", cli::escape_controls(&e.to_string()));
         std::process::exit(1);
     }
 }

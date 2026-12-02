@@ -137,7 +137,8 @@ examples from the official mermaid syntax docs render successfully.
   such as ❤️ in 2 cells, can show the border after it in a different column.
 - In all diagram types, a tab in a title or label is one space. Other control
   characters, and format characters such as direction controls, are not drawn.
-  Error messages can still contain them.
+  The library error messages can still contain them. The CLI shows each
+  control character in an error message as an escape, such as `\u{1b}`.
 - Composite states keep the wide text of their titles, labels and notes. Before,
   each wide character could erase the one before it.
 - Flowchart shapes center labels that are not ASCII by cells, not by bytes.

@@ -448,7 +448,11 @@ impl FigureheadApp {
                         Ok(())
                     }
                     Err(e) => {
-                        println!("✗ Invalid {} diagram: {}", diagram_type, e);
+                        println!(
+                            "✗ Invalid {} diagram: {}",
+                            diagram_type,
+                            escape_controls(&e.to_string())
+                        );
                         Err(e)
                     }
                 }
@@ -532,6 +536,19 @@ impl Default for FigureheadApp {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Show each control character except a line end as an escape, such as
+/// `\u{1b}`. Error messages can contain input text, and a raw control
+/// character can change the terminal.
+pub fn escape_controls(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\n' => c.to_string(),
+            c if c.is_control() => c.escape_debug().to_string(),
+            c => c.to_string(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
