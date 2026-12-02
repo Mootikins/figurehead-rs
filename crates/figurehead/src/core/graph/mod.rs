@@ -24,7 +24,7 @@ mod tree;
 
 pub(crate) use check::{check, Rule};
 pub(crate) use place::{place, Placement};
-pub(crate) use route::{layout, route};
+pub(crate) use route::{route, Boxes, Occupied, Routed};
 
 use super::{Direction, Rect};
 
@@ -308,20 +308,57 @@ impl Graph {
     /// True if `end` is inside group `g`, at any depth. A group is not
     /// inside itself.
     pub fn inside(&self, end: End, g: GroupId) -> bool {
-        let mut at = match end {
-            End::Node(v) => self.group_of(v),
-            End::Group(h) => self.groups[h.0].parent,
-        };
-        // A cycle of parents is not valid; the limit stops the walk.
-        for _ in 0..=self.groups.len() {
-            match at {
-                Some(h) if h == g => return true,
-                Some(h) => at = self.groups[h.0].parent,
-                None => return false,
-            }
-        }
-        false
+        inside(
+            end,
+            g,
+            |v| self.group_of(v),
+            |h| self.groups[h.0].parent,
+            self.groups.len(),
+        )
     }
+}
+
+/// True if `end` is inside group `g`, at any depth, with the group of each
+/// node and the parent of each group. A group is not inside itself.
+/// `groups` is the number of groups: a cycle of parents is not valid, and
+/// the walk stops after that many steps.
+pub(crate) fn inside(
+    end: End,
+    g: GroupId,
+    group_of: impl Fn(NodeId) -> Option<GroupId>,
+    parent: impl Fn(GroupId) -> Option<GroupId>,
+    groups: usize,
+) -> bool {
+    let mut at = match end {
+        End::Node(v) => group_of(v),
+        End::Group(h) => parent(h),
+    };
+    for _ in 0..=groups {
+        match at {
+            Some(h) if h == g => return true,
+            Some(h) => at = parent(h),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Place and route `graph`.
+///
+/// The stages: the placement, a margin of `route::MARGIN` cells for the
+/// routes that go around the outside, the routes, and a trim of the margin
+/// that no route uses.
+pub(crate) fn layout(graph: &Graph) -> Layout {
+    let boxes = Boxes::new(graph, place(graph)).grown(route::MARGIN);
+    let routed = route(&boxes, &graph.edges);
+    Layout {
+        size: boxes.size,
+        nodes: boxes.nodes,
+        groups: boxes.groups,
+        edges: routed.routes,
+        violations: routed.violations,
+    }
+    .trimmed()
 }
 
 /// The place of a group in a layout
@@ -389,6 +426,48 @@ pub(crate) fn mark_at(edge: &Edge, k: usize, len: usize) -> Option<End> {
         Some(edge.to)
     } else {
         None
+    }
+}
+
+impl Layout {
+    /// The layout without the empty rows and columns at its sides
+    fn trimmed(mut self) -> Self {
+        let boxes = self
+            .nodes
+            .iter()
+            .chain(self.groups.iter().map(|b| &b.rect))
+            .filter(|r| r.w > 0 && r.h > 0)
+            .map(|r| (r.x, r.y, r.right(), r.bottom()));
+        let cells = self
+            .edges
+            .iter()
+            .flatten()
+            .flat_map(|r| r.cells.iter())
+            .map(|&(x, y)| (x, y, x + 1, y + 1));
+        let Some((x0, y0, x1, y1)) = boxes
+            .chain(cells)
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+        else {
+            self.size = Size::default();
+            return self;
+        };
+        let shift = |r: &mut Rect| {
+            r.x = r.x.saturating_sub(x0);
+            r.y = r.y.saturating_sub(y0);
+        };
+        self.nodes.iter_mut().for_each(shift);
+        for b in &mut self.groups {
+            shift(&mut b.rect);
+            shift(&mut b.title);
+            b.dividers.iter_mut().for_each(|x| *x -= x0);
+        }
+        for route in self.edges.iter_mut().flatten() {
+            for c in &mut route.cells {
+                *c = (c.0 - x0, c.1 - y0);
+            }
+        }
+        self.size = Size::new(x1 - x0, y1 - y0);
+        self
     }
 }
 

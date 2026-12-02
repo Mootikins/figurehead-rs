@@ -1,8 +1,9 @@
 //! The route stage: a path of cells for each visible edge.
 //!
-//! [`layout`] runs the placement, adds a margin of [`MARGIN`] cells for the
-//! routes that go around the outside, routes each edge, and removes the
-//! margin that no route uses.
+//! [`route`] reads [`Boxes`]: the boxes, their ports, the group tree and
+//! the lanes. `Boxes::new` makes them from a graph and its placement; a
+//! plugin with its own placement (C4) can make them itself. `layout` in
+//! `mod.rs` joins the stages.
 //!
 //! The work of one edge:
 //!
@@ -35,8 +36,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::router::{self, Dir, Endpoint, Pass};
 use super::{
-    mark_at, place, straight_at, Axis, Direction, Edge, EdgeId, EdgeLabels, End, Graph, Item,
-    Layout, Placement, Rect, Route, Rule, Side, Size, Span, Violation,
+    inside, mark_at, straight_at, Axis, Direction, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox,
+    GroupId, Item, NodeId, Placement, Rect, Route, Rule, Side, Sides, Size, Span, Violation,
 };
 
 /// The empty cells around the placement, for routes that go around
@@ -53,53 +54,132 @@ const WINDOWS: [usize; 3] = [3, 12, 48];
 /// The most rounds in one window that remove a goal (see `Search::find`)
 const GOAL_ROUNDS: usize = 4;
 
-/// Place and route `graph`.
-pub(crate) fn layout(graph: &Graph) -> Layout {
-    let placed = grown(place(graph), MARGIN);
-    let (edges, violations) = route(graph, &placed);
-    trimmed(Layout {
-        size: placed.size,
-        nodes: placed.nodes,
-        groups: placed.groups,
-        edges,
-        violations,
-    })
+/// The input of the route stage
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Boxes {
+    /// The direction of the ranks: the axis of the lane cells
+    pub direction: Direction,
+    pub size: Size,
+    pub nodes: Vec<Rect>,
+    pub ports: Vec<Sides<Span>>,
+    /// The innermost group of each node. A note is in the group of its
+    /// target.
+    pub node_group: Vec<Option<GroupId>>,
+    pub groups: Vec<GroupBox>,
+    pub group_parent: Vec<Option<GroupId>>,
+    /// The lane cells of each edge (see `Placement::lanes`). Empty lists
+    /// for a placement without lanes.
+    pub lanes: Vec<Vec<Rect>>,
+    /// True for each edge that the placement turned
+    pub reversed: Vec<bool>,
 }
 
-/// Route each visible edge between the boxes of `placed`.
+impl Boxes {
+    /// The boxes of a graph and its placement
+    pub fn new(graph: &Graph, placed: Placement) -> Self {
+        let count = graph.nodes.len();
+        Self {
+            direction: graph.direction,
+            size: placed.size,
+            nodes: placed.nodes,
+            ports: graph.nodes.iter().map(|n| n.ports).collect(),
+            node_group: (0..count).map(|v| graph.group_of(NodeId(v))).collect(),
+            groups: placed.groups,
+            group_parent: graph.groups.iter().map(|g| g.parent).collect(),
+            lanes: placed.lanes,
+            reversed: placed.reversed,
+        }
+    }
+
+    /// The boxes with `m` empty cells on each side
+    pub fn grown(mut self, m: usize) -> Self {
+        let shift = |r: &mut Rect| {
+            r.x += m;
+            r.y += m;
+        };
+        self.nodes.iter_mut().for_each(shift);
+        for b in &mut self.groups {
+            shift(&mut b.rect);
+            shift(&mut b.title);
+            b.dividers.iter_mut().for_each(|x| *x += m);
+        }
+        self.lanes.iter_mut().flatten().for_each(shift);
+        self.size = Size::new(self.size.w + 2 * m, self.size.h + 2 * m);
+        self
+    }
+
+    /// True if `end` is inside group `g` (see `Graph::inside`)
+    fn inside(&self, end: End, g: GroupId) -> bool {
+        inside(
+            end,
+            g,
+            |v| self.node_group[v.0],
+            |h| self.group_parent[h.0],
+            self.groups.len(),
+        )
+    }
+}
+
+/// The result of the route stage
+#[derive(Debug)]
+pub(crate) struct Routed {
+    /// One entry for each edge: `None` for an invisible edge
+    pub routes: Vec<Option<Route>>,
+    /// One `Path` violation for each edge without a legal route
+    pub violations: Vec<Violation>,
+    /// The cells that the boxes and the routes take
+    pub occupied: Occupied,
+}
+
+/// The cells that the boxes and the routes take, for the label stage. The
+/// coordinates are the coordinates of the boxes.
+#[derive(Debug)]
+pub(crate) struct Occupied {
+    statics: Statics,
+    grid: Grid,
+}
+
+impl Occupied {
+    /// True if no box, border, title or route is in `cell`
+    pub fn is_free(&self, cell: (usize, usize)) -> bool {
+        let fixed = self.statics.raster(Rect::new(cell.0, cell.1, 1, 1));
+        fixed.first() == Some(&Fixed::Free) && !self.grid.visits.contains_key(&cell)
+    }
+}
+
+/// Route each visible edge between the boxes.
 ///
-/// The result has one entry for each edge: `None` for an invisible edge.
 /// An edge that the stage cannot route gets a direct route, which can
-/// break the rules, and a `Violation`.
-pub(crate) fn route(graph: &Graph, placed: &Placement) -> (Vec<Option<Route>>, Vec<Violation>) {
-    let statics = Statics::new(placed);
+/// break the rules, and a `Violation`. The route stage needs no spacing:
+/// the retry of item B5 grows the gaps.
+pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
+    let statics = Statics::new(boxes);
     let mut grid = Grid {
         visits: HashMap::new(),
     };
-    let runs: Vec<Vec<Run>> = graph
-        .edges
+    let runs: Vec<Vec<Run>> = edges
         .iter()
         .enumerate()
-        .map(|(e, edge)| lane_runs(placed, graph.direction, edge, &placed.lanes[e]))
+        .map(|(e, edge)| lane_runs(boxes, edge, &boxes.lanes[e]))
         .collect();
-    for (e, edge) in graph.edges.iter().enumerate() {
+    for (e, edge) in edges.iter().enumerate() {
         if edge.visible {
             for run in &runs[e] {
-                grid.add_run(graph, e, run);
+                grid.add_run(edges, e, run);
             }
         }
     }
 
-    let mut routes = Vec::with_capacity(graph.edges.len());
+    let mut routes = Vec::with_capacity(edges.len());
     let mut violations = Vec::new();
-    for (e, edge) in graph.edges.iter().enumerate() {
+    for (e, edge) in edges.iter().enumerate() {
         if !edge.visible {
             routes.push(None);
             continue;
         }
         let search = Search {
-            graph,
-            placed,
+            edges,
+            boxes,
             statics: &statics,
             grid: &grid,
             edge: e,
@@ -112,14 +192,18 @@ pub(crate) fn route(graph: &Graph, placed: &Placement) -> (Vec<Option<Route>>, V
             });
             search.direct()
         });
-        grid.add_route(graph, e, &cells, &runs[e]);
+        grid.add_route(edges, e, &cells, &runs[e]);
         routes.push(Some(Route {
             cells,
             labels: EdgeLabels::default(),
-            reversed: placed.reversed[e],
+            reversed: boxes.reversed[e],
         }));
     }
-    (routes, violations)
+    Routed {
+        routes,
+        violations,
+        occupied: Occupied { statics, grid },
+    }
 }
 
 impl Axis {
@@ -163,6 +247,7 @@ impl Class {
 
 /// The routes so far, cell by cell. The stage only looks up cells, so the
 /// order of the map does not matter.
+#[derive(Debug)]
 struct Grid {
     visits: HashMap<(usize, usize), Vec<Class>>,
 }
@@ -201,9 +286,9 @@ impl Grid {
         }
     }
 
-    fn add_run(&mut self, graph: &Graph, e: usize, run: &Run) {
+    fn add_run(&mut self, edges: &[Edge], e: usize, run: &Run) {
         for &cell in &run.cells {
-            self.add(cell, e, &graph.edges[e], Some(Axis::of(run.dir)), None);
+            self.add(cell, e, &edges[e], Some(Axis::of(run.dir)), None);
         }
     }
 
@@ -225,8 +310,8 @@ impl Grid {
     /// Record the cells of a route. The lane cells are in the grid already,
     /// as straight cells without a mark. A lane cell that is an end of the
     /// route (possible with gaps of 0) gets its real record.
-    fn add_route(&mut self, graph: &Graph, e: usize, cells: &[(usize, usize)], runs: &[Run]) {
-        let edge = &graph.edges[e];
+    fn add_route(&mut self, edges: &[Edge], e: usize, cells: &[(usize, usize)], runs: &[Run]) {
+        let edge = &edges[e];
         let lane: HashMap<(usize, usize), Axis> = runs
             .iter()
             .flat_map(|r| r.cells.iter().map(move |&c| (c, Axis::of(r.dir))))
@@ -255,9 +340,9 @@ struct Run {
 /// The lane rectangles of an edge as runs. The ranks give the axis of a
 /// run: down in TB and BT, across in LR and RL. The box or the lane before
 /// the run gives its direction on that axis.
-fn lane_runs(placed: &Placement, direction: Direction, edge: &Edge, lanes: &[Rect]) -> Vec<Run> {
-    let down = matches!(direction, Direction::TopDown | Direction::BottomUp);
-    let mut before = end_rect(placed, edge.from);
+fn lane_runs(boxes: &Boxes, edge: &Edge, lanes: &[Rect]) -> Vec<Run> {
+    let down = matches!(boxes.direction, Direction::TopDown | Direction::BottomUp);
+    let mut before = end_rect(boxes, edge.from);
     lanes
         .iter()
         .map(|&lane| {
@@ -279,10 +364,10 @@ fn lane_runs(placed: &Placement, direction: Direction, edge: &Edge, lanes: &[Rec
         .collect()
 }
 
-fn end_rect(placed: &Placement, end: End) -> Rect {
+fn end_rect(boxes: &Boxes, end: End) -> Rect {
     match end {
-        End::Node(v) => placed.nodes[v.0],
-        End::Group(g) => placed.groups[g.0].rect,
+        End::Node(v) => boxes.nodes[v.0],
+        End::Group(g) => boxes.groups[g.0].rect,
     }
 }
 
@@ -300,6 +385,7 @@ enum Fixed {
 
 /// The boxes, sorted for a search by position, without a grid of the
 /// layout area
+#[derive(Debug)]
 struct Statics {
     size: Size,
     /// Nodes, titles and corners, sorted by x
@@ -312,11 +398,11 @@ struct Statics {
 }
 
 impl Statics {
-    fn new(placed: &Placement) -> Self {
-        let mut blocks: Vec<Rect> = placed.nodes.clone();
+    fn new(boxes: &Boxes) -> Self {
+        let mut blocks: Vec<Rect> = boxes.nodes.clone();
         let mut columns = Vec::new();
         let mut rows = Vec::new();
-        for b in &placed.groups {
+        for b in &boxes.groups {
             let r = b.rect;
             if r.w == 0 || r.h == 0 {
                 continue;
@@ -345,7 +431,7 @@ impl Statics {
         columns.sort_unstable();
         rows.sort_unstable();
         Self {
-            size: placed.size,
+            size: boxes.size,
             widest: blocks.iter().map(|r| r.w).max().unwrap_or(0),
             blocks,
             columns,
@@ -401,8 +487,8 @@ struct Terminal {
 
 /// The search for the route of one edge
 struct Search<'a> {
-    graph: &'a Graph,
-    placed: &'a Placement,
+    edges: &'a [Edge],
+    boxes: &'a Boxes,
     statics: &'a Statics,
     grid: &'a Grid,
     edge: usize,
@@ -410,7 +496,7 @@ struct Search<'a> {
 
 impl Search<'_> {
     fn this(&self) -> &Edge {
-        &self.graph.edges[self.edge]
+        &self.edges[self.edge]
     }
 
     /// The route of the edge: from the start ports through each lane run
@@ -524,8 +610,8 @@ impl Search<'_> {
     /// from the center of one end to the center of the other
     fn direct(&self) -> Vec<(usize, usize)> {
         let (a, b) = (
-            end_rect(self.placed, self.this().from),
-            end_rect(self.placed, self.this().to),
+            end_rect(self.boxes, self.this().from),
+            end_rect(self.boxes, self.this().to),
         );
         let (mut x, mut y) = (
             a.cx(),
@@ -555,8 +641,8 @@ impl Search<'_> {
         };
         let mut out = Vec::new();
         match end {
-            End::Group(g) if self.graph.inside(other, g) => {
-                let r = self.placed.groups[g.0].rect;
+            End::Group(g) if self.boxes.inside(other, g) => {
+                let r = self.boxes.groups[g.0].rect;
                 if r.w < 5 || r.h < 5 {
                     return out;
                 }
@@ -573,10 +659,10 @@ impl Search<'_> {
             }
             _ => {
                 let (r, ports) = match end {
-                    End::Node(v) => (self.placed.nodes[v.0], self.graph.nodes[v.0].ports),
+                    End::Node(v) => (self.boxes.nodes[v.0], self.boxes.ports[v.0]),
                     End::Group(g) => {
-                        let r = self.placed.groups[g.0].rect;
-                        (r, super::Sides::inside_corners(Size::new(r.w, r.h)))
+                        let r = self.boxes.groups[g.0].rect;
+                        (r, Sides::inside_corners(Size::new(r.w, r.h)))
                     }
                 };
                 let span = |side: Side| -> Span { *ports.get(side) };
@@ -777,69 +863,14 @@ fn append(
     cells.extend(path.into_iter().skip(skip));
 }
 
-/// The placement with `m` empty cells on each side
-fn grown(mut placed: Placement, m: usize) -> Placement {
-    let shift = |r: &mut Rect| {
-        r.x += m;
-        r.y += m;
-    };
-    placed.nodes.iter_mut().for_each(shift);
-    for b in &mut placed.groups {
-        shift(&mut b.rect);
-        shift(&mut b.title);
-        b.dividers.iter_mut().for_each(|x| *x += m);
-    }
-    placed.lanes.iter_mut().flatten().for_each(shift);
-    placed.size = Size::new(placed.size.w + 2 * m, placed.size.h + 2 * m);
-    placed
-}
-
-/// The layout without the empty rows and columns at its sides
-fn trimmed(mut layout: Layout) -> Layout {
-    let boxes = layout
-        .nodes
-        .iter()
-        .chain(layout.groups.iter().map(|b| &b.rect))
-        .filter(|r| r.w > 0 && r.h > 0)
-        .map(|r| (r.x, r.y, r.right(), r.bottom()));
-    let cells = layout
-        .edges
-        .iter()
-        .flatten()
-        .flat_map(|r| r.cells.iter())
-        .map(|&(x, y)| (x, y, x + 1, y + 1));
-    let Some((x0, y0, x1, y1)) = boxes
-        .chain(cells)
-        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
-    else {
-        layout.size = Size::default();
-        return layout;
-    };
-    let shift = |r: &mut Rect| {
-        r.x = r.x.saturating_sub(x0);
-        r.y = r.y.saturating_sub(y0);
-    };
-    layout.nodes.iter_mut().for_each(shift);
-    for b in &mut layout.groups {
-        shift(&mut b.rect);
-        shift(&mut b.title);
-        b.dividers.iter_mut().for_each(|x| *x -= x0);
-    }
-    for route in layout.edges.iter_mut().flatten() {
-        for c in &mut route.cells {
-            *c = (c.0 - x0, c.1 - y0);
-        }
-    }
-    layout.size = Size::new(x1 - x0, y1 - y0);
-    layout
-}
-
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::super::testing::*;
-    use super::super::{check, Direction, GroupId, Marks, Spacing, StyleClass};
+    use super::super::{
+        check, layout, Direction, Graph, GroupId, Layout, Marks, Spacing, StyleClass,
+    };
     use super::*;
 
     fn edges(pairs: &[(usize, usize)]) -> Vec<Edge> {
