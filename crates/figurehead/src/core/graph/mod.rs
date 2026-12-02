@@ -11,9 +11,13 @@
 //! [`check`] states the rules R1 to R6 that each layout must obey.
 
 mod check;
+mod order;
+mod place;
+mod rank;
 pub(crate) mod router;
 
 pub(crate) use check::{check, Rule};
+pub(crate) use place::{place, Placement};
 
 use super::{Direction, Rect};
 
@@ -54,8 +58,12 @@ pub(crate) enum Side {
     Left,
 }
 
+impl Side {
+    pub const ALL: [Side; 4] = [Side::Top, Side::Right, Side::Bottom, Side::Left];
+}
+
 /// One value for each side of a rectangle
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Sides<T> {
     pub top: T,
     pub right: T,
@@ -63,7 +71,28 @@ pub(crate) struct Sides<T> {
     pub left: T,
 }
 
+impl<T: Copy> Sides<T> {
+    /// The same value on each side
+    pub fn splat(v: T) -> Self {
+        Self {
+            top: v,
+            right: v,
+            bottom: v,
+            left: v,
+        }
+    }
+}
+
 impl<T> Sides<T> {
+    pub fn get_mut(&mut self, side: Side) -> &mut T {
+        match side {
+            Side::Top => &mut self.top,
+            Side::Right => &mut self.right,
+            Side::Bottom => &mut self.bottom,
+            Side::Left => &mut self.left,
+        }
+    }
+
     pub fn get(&self, side: Side) -> &T {
         match side {
             Side::Top => &self.top,
