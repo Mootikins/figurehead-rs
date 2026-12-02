@@ -47,13 +47,18 @@ pub(super) struct Growth {
     pub gaps: Vec<usize>,
     /// More cells for the margin around the layout
     pub margin: usize,
-    /// More cells for the gap between two boxes in one rank
-    pub node_gap: usize,
+    /// More cells beside a node, across the ranks: `(node, cells)`
+    pub room: Vec<(usize, usize)>,
 }
 
 impl Growth {
     pub fn is_empty(&self) -> bool {
-        self.margin == 0 && self.node_gap == 0 && self.gaps.iter().all(|&g| g == 0)
+        self.margin == 0 && self.room.is_empty() && self.gaps.iter().all(|&g| g == 0)
+    }
+
+    /// The sum of all growth, to limit it
+    pub fn total(&self) -> usize {
+        self.gaps.iter().sum::<usize>() + self.margin + self.room.iter().map(|r| r.1).sum::<usize>()
     }
 }
 
@@ -63,12 +68,13 @@ impl Growth {
 ///   (one free lane and its side).
 /// - A segment with no rank gap of its own (a self loop), and an edge that
 ///   is stuck at the same segment as in the round before, also grow the
-///   margin and the node gap by 2: such a route needs room beside the
+///   margin by 2, and the room beside its end nodes by 2 (plan rule 1.2:
+///   the node gap next to that port). Such a route needs room beside the
 ///   boxes, which a rank gap does not give.
 /// - A label without room grows the rank gap of its segment by the size of
 ///   the label along the ranks plus 2. A label with no rank gap of its own,
-///   or without room in the round before too, also grows the node gap by
-///   the size of the label across the ranks plus 2.
+///   or without room in the round before too, also grows the room beside
+///   its end nodes by the size of the label across the ranks plus 2.
 pub(super) fn growth(
     ranks: &Ranks,
     edges: &[Edge],
@@ -78,7 +84,18 @@ pub(super) fn growth(
 ) -> Growth {
     let mut add = vec![0; ranks.bands.len().saturating_sub(1)];
     let mut margin = 0;
-    let mut node_gap = 0;
+    let mut room: Vec<(usize, usize)> = Vec::new();
+    // Room beside the end nodes of an edge, across the ranks
+    let mut beside = |edge: &Edge, by: usize| {
+        for end in [edge.from, edge.to] {
+            if let End::Node(v) = end {
+                match room.iter_mut().find(|r| r.0 == v.0) {
+                    Some(r) => r.1 = r.1.max(by),
+                    None => room.push((v.0, by)),
+                }
+            }
+        }
+    };
     let mut grow = |gaps: Vec<usize>, by: usize| {
         for g in gaps {
             if let Some(a) = add.get_mut(g) {
@@ -91,7 +108,7 @@ pub(super) fn growth(
         let (gaps, own) = gaps_of(ranks, &edges[e], &ranks.lane[e], s.segment);
         if !own || before.0.contains(s) {
             margin = 2;
-            node_gap = node_gap.max(2);
+            beside(&edges[e], 2);
         }
         grow(gaps, 2);
     }
@@ -106,14 +123,15 @@ pub(super) fn growth(
         let (gaps, own) = gaps_of(ranks, &edges[u.edge], lanes, segment);
         if !own || before.1.contains(u) {
             let across = if ranks.across { u.size.h } else { u.size.w };
-            node_gap = node_gap.max(across + 2);
+            beside(&edges[u.edge], across + 2);
         }
         grow(gaps, along + 2);
     }
+    room.sort_unstable();
     Growth {
         gaps: add,
         margin,
-        node_gap,
+        room,
     }
 }
 
@@ -298,5 +316,62 @@ mod tests {
         assert_eq!(out.violations[0].rule, Rule::Path);
         assert_eq!(out.violations[0].item, Item::Edge(EdgeId(0)));
         assert!(out.edges[0].as_ref().unwrap().fallback);
+    }
+
+    /// An ER-like graph: LR, 33 nodes of 9 x 5, 80 edges with a middle
+    /// label of width 4 to 15, two of them self loops. Its failures move
+    /// from edge to edge in each round, so the retry must stop on its
+    /// other rules (found by a review of item B6: 131 s for round 35).
+    fn er_like() -> Graph {
+        let mut seed: u64 = 19;
+        let mut next = |m: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % m
+        };
+        let mut g = graph(
+            Direction::LeftRight,
+            vec![node(9, 5, None); 33],
+            vec![],
+            vec![],
+        );
+        for k in 0..80 {
+            let a = next(33) as usize;
+            let b = if k < 2 {
+                a
+            } else {
+                let b = next(33) as usize;
+                if b == a {
+                    (b + 1) % 33
+                } else {
+                    b
+                }
+            };
+            let w = 4 + next(12) as usize;
+            g.edges.push(Edge {
+                labels: EdgeLabels {
+                    middle: Some(Size::new(w, 1)),
+                    ..EdgeLabels::default()
+                },
+                ..edge(n(a), n(b))
+            });
+        }
+        g.spacing.node_gap = 1;
+        g
+    }
+
+    #[test]
+    fn a_retry_whose_failures_move_stops_in_time() {
+        let g = er_like();
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let out = layout(&g);
+            let _ = done.send((check(&g, &out).is_empty(), out.violations.len()));
+        });
+        let (_, failures) = wait
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the retry stops in 60 s");
+        assert!(failures < 10, "{failures} failures");
     }
 }

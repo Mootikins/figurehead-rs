@@ -523,12 +523,13 @@ fn position(parts: &Parts, widths: &Widths, rows: &Rows) -> Rects {
 /// Find a rectangle for each node and group of `graph`, and a lane for
 /// each long edge.
 pub(crate) fn place(graph: &Graph) -> Placement {
-    place_with(graph, &[])
+    place_with(graph, &[], &[])
 }
 
 /// Find the rectangles and lanes of `graph`, with `grow[r]` more cells in
-/// the gap after rank `r` (for the retry of `layout`).
-pub(crate) fn place_with(graph: &Graph, grow: &[usize]) -> Placement {
+/// the gap after rank `r`, and `room[v]` more cells on each side of node
+/// `v` across the ranks (for the retry of `layout`).
+pub(crate) fn place_with(graph: &Graph, grow: &[usize], room: &[usize]) -> Placement {
     let _span = span!(
         Level::DEBUG,
         "place",
@@ -557,7 +558,16 @@ pub(crate) fn place_with(graph: &Graph, grow: &[usize]) -> Placement {
         }
     }
     let feet = (0..count)
-        .map(|v| foot(frame.size(graph.nodes[v].size), &node_notes[v], gap))
+        .map(|v| {
+            let mut f = foot(frame.size(graph.nodes[v].size), &node_notes[v], gap);
+            let r = room.get(v).copied().unwrap_or(0);
+            f.size.w += 2 * r;
+            f.at.0 += r;
+            f.ext.left += r;
+            f.ext.right += r;
+            f.notes.iter_mut().for_each(|n| n.1.x += r);
+            f
+        })
         .collect();
     let parts = Parts {
         graph,

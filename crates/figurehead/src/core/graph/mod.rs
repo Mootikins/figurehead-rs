@@ -357,14 +357,18 @@ pub(crate) fn inside(
 /// of the margin that no route uses.
 ///
 /// The retry (plan section 1.2): each edge without a route and each label
-/// without room grows its rank gap, the margin or the node gap (see
-/// `retry::growth`). The next round
-/// places the graph again, keeps each route that has no cell in a grown
-/// gap (moved with its ranks), and routes the other edges again, the
-/// failed edges first. The
-/// retry stops when a round grows nothing, when two rounds leave the same
-/// failures as the round before them, or after `edges + labels` rounds.
-/// Each failure that stays gets a `Violation`.
+/// without room grows its rank gap, the margin, or the room beside its end
+/// nodes (see `retry::growth`). The next round places the graph again,
+/// keeps each route that has no cell in a changed gap (moved with its
+/// ranks), and routes the other edges again, the failed edges first. More
+/// room beside a node moves the boxes across the ranks, so then all edges
+/// route again.
+///
+/// The retry stops when nothing fails, when a round grows nothing, when
+/// the number of failures does not fall in two rounds, when the total
+/// growth would pass the width plus the height of the first layout, or
+/// after `edges + labels` rounds. It keeps the round with the fewest
+/// failures. Each failure that stays gets a `Violation`.
 pub(crate) fn layout(graph: &Graph) -> Layout {
     let edges = &graph.edges;
     let label_count: usize = edges
@@ -379,19 +383,23 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             at_end.entry(edge.to).or_default().push(e);
         }
     }
-    // The graph with the node gap of the retry
-    let mut spaced = graph.clone();
     let mut grow: Vec<usize> = Vec::new();
-    let placed = place_with(&spaced, &grow);
+    let mut room = vec![0; graph.nodes.len()];
+    let placed = place_with(graph, &grow, &room);
     let mut ranks = placed.ranks.clone();
     let mut margin = route::MARGIN;
     let mut boxes = Boxes::new(graph, placed).grown(margin);
     let mut routed = route(&boxes, edges);
     let (mut labels, mut unplaced) =
         place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
+    let cap = boxes.size.w + boxes.size.h;
+    let mut best = Best::of(&boxes, &routed, &labels, &unplaced);
+    let mut calm = 0;
     let mut before: (Vec<Stuck>, Vec<Unplaced>) = (Vec::new(), Vec::new());
-    let mut same = 0;
     for _ in 0..edges.len() + label_count {
+        if routed.stuck.is_empty() && unplaced.is_empty() {
+            break;
+        }
         let add = retry::growth(
             &ranks,
             edges,
@@ -399,21 +407,19 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             (&before.0, &before.1),
             &unplaced,
         );
-        // Rounds that leave the same failures (after the margin grew too)
-        // show that growth does not help them: an end without ports, for
-        // example.
-        let now = (routed.stuck.clone(), unplaced.clone());
-        same = if now == before { same + 1 } else { 0 };
-        if add.is_empty() || same >= 2 {
+        let spent = grow.iter().sum::<usize>() + room.iter().sum::<usize>() + margin;
+        if add.is_empty() || spent + add.total() > cap + route::MARGIN {
             break;
         }
-        before = now;
+        before = (routed.stuck.clone(), unplaced.clone());
         grow.resize(add.gaps.len(), 0);
         grow.iter_mut().zip(&add.gaps).for_each(|(g, a)| *g += a);
+        for &(v, by) in &add.room {
+            room[v] += by;
+        }
         let old_margin = margin;
         margin += add.margin;
-        spaced.spacing.node_gap += add.node_gap;
-        let placed = place_with(&spaced, &grow);
+        let placed = place_with(graph, &grow, &room);
         // The failed edges, the edges that share an end with them (their
         // routes can take the ports), and the edges with a failed label
         // route again.
@@ -431,7 +437,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             again[u.edge] = true;
         }
         // So do the edges that cross a gap that changed, and all edges if
-        // the node gap grew (the boxes move across the ranks). The failed
+        // a node got room (the boxes move across the ranks). The failed
         // edges go first, and the others go around them.
         let changed = retry::changed_gaps(&ranks, &placed.ranks);
         let kept: Vec<Option<Route>> = routed
@@ -439,7 +445,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             .iter()
             .enumerate()
             .map(|(e, r)| {
-                let stays = add.node_gap == 0
+                let stays = add.room.is_empty()
                     && !again[e]
                     && !retry::crosses_change(&ranks, &edges[e], &changed);
                 let r = r.as_ref().filter(|_| stays)?;
@@ -448,31 +454,72 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             .collect();
         let first: Vec<usize> = routed.stuck.iter().map(|s| s.edge.0).collect();
         ranks = placed.ranks.clone();
-        boxes = Boxes::new(&spaced, placed).grown(margin);
+        boxes = Boxes::new(graph, placed).grown(margin);
         routed = route_with(&boxes, edges, kept, &first);
         (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
-    }
-
-    let mut violations = routed.violations;
-    violations.extend(unplaced.iter().map(|u| Violation {
-        rule: Rule::Label,
-        item: Item::Edge(EdgeId(u.edge)),
-        other: None,
-    }));
-    let mut routes = routed.routes;
-    for (route, labels) in routes.iter_mut().zip(labels) {
-        if let Some(route) = route {
-            route.labels = labels;
+        // Stop when the failures do not fall in two rounds.
+        if routed.stuck.len() + unplaced.len() < best.failures {
+            best = Best::of(&boxes, &routed, &labels, &unplaced);
+            calm = 0;
+        } else {
+            calm += 1;
+            if calm >= 2 {
+                break;
+            }
         }
     }
-    Layout {
-        size: boxes.size,
-        nodes: boxes.nodes,
-        groups: boxes.groups,
-        edges: routes,
-        violations,
+    best.layout()
+}
+
+/// The round of the retry with the fewest failures
+struct Best {
+    failures: usize,
+    boxes: Boxes,
+    routes: Vec<Option<Route>>,
+    violations: Vec<Violation>,
+    labels: Vec<EdgeLabels<Rect>>,
+    unplaced: Vec<Unplaced>,
+}
+
+impl Best {
+    fn of(
+        boxes: &Boxes,
+        routed: &Routed,
+        labels: &[EdgeLabels<Rect>],
+        unplaced: &[Unplaced],
+    ) -> Self {
+        Self {
+            failures: routed.stuck.len() + unplaced.len(),
+            boxes: boxes.clone(),
+            routes: routed.routes.clone(),
+            violations: routed.violations.clone(),
+            labels: labels.to_vec(),
+            unplaced: unplaced.to_vec(),
+        }
     }
-    .trimmed()
+
+    fn layout(self) -> Layout {
+        let mut violations = self.violations;
+        violations.extend(self.unplaced.iter().map(|u| Violation {
+            rule: Rule::Label,
+            item: Item::Edge(EdgeId(u.edge)),
+            other: None,
+        }));
+        let mut routes = self.routes;
+        for (route, labels) in routes.iter_mut().zip(self.labels) {
+            if let Some(route) = route {
+                route.labels = labels;
+            }
+        }
+        Layout {
+            size: self.boxes.size,
+            nodes: self.boxes.nodes,
+            groups: self.boxes.groups,
+            edges: routes,
+            violations,
+        }
+        .trimmed()
+    }
 }
 
 /// The place of a group in a layout
