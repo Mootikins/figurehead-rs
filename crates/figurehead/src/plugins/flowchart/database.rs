@@ -327,19 +327,31 @@ impl FlowchartDatabase {
                 .entry(&subgraph.id)
                 .or_insert(subgraph.parent.as_deref());
         }
-        let depth = |id: &str| {
-            let mut depth = 0;
-            let mut current = parents[id];
-            while let Some(parent_id) = current {
-                depth += 1;
-                current = parents.get(parent_id).copied().flatten();
-                if depth > self.subgraphs.len() {
-                    break; // defensive: cyclic parents
+        // A walk that does not end gives this depth, as in `subgraph_depth`.
+        let cyclic = self.subgraphs.len() + 1;
+        let mut depths: HashMap<&str, usize> = HashMap::with_capacity(parents.len());
+        for &start in parents.keys() {
+            // Walk up to a known depth or past the root. Store each depth.
+            let mut path = Vec::new();
+            let mut current = Some(start);
+            let mut next = loop {
+                let Some(id) = current else { break None };
+                if let Some(&depth) = depths.get(id) {
+                    break Some(depth);
                 }
+                if path.len() > self.subgraphs.len() {
+                    break Some(cyclic); // defensive: cyclic parents
+                }
+                path.push(id);
+                current = parents.get(id).copied().flatten();
+            };
+            for id in path.into_iter().rev() {
+                let depth = next.map_or(0, |depth| (depth + 1).min(cyclic));
+                depths.insert(id, depth);
+                next = Some(depth);
             }
-            depth
-        };
-        parents.keys().map(|&id| (id, depth(id))).collect()
+        }
+        parents.keys().map(|&id| (id, depths[id])).collect()
     }
 
     /// All node IDs inside a subgraph, including nested subgraph members
@@ -833,6 +845,14 @@ mod tests {
         // A parent that is not a subgraph, and a cycle
         db.set_subgraph_parent(&ids[4], "missing");
         db.set_subgraph_parent(&ids[5], &ids[5]);
+        // A longer cycle, and a subgraph below it
+        let more: Vec<String> = (0..3)
+            .map(|i| db.add_subgraph(format!("T{i}"), vec![]))
+            .collect();
+        db.set_subgraph_parent(&more[0], &more[1]);
+        db.set_subgraph_parent(&more[1], &more[0]);
+        db.set_subgraph_parent(&more[2], &more[0]);
+        let ids: Vec<String> = ids.into_iter().chain(more).collect();
 
         let depths = db.subgraph_depths();
         assert_eq!(depths.len(), ids.len());
