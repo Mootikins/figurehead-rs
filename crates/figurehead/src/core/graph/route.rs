@@ -49,8 +49,9 @@ use std::ops::Range;
 
 use super::router::{self, Dir, Endpoint, Pass};
 use super::{
-    inside, mark_at, straight_at, Axis, Direction, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox,
-    GroupId, Item, NodeId, Placement, Rect, Route, Rule, Side, Sides, Size, Span, Violation,
+    inside, mark_at, straight_at, Axis, CellMark, Direction, Edge, EdgeId, EdgeLabels, End, Graph,
+    GroupBox, GroupId, Item, NodeId, Placement, Rect, Route, Rule, Side, Sides, Size, Span,
+    Violation,
 };
 
 /// The empty cells around the placement, for routes that go around
@@ -334,7 +335,7 @@ struct Class {
     /// `None` at an end cell or a corner
     straight: Option<Axis>,
     /// The end that the mark in this cell points to
-    mark: Option<End>,
+    mark: Option<CellMark>,
     /// The edges, sorted
     edges: Vec<usize>,
     /// The start end of each edge, sorted, with repeats
@@ -366,7 +367,7 @@ impl Grid {
         e: usize,
         edge: &Edge,
         straight: Option<Axis>,
-        mark: Option<End>,
+        mark: Option<CellMark>,
     ) {
         let classes = self.visits.entry(cell).or_default();
         let same = |c: &&mut Class| {
@@ -700,7 +701,7 @@ struct Terminal {
     /// The direction that leaves a start, or that enters a goal
     dir: Dir,
     /// The end whose mark the cell holds
-    mark: Option<End>,
+    mark: Option<CellMark>,
     /// The side of the box that the cell is next to. `None` for the end of
     /// a lane run
     side: Option<Side>,
@@ -726,8 +727,8 @@ impl Search<'_> {
     /// (see `Stuck`)
     fn edge_cells(&self, runs: &[Run]) -> Result<Vec<(usize, usize)>, usize> {
         let edge = self.this();
-        let start_mark = edge.marks.start.then_some(edge.from);
-        let end_mark = edge.marks.end.then_some(edge.to);
+        let start_mark = edge.marks.start.map(|m| (edge.from, m));
+        let end_mark = edge.marks.end.map(|m| (edge.to, m));
         let mut starts = self.ports(edge.from, edge.to, true, start_mark);
         let mut cells: Vec<(usize, usize)> = Vec::new();
         let mut used: HashSet<(usize, usize)> = HashSet::new();
@@ -894,7 +895,7 @@ impl Search<'_> {
     /// The port cells of `end`. `start` gives the direction: away from the
     /// box for a start, into the box for a goal. An edge between a group
     /// and a member uses the inner side of the border.
-    fn ports(&self, end: End, other: End, start: bool, mark: Option<End>) -> Vec<Terminal> {
+    fn ports(&self, end: End, other: End, start: bool, mark: Option<CellMark>) -> Vec<Terminal> {
         let terminal = |cell, out: Dir, side: Side| Terminal {
             cell,
             dir: if start { out } else { out.opposite() },
@@ -1064,7 +1065,7 @@ impl Search<'_> {
         cell: (usize, usize),
         fixed: Fixed,
         d: Dir,
-        terminal: Option<Option<End>>,
+        terminal: Option<Option<CellMark>>,
     ) -> Pass {
         let axis = Axis::of(d);
         let mut cross = match fixed {
@@ -1131,7 +1132,7 @@ mod tests {
 
     use super::super::testing::*;
     use super::super::{
-        check, layout, Direction, Graph, GroupId, Layout, Marks, Spacing, StyleClass,
+        check, layout, Direction, Graph, GroupId, Layout, MarkKind, Marks, Spacing, StyleClass,
     };
     use super::*;
 
@@ -1217,10 +1218,10 @@ mod tests {
         // A <--> B and A --> C
         let mut list = edges(&[(0, 1), (0, 2)]);
         list[0].marks = Marks {
-            start: true,
-            end: true,
+            start: Some(MarkKind(0)),
+            end: Some(MarkKind(0)),
         };
-        list[1].marks.end = true;
+        list[1].marks.end = Some(MarkKind(0));
         let g = graph(Direction::TopDown, vec![node(5, 3, None); 3], vec![], list);
         let out = good(&g);
         assert_ne!(cells(&out, 0)[0], cells(&out, 1)[0]);
@@ -1254,10 +1255,23 @@ mod tests {
     fn many_edges_into_one_node_share_its_arrow() {
         let mut list = edges(&[(0, 4), (1, 4), (2, 4), (3, 4)]);
         for e in &mut list {
-            e.marks.end = true;
+            e.marks.end = Some(MarkKind(0));
         }
         let g = graph(Direction::TopDown, vec![node(3, 3, None); 5], vec![], list);
         good(&g);
+    }
+
+    #[test]
+    fn two_kinds_of_marks_do_not_share_a_cell() {
+        // An inheritance and an association into one class: one style, two
+        // kinds of marks.
+        let mut list = edges(&[(0, 2), (1, 2)]);
+        list[0].marks.end = Some(MarkKind(0));
+        list[1].marks.end = Some(MarkKind(1));
+        let g = graph(Direction::TopDown, vec![node(5, 3, None); 3], vec![], list);
+        let out = good(&g);
+        let last = |e: usize| *cells(&out, e).last().unwrap();
+        assert_ne!(last(0), last(1));
     }
 
     #[test]
@@ -1386,7 +1400,9 @@ mod tests {
         // of the lanes need one more row in each gap: the retry of item B5
         // grows the gap to that size.
         let mut g = g;
-        g.edges.iter_mut().for_each(|e| e.marks.end = true);
+        g.edges
+            .iter_mut()
+            .for_each(|e| e.marks.end = Some(MarkKind(0)));
         // At rank gap 2, the arrows have no room in some gaps: the route
         // stage says where, so that the retry grows those gaps.
         let boxes = Boxes::new(&g, super::super::place(&g)).grown(MARGIN);

@@ -254,14 +254,24 @@ impl<T> EdgeLabels<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StyleClass(pub u8);
 
-/// Which ends of an edge hold a mark, such as an arrow head.
+/// The kind of a mark, as a key that the plugin chooses (an arrow, a
+/// diamond, a circle). The core only compares two kinds: two edges share a
+/// mark cell only with the same kind (R6), so the drawing shows each mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub(crate) struct MarkKind(pub u8);
+
+/// The mark at each end of an edge, such as an arrow head; `None` for no
+/// mark.
 ///
 /// A struct with names is clearer than the `(bool, bool)` of the plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Marks {
-    pub start: bool,
-    pub end: bool,
+    pub start: Option<MarkKind>,
+    pub end: Option<MarkKind>,
 }
+
+/// A mark in a cell: the end that it points to, and its kind
+pub(crate) type CellMark = (End, MarkKind);
 
 /// A line from one end to another
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -599,15 +609,13 @@ pub(crate) fn straight_at(cells: &[(usize, usize)], k: usize) -> Option<Axis> {
     }
 }
 
-/// The end that the mark in cell `k` of a route of `len` cells points to,
-/// if the cell holds a mark of `edge`
-pub(crate) fn mark_at(edge: &Edge, k: usize, len: usize) -> Option<End> {
-    if k == 0 && edge.marks.start {
-        Some(edge.from)
-    } else if k + 1 == len && edge.marks.end {
-        Some(edge.to)
-    } else {
-        None
+/// The mark in cell `k` of a route of `len` cells, if the cell holds a
+/// mark of `edge`
+pub(crate) fn mark_at(edge: &Edge, k: usize, len: usize) -> Option<CellMark> {
+    match (k == 0, k + 1 == len) {
+        (true, _) if edge.marks.start.is_some() => edge.marks.start.map(|m| (edge.from, m)),
+        (_, true) => edge.marks.end.map(|m| (edge.to, m)),
+        _ => None,
     }
 }
 

@@ -10,8 +10,8 @@
 use std::ops::Range;
 
 use super::{
-    mark_at, straight_at, touches, Axis, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox, GroupId,
-    Item, Layout, NodeId, Rect, Route, Side, Sides, Size, Span, Violation, NEAR_END,
+    mark_at, straight_at, touches, Axis, CellMark, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox,
+    GroupId, Item, Layout, NodeId, Rect, Route, Side, Sides, Size, Span, Violation, NEAR_END,
 };
 
 /// A rule of section 2.2 of the plan
@@ -59,7 +59,7 @@ struct Visit {
     straight: Option<Axis>,
     /// The end that the mark in this cell points to, if the cell holds a
     /// mark
-    mark: Option<End>,
+    mark: Option<CellMark>,
 }
 
 /// All route cells, sorted by row and by column, for a search by position
@@ -334,7 +334,7 @@ fn check_paths(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) -> Vi
             || !end_is_good(graph, layout, edge.from, edge.to, cells)
             || !end_is_good(graph, layout, edge.to, edge.from, &reversed)
             // One cell cannot hold two marks.
-            || (cells.len() == 1 && edge.marks.start && edge.marks.end)
+            || (cells.len() == 1 && edge.marks.start.is_some() && edge.marks.end.is_some())
         {
             add(found, Rule::Path, item, None);
         }
@@ -553,8 +553,8 @@ fn check_labels(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec
 #[cfg(test)]
 mod tests {
     use super::super::{
-        Direction, Edge, EdgeLabels, Graph, Group, GroupBox, GroupFlow, Marks, Node, Spacing,
-        StyleClass,
+        Direction, Edge, EdgeLabels, Graph, Group, GroupBox, GroupFlow, MarkKind, Marks, Node,
+        Spacing, StyleClass,
     };
     use super::*;
 
@@ -575,8 +575,8 @@ mod tests {
             labels: EdgeLabels::default(),
             style: StyleClass(style),
             marks: Marks {
-                start: false,
-                end: true,
+                start: None,
+                end: Some(MarkKind(0)),
             },
             visible: true,
         }
@@ -783,6 +783,25 @@ mod tests {
             .edges
             .push(route(&path(&[(2, 3), (2, 4), (10, 4), (10, 5)])));
         assert_eq!(check(&graph, &layout), Vec::new());
+    }
+
+    #[test]
+    fn r6_two_kinds_of_marks_in_one_cell() {
+        let (mut graph, mut layout) = columns();
+        // Edge 2 is C to D, as edge 1, on the same cells, with another kind
+        // of mark: the drawing could show only one mark.
+        graph.edges[1].marks.end = Some(MarkKind(0));
+        graph.edges.push(Edge {
+            marks: Marks {
+                start: None,
+                end: Some(MarkKind(1)),
+            },
+            ..edge(n(0), n(3), 0)
+        });
+        layout
+            .edges
+            .push(route(&path(&[(2, 3), (2, 4), (10, 4), (10, 5)])));
+        assert_eq!(rules(&graph, &layout), [Rule::SharedCell]);
     }
 
     #[test]
@@ -1157,7 +1176,7 @@ mod tests {
         let (mut graph, mut layout) = columns();
         // Edge 0 is A <--> B. Edge 2 is A --> D. The start arrow of edge 0
         // would be lost on the shared start cell.
-        graph.edges[0].marks.start = true;
+        graph.edges[0].marks.start = Some(MarkKind(0));
         graph.edges.push(edge(n(0), n(3), 0));
         layout
             .edges
@@ -1193,7 +1212,7 @@ mod tests {
         layout.nodes[1] = Rect::new(0, 4, 5, 3);
         layout.edges[0] = route(&[(2, 3)]);
         assert_eq!(check(&graph, &layout), []);
-        graph.edges[0].marks.start = true;
+        graph.edges[0].marks.start = Some(MarkKind(0));
         assert_eq!(rules(&graph, &layout), [Rule::Path]);
     }
 

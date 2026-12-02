@@ -3,8 +3,8 @@
 use proptest::prelude::*;
 
 use super::{
-    Direction, Edge, EdgeLabels, End, Graph, Group, GroupFlow, GroupId, Marks, Node, NodeId, Side,
-    Sides, Size, Spacing, StyleClass,
+    Direction, Edge, EdgeLabels, End, Graph, Group, GroupFlow, GroupId, MarkKind, Marks, Node,
+    NodeId, Side, Sides, Size, Spacing, StyleClass,
 };
 
 pub(super) const SPACING: Spacing = Spacing {
@@ -206,8 +206,9 @@ fn unlabelled(shape: Shape) -> impl Strategy<Value = Graph> {
                     .map(|(a, b, kind, style, (start, end_mark, hidden))| Edge {
                         style: StyleClass(style % shape.styles.max(1)),
                         marks: Marks {
-                            start: shape.marks && start,
-                            end: shape.end_marks || (shape.marks && end_mark),
+                            start: (shape.marks && start).then_some(MarkKind(0)),
+                            end: (shape.end_marks || (shape.marks && end_mark))
+                                .then_some(MarkKind(0)),
                         },
                         visible: !(shape.invisible && hidden),
                         ..edge(end(a, kind), end(b, kind % 5))
