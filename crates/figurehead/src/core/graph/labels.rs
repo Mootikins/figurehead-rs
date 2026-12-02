@@ -13,6 +13,8 @@
 //! A label without room goes to the retry of `layout`, which grows the gap
 //! of the label.
 
+use std::collections::HashMap;
+
 use super::{straight_at, Axis, Edge, EdgeLabels, Occupied, Rect, Route, Size, NEAR_END};
 
 /// The most route cells that the stage tries for one label
@@ -44,7 +46,7 @@ pub(crate) fn place_labels(
     occupied: &Occupied,
     size: Size,
 ) -> (Vec<EdgeLabels<Rect>>, Vec<Unplaced>) {
-    let mut placed: Vec<Rect> = Vec::new();
+    let mut placed = Placed::default();
     let mut unplaced = Vec::new();
     let mut out = vec![EdgeLabels::default(); edges.len()];
     for (e, (edge, route)) in edges.iter().zip(routes).enumerate() {
@@ -59,7 +61,7 @@ pub(crate) fn place_labels(
             let free = |r: &Rect| {
                 r.right() <= size.w
                     && r.bottom() <= size.h
-                    && placed.iter().all(|p| !overlaps(p, r))
+                    && !placed.overlaps(r)
                     && cells_of(r).all(|c| {
                         c != route.cells[0]
                             && c != route.cells[route.cells.len() - 1]
@@ -68,7 +70,7 @@ pub(crate) fn place_labels(
             };
             match candidates(&route.cells, place, label).find(free) {
                 Some(rect) => {
-                    placed.push(rect);
+                    placed.add(rect);
                     let slot = match place {
                         Place::Start => &mut out[e].start,
                         Place::Middle => &mut out[e].middle,
@@ -85,6 +87,42 @@ pub(crate) fn place_labels(
         }
     }
     (out, unplaced)
+}
+
+/// The side of a tile of the label index
+const TILE: usize = 16;
+
+/// The placed labels, in tiles of `TILE` x `TILE` cells, so that a test
+/// reads only the labels near a rectangle (a fan of n labelled edges was
+/// quadratic)
+#[derive(Default)]
+struct Placed {
+    rects: Vec<Rect>,
+    tiles: HashMap<(usize, usize), Vec<usize>>,
+}
+
+impl Placed {
+    /// The tiles that `r` touches
+    fn tiles_of(r: &Rect) -> impl Iterator<Item = (usize, usize)> {
+        let (x0, x1) = (r.x / TILE, (r.right().max(1) - 1) / TILE);
+        let (y0, y1) = (r.y / TILE, (r.bottom().max(1) - 1) / TILE);
+        (y0..=y1).flat_map(move |ty| (x0..=x1).map(move |tx| (tx, ty)))
+    }
+
+    fn add(&mut self, r: Rect) {
+        let k = self.rects.len();
+        self.rects.push(r);
+        for t in Self::tiles_of(&r) {
+            self.tiles.entry(t).or_default().push(k);
+        }
+    }
+
+    fn overlaps(&self, r: &Rect) -> bool {
+        Self::tiles_of(r)
+            .filter_map(|t| self.tiles.get(&t))
+            .flatten()
+            .any(|&k| overlaps(&self.rects[k], r))
+    }
 }
 
 fn overlaps(a: &Rect, b: &Rect) -> bool {
