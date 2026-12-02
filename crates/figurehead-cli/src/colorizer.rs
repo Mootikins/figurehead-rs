@@ -474,28 +474,38 @@ fn colorize_by_labels(output: &str, label_colors: &HashMap<String, Color>) -> St
         .join("\n")
 }
 
-/// Color the first free match of each label in `line`
+/// Color the first free match of each label in `line`.
+///
+/// A match is free if it does not overlap a colored match, and if no letter
+/// or digit comes directly before or after it.
 fn colorize_line(line: &str, labels: &[(&String, &Color)]) -> String {
-    // Add the color codes last, so that a label cannot match them
-    let mut parts: Vec<(&str, Option<Color>)> = vec![(line, None)];
+    let is_word = |c: char| c.is_alphanumeric();
+    let mut colored: Vec<(usize, usize, Color)> = Vec::new();
     for &(label, &color) in labels {
-        let found = parts
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, color))| color.is_none())
-            .find_map(|(i, (text, _))| Some((i, text.split_once(label.as_str())?)));
-        if let Some((i, (before, after))) = found {
-            let colored = (label.as_str(), Some(color));
-            parts.splice(i..=i, [(before, None), colored, (after, None)]);
+        let found = line
+            .char_indices()
+            .map(|(start, _)| (start, start + label.len()))
+            .find(|&(start, end)| {
+                line.get(start..end) == Some(label.as_str())
+                    && !line[..start].chars().next_back().is_some_and(is_word)
+                    && !line[end..].chars().next().is_some_and(is_word)
+                    && colored.iter().all(|&(s, e, _)| end <= s || e <= start)
+            });
+        if let Some((start, end)) = found {
+            colored.push((start, end, color));
         }
     }
-    parts
-        .into_iter()
-        .map(|(text, color)| match color {
-            Some(color) => text.with(color).to_string(),
-            None => text.to_string(),
-        })
-        .collect()
+    // Add the color codes last, so that a label cannot match them
+    colored.sort_by_key(|&(start, _, _)| start);
+    let mut result = String::new();
+    let mut last = 0;
+    for (start, end, color) in colored {
+        result.push_str(&line[last..start]);
+        result.push_str(&line[start..end].with(color).to_string());
+        last = end;
+    }
+    result.push_str(&line[last..]);
+    result
 }
 
 #[cfg(test)]
@@ -624,14 +634,22 @@ mod tests {
         ] {
             assert_eq!(colorize_two("Start", "Star", output), expected);
         }
-        // A shorter label cannot use the text of a longer label
+        // A label cannot use the text of a colored label
         assert_eq!(
-            colorize_two("xaba", "aba", "xababa"),
-            format!("{RED}xaba{END}ba")
+            colorize_two("a-b", "b-c", "a-b-c b-c"),
+            format!("{RED}a-b{END}-c {GREEN}b-c{END}")
+        );
+    }
+
+    #[test]
+    fn test_label_matches_only_whole_text() {
+        assert_eq!(
+            colorize_two("Star", "B", "│ Starter │──▶│ Star │ xStar │ é"),
+            format!("│ Starter │──▶│ {RED}Star{END} │ xStar │ é")
         );
         assert_eq!(
-            colorize_two("xab", "aa", "xabaaa"),
-            format!("{RED}xab{END}{GREEN}aa{END}a")
+            colorize_two("漢", "B", "漢字 漢"),
+            format!("漢字 {RED}漢{END}")
         );
     }
 
