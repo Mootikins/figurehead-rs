@@ -804,3 +804,71 @@ fn click_tooltip_on_two_lines_is_not_skipped() {
     assert!(diagnostics.items().is_empty(), "{:?}", diagnostics.items());
     assert!(output.contains('C'), "{output}");
 }
+
+// =============================================================================
+// Deep nests (limit 5, parser part)
+// =============================================================================
+
+fn nested_flowchart(depth: usize) -> String {
+    let mut input = String::from("flowchart TD\n");
+    for level in 0..depth {
+        input.push_str(&format!("subgraph S{level}\n"));
+    }
+    input.push_str("A --> B\n");
+    input.push_str(&"end\n".repeat(depth));
+    input
+}
+
+/// Run `f` on a thread with a small stack, as a program that embeds the
+/// library can have.
+fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(f)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn a_flowchart_nested_1000_levels_deep_parses_and_drops_on_a_small_stack() {
+    on_small_stack(|| {
+        let db = parse(&nested_flowchart(1000));
+        assert_eq!(db.subgraphs().count(), 1000);
+        drop(db);
+    });
+}
+
+#[test]
+fn a_flowchart_nested_1000_levels_deep_renders_on_a_small_stack() {
+    on_small_stack(|| {
+        let output = render(&parse(&nested_flowchart(1000)));
+        assert!(output.contains('A'));
+    });
+}
+
+#[test]
+fn a_subgraph_without_end_is_reported_and_keeps_its_members() {
+    use figurehead::core::Diagnostics;
+    use figurehead::plugins::Orchestrator;
+    let mut diagnostics = Diagnostics::default();
+    let output = Orchestrator::with_all_plugins()
+        .process_with(
+            "flowchart TD\n  subgraph S\n  A --> B\n  end\n  end\n  subgraph T\n  C\n",
+            &mut diagnostics,
+        )
+        .unwrap();
+    assert!(output.contains('A') && output.contains('C'), "{output}");
+    let skips: Vec<String> = diagnostics
+        .items()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        skips,
+        [
+            "Line 5: 'end': not a valid flowchart statement",
+            "Line 6: 'subgraph T': a subgraph needs 'end'"
+        ]
+    );
+}

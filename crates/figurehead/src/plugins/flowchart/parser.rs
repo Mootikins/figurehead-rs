@@ -6,8 +6,8 @@
 use super::chumsky_parser::{ChumskyFlowchartParser, Edge, NodeRef, Statement, SubgraphHeader};
 use super::FlowchartDatabase;
 use crate::core::{
-    decode_entities, invalid_statement, skip, split_breaks, Database, Diagnostics, EdgeData,
-    NodeData, Parser, Source,
+    decode_entities, invalid_statement, skip, split_breaks, Database, Diagnostics, Direction,
+    EdgeData, NodeData, Parser, Source,
 };
 use anyhow::Result;
 use tracing::{debug, error, info, span, trace, Level};
@@ -66,28 +66,60 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
         // Parse statements
         let statements_span = span!(Level::DEBUG, "parse_statements");
         let _statements_enter = statements_span.enter();
+        // The subgraphs that are open, innermost last. A list, not recursion,
+        // so that a deep nest does not use the stack.
+        let mut open: Vec<OpenSubgraph> = Vec::new();
         for (line, statement_text) in extract_statements(input) {
-            match chumsky.parse_statement(&statement_text) {
+            let statement = match chumsky.parse_statement(&statement_text) {
+                Ok(Statement::SubgraphEnd) if open.is_empty() => Err(()),
+                result => result.map_err(|_| ()),
+            };
+            match statement {
+                Ok(Statement::SubgraphStart(header)) => {
+                    valid_count += 1;
+                    open.push(OpenSubgraph::new(header, line));
+                }
+                Ok(Statement::SubgraphEnd) => close_subgraph(&mut open, database),
+                Ok(Statement::Direction(direction)) => {
+                    // A direction is valid only inside a subgraph.
+                    if let Some(subgraph) = open.last_mut() {
+                        subgraph.direction = Some(direction);
+                    }
+                }
                 Ok(statement) => {
                     trace!(statement = ?statement, "Parsing statement");
-                    match &statement {
-                        Statement::Node(_)
-                        | Statement::Edge(_)
-                        | Statement::Edges(_)
-                        | Statement::Subgraph(_, _) => valid_count += 1,
-                        _ => {}
+                    if matches!(
+                        statement,
+                        Statement::Node(_) | Statement::Edge(_) | Statement::Edges(_)
+                    ) {
+                        valid_count += 1;
+                    }
+                    if let Some(subgraph) = open.last_mut() {
+                        for id in node_ids(&statement) {
+                            push_unique(&mut subgraph.members, id);
+                        }
                     }
                     if let Err(e) = apply_statement(&statement, database) {
                         error!(error = %e, statement = ?statement, "Failed to apply statement");
                         return Err(e);
                     }
                 }
-                Err(_) => {
+                Err(()) => {
                     let reason = invalid_statement("flowchart");
                     skip!(diagnostics, Some(line), statement_text, reason);
                     skipped_statements.push(statement_text);
                 }
             }
+        }
+        // Mermaid rejects a subgraph without `end`. Its members stay.
+        for subgraph in open.iter().rev() {
+            let text = format!("subgraph {}", subgraph.header.title);
+            skip!(
+                diagnostics,
+                Some(subgraph.line),
+                text,
+                "a subgraph needs 'end'"
+            );
         }
         drop(_statements_enter);
 
@@ -164,9 +196,6 @@ fn split_logical_lines(input: &str) -> Vec<(usize, String)> {
 /// The statements of the input, each with the number of its first line
 fn extract_statements(input: &str) -> Vec<(usize, String)> {
     let mut statements = Vec::new();
-    let mut current_subgraph: Vec<String> = Vec::new();
-    let mut subgraph_line = 0;
-    let mut subgraph_depth = 0usize;
     let mut in_acc_block = false;
 
     let normalized_input = normalize_inline_labels(input);
@@ -192,27 +221,6 @@ fn extract_statements(input: &str) -> Vec<(usize, String)> {
             continue;
         }
 
-        if subgraph_depth > 0 {
-            current_subgraph.push(trimmed.to_string());
-            if trimmed == "end" {
-                subgraph_depth -= 1;
-                if subgraph_depth == 0 {
-                    statements.push((subgraph_line, current_subgraph.join("\n")));
-                    current_subgraph.clear();
-                }
-            } else if is_subgraph_start(trimmed) {
-                subgraph_depth += 1;
-            }
-            continue;
-        }
-
-        if is_subgraph_start(trimmed) {
-            subgraph_depth = 1;
-            subgraph_line = number;
-            current_subgraph.push(trimmed.to_string());
-            continue;
-        }
-
         if is_graph_declaration(trimmed) {
             continue;
         }
@@ -220,19 +228,7 @@ fn extract_statements(input: &str) -> Vec<(usize, String)> {
         statements.push((number, trimmed.to_string()));
     }
 
-    // Unterminated subgraph: pass through so the parser reports it
-    if !current_subgraph.is_empty() {
-        statements.push((subgraph_line, current_subgraph.join("\n")));
-    }
-
     statements
-}
-
-fn is_subgraph_start(line: &str) -> bool {
-    let lower = line.to_lowercase();
-    lower == "subgraph"
-        || (lower.starts_with("subgraph")
-            && matches!(line.as_bytes().get(8), Some(b' ') | Some(b'\t')))
 }
 
 fn normalize_inline_labels(input: &str) -> String {
@@ -331,9 +327,6 @@ fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> R
                 apply_edge(edge, database)?;
             }
         }
-        Statement::Subgraph(header, children) => {
-            apply_subgraph(header, children, database)?;
-        }
         Statement::ClassDef(names, style) => {
             // Define CSS classes
             for name in names {
@@ -364,9 +357,12 @@ fn apply_statement(statement: &Statement, database: &mut FlowchartDatabase) -> R
         Statement::LinkStyleDefault(style) => {
             database.apply_edge_style_all(style.clone());
         }
-        // Direction inside subgraphs is parsed but not honored yet;
-        // click/accessibility statements are meaningless in a terminal.
-        Statement::Direction(_) | Statement::Ignored => {}
+        // The parse loop handles the subgraph statements and a direction.
+        // Click and accessibility statements are meaningless in a terminal.
+        Statement::SubgraphStart(_)
+        | Statement::SubgraphEnd
+        | Statement::Direction(_)
+        | Statement::Ignored => {}
     }
 
     Ok(())
@@ -406,43 +402,53 @@ fn resolve_subgraph_edges(database: &mut FlowchartDatabase) {
     }
 }
 
-/// Apply a subgraph statement: register nested subgraphs first (so they own
-/// their members), then this subgraph, wiring up parent links and the
-/// declared inner direction. Returns the internal subgraph id.
-fn apply_subgraph(
-    header: &SubgraphHeader,
-    children: &[Statement],
-    database: &mut FlowchartDatabase,
-) -> Result<String> {
-    // Collect node IDs from children before applying them (includes nested
-    // members; the database's first-wins rule assigns them to the inner
-    // subgraph because it registers first)
-    let member_ids = collect_node_ids(children);
+/// A subgraph that is open while the parser reads its members
+struct OpenSubgraph {
+    header: SubgraphHeader,
+    /// The line of the `subgraph` statement
+    line: usize,
+    /// The node IDs of the members, also of nested subgraphs, in order
+    members: Vec<String>,
+    /// The internal IDs of the nested subgraphs
+    children: Vec<String>,
+    direction: Option<Direction>,
+}
 
-    let mut child_subgraph_ids = Vec::new();
-    let mut direction = None;
-
-    for child in children {
-        match child {
-            Statement::Subgraph(child_header, grandchildren) => {
-                child_subgraph_ids.push(apply_subgraph(child_header, grandchildren, database)?);
-            }
-            Statement::Direction(dir) => direction = Some(*dir),
-            other => apply_statement(other, database)?,
+impl OpenSubgraph {
+    fn new(header: SubgraphHeader, line: usize) -> Self {
+        Self {
+            header,
+            line,
+            members: Vec::new(),
+            children: Vec::new(),
+            direction: None,
         }
     }
+}
 
+/// Register the innermost open subgraph. An inner subgraph registers before
+/// its parent, so it owns its members (the database keeps the first owner).
+/// Its members and its ID go to the parent.
+fn close_subgraph(open: &mut Vec<OpenSubgraph>, database: &mut FlowchartDatabase) {
+    let Some(subgraph) = open.pop() else {
+        return;
+    };
     let id = database.add_subgraph_with_meta(
         // A title has one line
-        normalize_label(&header.title).replace('\n', " "),
-        member_ids,
-        header.id.clone(),
-        direction,
+        normalize_label(&subgraph.header.title).replace('\n', " "),
+        subgraph.members.clone(),
+        subgraph.header.id.clone(),
+        subgraph.direction,
     );
-    for child_id in child_subgraph_ids {
-        database.set_subgraph_parent(&child_id, &id);
+    for child_id in &subgraph.children {
+        database.set_subgraph_parent(child_id, &id);
     }
-    Ok(id)
+    if let Some(parent) = open.last_mut() {
+        parent.children.push(id);
+        for member in subgraph.members {
+            push_unique(&mut parent.members, member);
+        }
+    }
 }
 
 fn apply_edge(edge: &Edge, database: &mut FlowchartDatabase) -> Result<()> {
@@ -460,43 +466,24 @@ fn apply_edge(edge: &Edge, database: &mut FlowchartDatabase) -> Result<()> {
     Ok(())
 }
 
-/// Collect all node IDs from a list of statements (for subgraph membership)
-fn collect_node_ids(statements: &[Statement]) -> Vec<String> {
-    let mut ids = Vec::new();
-    let push_unique = |ids: &mut Vec<String>, id: &str| {
-        if !ids.iter().any(|existing| existing == id) {
-            ids.push(id.to_string());
-        }
-    };
-    for statement in statements {
-        match statement {
-            Statement::Node(node) => {
-                if !node.edge_properties {
-                    push_unique(&mut ids, &node.id);
-                }
-            }
-            Statement::Edge(edge) => {
-                push_unique(&mut ids, &edge.from);
-                push_unique(&mut ids, &edge.to);
-            }
-            Statement::Edges(edges) => {
-                for edge in edges {
-                    push_unique(&mut ids, &edge.from);
-                    push_unique(&mut ids, &edge.to);
-                }
-            }
-            Statement::Subgraph(_, children) => {
-                // For nested subgraphs (not supported visually yet), flatten the nodes
-                // The nested subgraph's nodes belong to the outer subgraph
-                for child_id in collect_node_ids(children) {
-                    push_unique(&mut ids, &child_id);
-                }
-            }
-            // Style/direction/ignored statements don't contribute node IDs
-            _ => {}
-        }
+/// The node IDs that a statement declares (for subgraph membership)
+fn node_ids(statement: &Statement) -> Vec<String> {
+    match statement {
+        Statement::Node(node) if !node.edge_properties => vec![node.id.clone()],
+        Statement::Edge(edge) => vec![edge.from.clone(), edge.to.clone()],
+        Statement::Edges(edges) => edges
+            .iter()
+            .flat_map(|edge| [edge.from.clone(), edge.to.clone()])
+            .collect(),
+        // Style/direction/ignored statements don't contribute node IDs
+        _ => Vec::new(),
     }
-    ids
+}
+
+fn push_unique(ids: &mut Vec<String>, id: String) {
+    if !ids.contains(&id) {
+        ids.push(id);
+    }
 }
 
 /// Ensure a node exists, using shape info from the reference if available
@@ -593,19 +580,12 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_statements_subgraph_preserves_newlines() {
-        let input = "graph TD\nsubgraph one\n  a1-->a2\nend";
-        let statements = extract_texts(input);
-        assert_eq!(statements, vec!["subgraph one\na1-->a2\nend"]);
-    }
-
-    #[test]
-    fn test_extract_statements_nested_subgraph() {
-        let input = "graph TD\nsubgraph outer\nsubgraph inner\nA-->B\nend\nend";
+    fn test_extract_statements_gives_each_subgraph_line_alone() {
+        let input = "graph TD\nsubgraph outer\nsubgraph inner\n  A-->B\nend\nend";
         let statements = extract_texts(input);
         assert_eq!(
             statements,
-            vec!["subgraph outer\nsubgraph inner\nA-->B\nend\nend"]
+            vec!["subgraph outer", "subgraph inner", "A-->B", "end", "end"]
         );
     }
 

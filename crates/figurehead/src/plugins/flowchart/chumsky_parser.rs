@@ -200,25 +200,26 @@ impl ChumskyFlowchartParser {
         }
     }
 
+    /// One statement. A subgraph is a start statement, its member statements
+    /// and an `end` statement, so the parser does not recurse.
     fn statement_parser<'src>() -> impl Parser<'src, &'src str, Statement> + Clone {
-        recursive(|statements| {
-            // Style directives should be tried first (they have distinctive keywords)
-            Self::classdef_parser()
-                .or(Self::style_parser())
-                .or(Self::linkstyle_parser())
-                .or(Self::class_parser())
-                .or(Self::direction_parser())
-                .or(Self::ignored_parser())
-                .or(Self::subgraph_parser(statements.clone()))
-                .or(Self::edge_parser().map(|edges| {
-                    if edges.len() == 1 {
-                        Statement::Edge(edges.into_iter().next().unwrap())
-                    } else {
-                        Statement::Edges(edges)
-                    }
-                }))
-                .or(Self::node_parser().map(Statement::Node))
-        })
+        // Style directives should be tried first (they have distinctive keywords)
+        Self::classdef_parser()
+            .or(Self::style_parser())
+            .or(Self::linkstyle_parser())
+            .or(Self::class_parser())
+            .or(Self::direction_parser())
+            .or(Self::ignored_parser())
+            .or(Self::subgraph_start_parser())
+            .or(just("end").to(Statement::SubgraphEnd))
+            .or(Self::edge_parser().map(|edges| {
+                if edges.len() == 1 {
+                    Statement::Edge(edges.into_iter().next().unwrap())
+                } else {
+                    Statement::Edges(edges)
+                }
+            }))
+            .or(Self::node_parser().map(Statement::Node))
     }
 
     /// Parse a mermaid NODE_STRING identifier.
@@ -803,12 +804,8 @@ impl ChumskyFlowchartParser {
             .or(asymmetric)
     }
 
-    fn subgraph_parser<'src, Statements>(
-        statements: Statements,
-    ) -> impl Parser<'src, &'src str, Statement> + Clone
-    where
-        Statements: Parser<'src, &'src str, Statement> + Clone + 'src,
-    {
+    /// Parse the `subgraph` line that opens a subgraph
+    fn subgraph_start_parser<'src>() -> impl Parser<'src, &'src str, Statement> + Clone {
         // Title forms:
         //   subgraph "Quoted Title"
         //   subgraph ident [Display Title]
@@ -847,23 +844,10 @@ impl ChumskyFlowchartParser {
                 SubgraphHeader { id, title }
             });
 
-        let subgraph_title = just("subgraph")
+        just("subgraph")
             .then(Self::keyword_gap())
             .ignore_then(quoted_title.or(id_with_title).or(plain_title))
-            .then_ignore(optional_whitespace());
-
-        let subgraph_end = just("end").then_ignore(optional_whitespace()).ignored();
-
-        let subgraph_statements = statements
-            .clone()
-            .then_ignore(optional_whitespace())
-            .repeated()
-            .collect();
-
-        subgraph_title
-            .then(subgraph_statements)
-            .then_ignore(subgraph_end)
-            .map(|(header, statements)| Statement::Subgraph(header, statements))
+            .map(Statement::SubgraphStart)
             .labelled("subgraph")
     }
 }
@@ -1002,7 +986,10 @@ pub enum Statement {
     Edge(Edge),
     /// Multiple edges from one statement (chains and `&` node lists)
     Edges(Vec<Edge>),
-    Subgraph(SubgraphHeader, Vec<Statement>),
+    /// `subgraph ...`: the statements up to the matching `end` are members
+    SubgraphStart(SubgraphHeader),
+    /// `end` of the innermost open subgraph
+    SubgraphEnd,
     /// `classDef className1,className2 fill:#f9f,stroke:#333`
     ClassDef(Vec<String>, StyleDefinition),
     /// `style nodeId1,nodeId2 fill:#f9f,stroke:#333`
@@ -1254,7 +1241,11 @@ mod tests {
         }
 
         // `end` alone must NOT parse as a bare node
-        assert!(parser.parse_statement("end").is_err());
+        // `end` closes a subgraph; it is never a node
+        assert_eq!(
+            parser.parse_statement("end").unwrap(),
+            Statement::SubgraphEnd
+        );
     }
 
     #[test]
@@ -1285,80 +1276,46 @@ mod tests {
         assert_eq!(shape_from_name("nonexistent-shape"), None);
     }
 
+    fn header(input: &str) -> SubgraphHeader {
+        match ChumskyFlowchartParser::new()
+            .parse_statement(input)
+            .unwrap()
+        {
+            Statement::SubgraphStart(header) => header,
+            other => panic!("Expected subgraph start, got {other:?}"),
+        }
+    }
+
     #[test]
     fn test_subgraph_parsing() {
-        let parser = ChumskyFlowchartParser::new();
-
-        let input = "subgraph \"Process Group\"\nA --> B\nB --> C\nend";
-
-        let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(header, children) = statement {
-            assert_eq!(header.title, "Process Group");
-            assert_eq!(header.id, None);
-            assert_eq!(children.len(), 2);
-        } else {
-            panic!("Expected subgraph statement");
-        }
+        let header = header("subgraph \"Process Group\"");
+        assert_eq!(header.title, "Process Group");
+        assert_eq!(header.id, None);
+        let end = ChumskyFlowchartParser::new()
+            .parse_statement("end")
+            .unwrap();
+        assert_eq!(end, Statement::SubgraphEnd);
     }
 
     #[test]
     fn test_subgraph_unquoted_multiword_title() {
-        let parser = ChumskyFlowchartParser::new();
-
-        let input = "subgraph My Working Group\nA --> B\nend";
-        let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(header, _) = statement {
-            assert_eq!(header.title, "My Working Group");
-            assert_eq!(header.id, None);
-        } else {
-            panic!("Expected subgraph statement");
-        }
+        let header = header("subgraph My Working Group");
+        assert_eq!(header.title, "My Working Group");
+        assert_eq!(header.id, None);
     }
 
     #[test]
     fn test_subgraph_explicit_id() {
-        let parser = ChumskyFlowchartParser::new();
-
-        let input = "subgraph ide1 [one]\nA --> B\nend";
-        let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(header, _) = statement {
-            assert_eq!(header.title, "one");
-            assert_eq!(header.id.as_deref(), Some("ide1"));
-        } else {
-            panic!("Expected subgraph statement");
-        }
+        let header = header("subgraph ide1 [one]");
+        assert_eq!(header.title, "one");
+        assert_eq!(header.id.as_deref(), Some("ide1"));
     }
 
     #[test]
-    fn test_subgraph_with_direction() {
-        let parser = ChumskyFlowchartParser::new();
-
-        let input = "subgraph TOP\ndirection TB\ni1 --> f1\nend";
-        let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(header, children) = statement {
-            assert_eq!(header.title, "TOP");
-            assert_eq!(header.id.as_deref(), Some("TOP"));
-            assert!(children
-                .iter()
-                .any(|s| matches!(s, Statement::Direction(Direction::TopDown))));
-        } else {
-            panic!("Expected subgraph statement");
-        }
-    }
-
-    #[test]
-    fn test_subgraph_with_nested_content() {
-        let parser = ChumskyFlowchartParser::new();
-
-        let input = "subgraph \"Outer\"\nA --> B\nsubgraph \"Inner\"\nC --> D\nend\nB --> C\nend";
-
-        let statement = parser.parse_statement(input).unwrap();
-        if let Statement::Subgraph(header, children) = statement {
-            assert_eq!(header.title, "Outer");
-            assert!(children.len() >= 2);
-        } else {
-            panic!("Expected subgraph statement");
-        }
+    fn test_subgraph_single_word_title_is_the_id() {
+        let header = header("subgraph TOP");
+        assert_eq!(header.title, "TOP");
+        assert_eq!(header.id.as_deref(), Some("TOP"));
     }
 
     #[test]
