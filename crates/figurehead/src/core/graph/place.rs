@@ -196,15 +196,21 @@ fn measure(parts: &Parts, pos: &[usize]) -> Widths {
         }
     }
 
-    // In TB and BT, the title is on the border before the first rank (TB)
-    // or after the last rank (BT). A lane cell in that rank crosses the
-    // title border of its group, and of each outer group that starts (or
-    // ends) in the same rank. Such a group gets room for its title in that
-    // rank, so that the lane is not under the title. In LR and RL, the
-    // title is on a side border, which no lane crosses.
+    // The title is on the top border in each direction. In TB that border
+    // is before the first rank, and in BT after the last rank. A lane cell
+    // in that rank crosses the title border of its group, and of each outer
+    // group that starts (or ends) in the same rank. Such a group gets room
+    // for its title in that rank, so that the lane is not under the title.
+    // In LR and RL, the lanes run across, parallel to the top border, and do
+    // not cross it.
+    //
+    // A lane cell is between the ranks of its two ends, so a lane in the
+    // title rank always has an end outside the group: a lane between two
+    // members never gets title room.
     let title_rank = |c: usize| {
         let span = ranked.spans[c]?;
-        let has_title = graph.groups[c].title.w > 0;
+        let title = graph.groups[c].title;
+        let has_title = title.w > 0 && title.h > 0;
         (!frame.across && has_title).then_some(if frame.back { span.1 } else { span.0 })
     };
     let mut spacer: Vec<Option<usize>> = vec![None; top + 1];
@@ -918,6 +924,25 @@ mod tests {
         // Edges 4 and 5 share the lane cells of ranks 2 and 3.
         assert_eq!(&a[1..], &b[..]);
         assert!(dotted.iter().all(|r| !a.contains(r)));
+    }
+
+    #[test]
+    fn a_title_without_cells_gets_no_room() {
+        // P -> Q -> R and P -> R, with Q and R in group 0: the lane of
+        // P -> R enters the group in the title rank.
+        let lane_column = |title: Size| {
+            let g = graph(
+                Direction::TopDown,
+                vec![node(3, 3, None), node(3, 3, Some(0)), node(3, 3, Some(0))],
+                vec![group(None, title)],
+                edges(&[(0, 1), (1, 2), (0, 2)]),
+            );
+            let placed = place(&g);
+            placed.lanes[2][0].x - placed.groups[0].rect.x
+        };
+        // The title columns are 2 to 12 of the group.
+        assert!(lane_column(Size::new(11, 0)) < 13);
+        assert!(lane_column(Size::new(11, 1)) >= 13);
     }
 
     #[test]
