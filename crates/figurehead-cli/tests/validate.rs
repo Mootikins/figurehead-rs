@@ -141,3 +141,13 @@ fn validate_keeps_the_log_lines_of_the_user() {
         "validate:\n{validate:#?}\nconvert:\n{convert:#?}"
     );
 }
+
+#[test]
+fn validate_prints_the_error_one_time() {
+    // At the level warn, the log also shows the statement.
+    let output = run("validate", BAD, &["--log-level", "error"]);
+    let text = String::from_utf8_lossy(&output.stdout).to_string()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(text.matches("@@@ nonsense").count(), 1, "{text}");
+}

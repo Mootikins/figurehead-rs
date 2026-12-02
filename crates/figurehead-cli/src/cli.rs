@@ -107,6 +107,18 @@ impl tracing::Subscriber for WarnCollector {
     }
 }
 
+/// An error that the command printed already. `main` does not print it again.
+#[derive(Debug)]
+pub struct Reported;
+
+impl std::fmt::Display for Reported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the command printed the error")
+    }
+}
+
+impl std::error::Error for Reported {}
+
 /// Figurehead - Convert Mermaid.js diagrams to ASCII art
 #[derive(Parser)]
 #[command(name = "figurehead")]
@@ -559,7 +571,7 @@ impl FigureheadApp {
                             diagram_type,
                             escape_controls(&e.to_string())
                         );
-                        Err(e)
+                        Err(anyhow::Error::new(Reported))
                     }
                 }
             }
