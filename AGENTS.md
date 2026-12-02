@@ -12,20 +12,18 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
 
 ### Core Components
 
-1. **Core Traits** (`src/core/`): Define interfaces for all components
-   - `Diagram`: Main entry point for each diagram type
-   - `Detector`: Identifies diagram types from markup
-   - `Parser`: Parses markup using chumsky
-   - `Database`: Stores nodes, edges, and diagram data
-   - `LayoutAlgorithm`: Arranges elements in coordinate space
-   - `Renderer`: Generates output (ASCII, SVG, etc.)
+1. **Core** (`src/core/`): the shared parts
+   - `DiagramPipeline`: the entry point for each diagram type
+   - `Source`, `AsciiCanvas`, `Rect` and the text functions: shared tools for parsers and renderers
+   - `Detector`, `Parser`, `Database`, `LayoutAlgorithm`, `Renderer`: older traits.
+     Some plugins use them. A new plugin does not need them.
 
-2. **Plugins** (`src/plugins/`): Implementations for specific diagram types
-   - Each plugin implements all core traits
-   - Currently: flowchart (basic implementation)
-   - Future: sequence, class, gantt charts
+2. **Plugins** (`src/plugins/`): one module for each diagram type
+   - Each plugin implements `DiagramPipeline`
+   - `default_pipelines()` in `src/plugins/mod.rs` lists the 23 diagram types
 
-3. **Pipeline**: Data flows through stages using the traits
+3. **Orchestrator** (`src/plugins/orchestrator.rs`): finds the type of the input,
+   and sends the input to the pipeline of that type
 
 ## Development Principles
 
@@ -76,7 +74,7 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
    }
    ```
    The default `confidence` uses `headers()`. Write your own only if the type needs other rules.
-   The older core traits (`Diagram`, `Detector`, `Database`...) are not necessary.
+   The older core traits (`Detector`, `Database`...) are not necessary.
 
 2. **Register it**: add a `pub mod` line and an entry in `default_pipelines()` in `src/plugins/mod.rs`
 3. **Parser**: read the text through `core::Source`. Use chumsky for the grammar

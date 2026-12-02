@@ -167,6 +167,16 @@ examples from the official mermaid syntax docs render successfully.
 - **Breaking:** the `width`, `height` and `grid` fields of `AsciiCanvas` are
   private. Use `width()`, `height()` and `get_char`. `set_char` does not draw a
   character that has no width.
+- **Breaking:** the core API that the product did not use is removed:
+  `Diagram` and its implementations (`FlowchartDiagram`, `GitGraphDiagram`,
+  `SequenceDiagram`, `StateDiagram`), `EdgeRouter`, the core `EdgeChars`,
+  `DiagramError`, `SyntaxParser`, `SyntaxNode` and `SyntaxMetadata`. Also
+  removed are the trait methods `Parser::version`, `Parser::can_parse`,
+  `Renderer::version`, `Renderer::format`, `LayoutAlgorithm::version`,
+  `Detector::diagram_type` and `Detector::patterns`. `GitGraphSyntaxParser` is
+  private. To add a diagram type, implement `DiagramPipeline`.
+- A gitGraph tag that contains the character U+001F stays one tag. Before, the
+  parser divided it into two tags.
 - The CLI matches color labels only against the text of the diagram. Before, a
   label such as `38` could match inside a color code and break it. A label does
   not match inside a longer label that has a color.

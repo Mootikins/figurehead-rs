@@ -1,7 +1,8 @@
 # Deepening review: figurehead-rs (2026-12-01)
 
-> **Status on 2026-12-01:** candidates 1, 4, 3 and 2 are done, and so are the six panic fixes
-> and the gitGraph `accDescr { }` fix. Candidates 5 and 6 and the graph core are open. Interface
+> **Status on 2026-12-01:** candidates 1, 4, 3, 2 and 5 are done, and so are the six panic fixes
+> and the gitGraph `accDescr { }` fix. Candidate 5 removed the items directly in 0.5.0, with no
+> deprecation release. Candidate 6 and the graph core are open. Interface
 > parts without a user were left out. The text below is the original report: its line numbers
 > are from before this work. Line savings are estimates unless the text says "measured".
 
