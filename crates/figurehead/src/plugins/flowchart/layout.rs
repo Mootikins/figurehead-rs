@@ -888,6 +888,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         let _subgraph_enter = subgraph_span.enter();
 
         let subgraph_list: Vec<_> = database.subgraphs().collect();
+        let depths = database.subgraph_depths();
         // id -> (x1, y1, x2, y2) exclusive bounds, possibly negative
         let mut raw_boxes: HashMap<String, (isize, isize, isize, isize)> = HashMap::new();
         {
@@ -897,8 +898,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                 .collect();
 
             let mut order: Vec<usize> = (0..subgraph_list.len()).collect();
-            order
-                .sort_by_key(|&i| std::cmp::Reverse(database.subgraph_depth(&subgraph_list[i].id)));
+            order.sort_by_key(|&i| std::cmp::Reverse(depths[subgraph_list[i].id.as_str()]));
 
             for &i in &order {
                 let sg = subgraph_list[i];
@@ -983,7 +983,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     y: (y1 + dy) as usize,
                     width: (x2 - x1) as usize,
                     height: (y2 - y1) as usize,
-                    depth: database.subgraph_depth(&sg.id),
+                    depth: depths[sg.id.as_str()],
                 }
             })
             .collect();

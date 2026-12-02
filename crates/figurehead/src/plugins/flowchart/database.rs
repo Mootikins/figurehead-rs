@@ -317,6 +317,31 @@ impl FlowchartDatabase {
         depth
     }
 
+    /// The nesting depth of each subgraph, as `subgraph_depth` gives it. One
+    /// call is faster than a call of `subgraph_depth` for each subgraph.
+    pub fn subgraph_depths(&self) -> HashMap<&str, usize> {
+        // The first subgraph with an ID wins, as in `get_subgraph`.
+        let mut parents: HashMap<&str, Option<&str>> = HashMap::new();
+        for subgraph in &self.subgraphs {
+            parents
+                .entry(&subgraph.id)
+                .or_insert(subgraph.parent.as_deref());
+        }
+        let depth = |id: &str| {
+            let mut depth = 0;
+            let mut current = parents[id];
+            while let Some(parent_id) = current {
+                depth += 1;
+                current = parents.get(parent_id).copied().flatten();
+                if depth > self.subgraphs.len() {
+                    break; // defensive: cyclic parents
+                }
+            }
+            depth
+        };
+        parents.keys().map(|&id| (id, depth(id))).collect()
+    }
+
     /// All node IDs inside a subgraph, including nested subgraph members
     pub fn subgraph_all_members(&self, id: &str) -> Vec<String> {
         let mut result = Vec::new();
@@ -794,6 +819,27 @@ mod tests {
 
         let titles: Vec<_> = db.subgraphs().map(|s| s.title.as_str()).collect();
         assert_eq!(titles, vec!["Alpha", "Beta"]);
+    }
+
+    #[test]
+    fn all_subgraph_depths_agree_with_one_depth() {
+        let mut db = FlowchartDatabase::new();
+        let ids: Vec<String> = (0..6)
+            .map(|i| db.add_subgraph(format!("S{i}"), vec![]))
+            .collect();
+        db.set_subgraph_parent(&ids[1], &ids[0]);
+        db.set_subgraph_parent(&ids[2], &ids[1]);
+        db.set_subgraph_parent(&ids[3], &ids[0]);
+        // A parent that is not a subgraph, and a cycle
+        db.set_subgraph_parent(&ids[4], "missing");
+        db.set_subgraph_parent(&ids[5], &ids[5]);
+
+        let depths = db.subgraph_depths();
+        assert_eq!(depths.len(), ids.len());
+        for id in &ids {
+            assert_eq!(depths[id.as_str()], db.subgraph_depth(id), "{id}");
+        }
+        assert_eq!(depths[ids[2].as_str()], 2);
     }
 
     #[test]
