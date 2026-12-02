@@ -214,16 +214,32 @@ impl Grid {
         }
     }
 
-    /// Record the cells of a route. The lane cells are in the grid already.
+    /// Remove the record of edge `e` from `cell`
+    fn remove(&mut self, cell: (usize, usize), e: usize, edge: &Edge) {
+        let Some(classes) = self.visits.get_mut(&cell) else {
+            return;
+        };
+        for class in classes.iter_mut() {
+            if let Ok(k) = class.edges.binary_search(&e) {
+                class.edges.remove(k);
+                let k = class.froms.partition_point(|f| *f < edge.from);
+                class.froms.remove(k);
+            }
+        }
+        classes.retain(|c| !c.edges.is_empty());
+    }
+
+    /// Record the cells of a route. The lane cells are in the grid already,
+    /// as straight cells without a mark. A lane cell that is an end of the
+    /// route (possible with gaps of 0) gets its real record.
     fn add_route(&mut self, graph: &Graph, e: usize, cells: &[(usize, usize)], runs: &[Run]) {
         let edge = &graph.edges[e];
-        let lane: HashSet<(usize, usize)> =
-            runs.iter().flat_map(|r| r.cells.iter().copied()).collect();
+        let lane: HashMap<(usize, usize), Axis> = runs
+            .iter()
+            .flat_map(|r| r.cells.iter().map(move |&c| (c, Axis::of(r.dir))))
+            .collect();
         let last = cells.len() - 1;
         for (k, &cell) in cells.iter().enumerate() {
-            if lane.contains(&cell) {
-                continue;
-            }
             let straight = match (k.checked_sub(1).map(|p| cells[p]), cells.get(k + 1)) {
                 (Some(p), Some(n)) if p.1 == cell.1 && n.1 == cell.1 => Some(Axis::Across),
                 (Some(p), Some(n)) if p.0 == cell.0 && n.0 == cell.0 => Some(Axis::Down),
@@ -236,6 +252,12 @@ impl Grid {
             } else {
                 None
             };
+            if let Some(&axis) = lane.get(&cell) {
+                if straight == Some(axis) && mark.is_none() {
+                    continue;
+                }
+                self.remove(cell, e, edge);
+            }
             self.add(cell, e, edge, straight, mark);
         }
     }
@@ -821,7 +843,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::super::testing::*;
-    use super::super::{check, Direction, GroupId, Marks, StyleClass};
+    use super::super::{check, Direction, GroupId, Marks, Spacing, StyleClass};
     use super::*;
 
     fn edges(pairs: &[(usize, usize)]) -> Vec<Edge> {
@@ -994,6 +1016,61 @@ mod tests {
             edges(&[(0, 1), (1, 2), (0, 2)]),
         );
         good(&g);
+    }
+
+    /// With gaps of 0, an end cell of a route can be a cell of its own
+    /// lane. The grid must record it as an end cell, so that no other route
+    /// passes it unseen (found by a review of item B4).
+    #[test]
+    fn an_end_cell_in_a_lane_is_an_end_cell() {
+        let g = Graph {
+            direction: Direction::BottomUp,
+            nodes: vec![
+                node(6, 2, None),
+                node(7, 2, None),
+                node(7, 4, Some(3)),
+                node(5, 3, Some(1)),
+                node(4, 1, Some(4)),
+                node(2, 1, Some(1)),
+                node(4, 1, Some(2)),
+                node(6, 1, None),
+                node(1, 3, Some(3)),
+            ],
+            groups: vec![
+                group(None, Size::new(4, 0)),
+                group(None, Size::new(5, 0)),
+                group(None, Size::new(0, 1)),
+                group(Some(1), Size::new(4, 0)),
+                group(Some(2), Size::new(2, 2)),
+            ],
+            edges: vec![
+                edge(n(0), n(3)),
+                edge(n(3), n(6)),
+                edge(End::Group(GroupId(4)), End::Group(GroupId(0))),
+                Edge {
+                    visible: false,
+                    ..edge(n(7), n(3))
+                },
+                edge(n(4), n(7)),
+                edge(n(4), n(1)),
+                edge(n(7), n(6)),
+                Edge {
+                    visible: false,
+                    ..edge(n(1), n(3))
+                },
+            ],
+            spacing: Spacing {
+                node_gap: 0,
+                rank_gap: 0,
+                padding: 0,
+            },
+        };
+        let out = layout(&g);
+        let failed: Vec<Item> = out.violations.iter().map(|v| v.item).collect();
+        for v in check(&g, &out) {
+            let named = failed.contains(&v.item) || v.other.is_some_and(|o| failed.contains(&o));
+            assert!(named, "{v:?}");
+        }
     }
 
     #[test]
