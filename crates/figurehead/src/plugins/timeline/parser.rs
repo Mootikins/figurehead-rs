@@ -14,7 +14,7 @@
 //! `%%`/`#` comments, blank lines, `\r\n` endings, leading indentation and a
 //! YAML frontmatter block are all tolerated.
 
-use crate::core::{skip, skip_accessibility, strip_keyword, Diagnostics, Source, SourceLine};
+use crate::core::{keyword_value, skip, skip_accessibility, Diagnostics, Source, SourceLine};
 use anyhow::Result;
 use tracing::{debug, span, trace, Level};
 
@@ -83,13 +83,6 @@ fn split_on_event_colons(line: &str) -> Vec<String> {
     parts
 }
 
-/// The value after a keyword. Mermaid needs whitespace and a value.
-fn keyword_arg<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    strip_keyword(line, keyword, char::is_whitespace)
-        .filter(|rest| !rest.is_empty())
-        .map(str::trim)
-}
-
 /// Parser for timeline diagrams
 #[derive(Debug, Default)]
 pub struct TimelineParser;
@@ -128,12 +121,12 @@ impl TimelineParser {
                 }
             }
 
-            if let Some(title) = keyword_arg(trimmed, "title") {
+            if let Some(title) = keyword_value(trimmed, "title") {
                 diagram.title = Some(title.to_string());
                 debug!(title, "Parsed timeline title");
                 continue;
             }
-            if let Some(name) = keyword_arg(trimmed, "section") {
+            if let Some(name) = keyword_value(trimmed, "section") {
                 diagram.sections.push(TimelineSection {
                     name: Some(name.to_string()),
                     periods: Vec::new(),

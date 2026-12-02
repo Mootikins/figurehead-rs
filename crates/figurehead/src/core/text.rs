@@ -240,6 +240,15 @@ pub(crate) fn strip_keyword<'a>(
         .filter(|rest| rest.chars().next().is_none_or(&is_boundary))
 }
 
+/// The value after a keyword and whitespace, without leading whitespace. A
+/// keyword without a value gives `None`, because Mermaid's tokens are
+/// `keyword\s...` (gantt, timeline).
+pub(crate) fn keyword_value<'a>(text: &'a str, keyword: &str) -> Option<&'a str> {
+    strip_keyword(text, keyword, char::is_whitespace)
+        .filter(|rest| !rest.is_empty())
+        .map(str::trim_start)
+}
+
 /// Split text at `<br>`, `<br/>` and `<br />`, with any whitespace before the
 /// slash and in any letter case. This is the `lineBreakRegex` rule of Mermaid.
 pub(crate) fn split_breaks(text: &str) -> impl Iterator<Item = &str> {

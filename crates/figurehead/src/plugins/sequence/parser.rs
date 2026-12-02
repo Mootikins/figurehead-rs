@@ -107,7 +107,7 @@ impl SequenceParser {
 
     /// The rest after a keyword, without leading whitespace. A `:` can follow
     /// the keyword directly, as in `title:`.
-    fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
+    fn keyword_rest<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
         strip_keyword(line, keyword, |c| c.is_whitespace() || c == ':').map(str::trim_start)
     }
 
@@ -346,19 +346,19 @@ impl SequenceParser {
         }
 
         // Diagram header. Mermaid reads text after it as a statement.
-        if let Some(rest) = Self::strip_keyword(line, "sequenceDiagram") {
+        if let Some(rest) = Self::keyword_rest(line, "sequenceDiagram") {
             return self.handle_statement(rest, line_no, database, state, diagnostics);
         }
 
         // Graceful-ignore statements (meaningless in a terminal)
         for ignored in ["link", "links", "properties", "details"] {
-            if Self::strip_keyword(line, ignored).is_some() {
+            if Self::keyword_rest(line, ignored).is_some() {
                 trace!(statement = %line, "Ignoring terminal-meaningless statement");
                 return Ok(());
             }
         }
         // Accessibility statements
-        if let Some(rest) = Self::strip_keyword(line, "accDescr") {
+        if let Some(rest) = Self::keyword_rest(line, "accDescr") {
             if rest.starts_with('{') && !rest.contains('}') {
                 state.in_acc_descr = true;
             } else if !rest.starts_with([':', '{']) {
@@ -371,7 +371,7 @@ impl SequenceParser {
             }
             return Ok(());
         }
-        if let Some(rest) = Self::strip_keyword(line, "accTitle") {
+        if let Some(rest) = Self::keyword_rest(line, "accTitle") {
             if !rest.starts_with(':') {
                 skip!(
                     diagnostics,
@@ -384,7 +384,7 @@ impl SequenceParser {
         }
 
         // Title
-        if let Some(rest) = Self::strip_keyword(line, "title") {
+        if let Some(rest) = Self::keyword_rest(line, "title") {
             let title = rest.strip_prefix(':').unwrap_or(rest).trim();
             if !title.is_empty() {
                 database.set_title(Self::decode_entities(title));
@@ -393,7 +393,7 @@ impl SequenceParser {
         }
 
         // Autonumber
-        if let Some(rest) = Self::strip_keyword(line, "autonumber") {
+        if let Some(rest) = Self::keyword_rest(line, "autonumber") {
             let rest = rest.trim();
             // Mermaid accepts `off`, or up to two numbers: start and step.
             let nums: Option<Vec<u32>> = rest.split_whitespace().map(|w| w.parse().ok()).collect();
@@ -415,13 +415,13 @@ impl SequenceParser {
         }
 
         // Participant / actor declarations (also `create participant ...`)
-        let created = Self::strip_keyword(line, "create");
+        let created = Self::keyword_rest(line, "create");
         let decl_line = created.unwrap_or(line);
         for (kw, kind) in [
             ("participant", ParticipantKind::Participant),
             ("actor", ParticipantKind::Actor),
         ] {
-            if let Some(rest) = Self::strip_keyword(decl_line, kw) {
+            if let Some(rest) = Self::keyword_rest(decl_line, kw) {
                 if let Some(p) = Self::parse_participant_decl(rest, kind) {
                     let id = p.id.clone();
                     database.add_participant(p)?;
@@ -443,7 +443,7 @@ impl SequenceParser {
             }
         }
         // destroy lifecycle: terminate the lifeline at the next message
-        if let Some(rest) = Self::strip_keyword(line, "destroy") {
+        if let Some(rest) = Self::keyword_rest(line, "destroy") {
             if rest.is_empty() {
                 skip!(
                     diagnostics,
@@ -458,7 +458,7 @@ impl SequenceParser {
         }
 
         // Notes
-        if let Some(rest) = Self::strip_keyword(line, "note") {
+        if let Some(rest) = Self::keyword_rest(line, "note") {
             if let Some(note) = Self::parse_note(rest) {
                 database.add_note(note)?;
             } else {
@@ -468,7 +468,7 @@ impl SequenceParser {
         }
 
         // Activations
-        if let Some(rest) = Self::strip_keyword(line, "activate") {
+        if let Some(rest) = Self::keyword_rest(line, "activate") {
             if rest.is_empty() {
                 skip!(
                     diagnostics,
@@ -482,7 +482,7 @@ impl SequenceParser {
             }
             return Ok(());
         }
-        if let Some(rest) = Self::strip_keyword(line, "deactivate") {
+        if let Some(rest) = Self::keyword_rest(line, "deactivate") {
             if rest.is_empty() {
                 skip!(
                     diagnostics,
@@ -497,7 +497,7 @@ impl SequenceParser {
         }
 
         // Participant grouping box
-        if let Some(rest) = Self::strip_keyword(line, "box") {
+        if let Some(rest) = Self::keyword_rest(line, "box") {
             database.add_box(ParticipantBox {
                 label: Self::parse_box_label(rest),
                 participants: Vec::new(),
@@ -516,7 +516,7 @@ impl SequenceParser {
             ("critical", BlockKind::Critical),
             ("break", BlockKind::Break),
         ] {
-            if let Some(rest) = Self::strip_keyword(line, kw) {
+            if let Some(rest) = Self::keyword_rest(line, kw) {
                 database.add_item(SequenceItem::BlockStart {
                     kind,
                     label: Self::clean_label(rest),
@@ -526,7 +526,7 @@ impl SequenceParser {
             }
         }
         // rect: parse-and-frame, ignoring the color argument
-        if Self::strip_keyword(line, "rect").is_some() {
+        if Self::keyword_rest(line, "rect").is_some() {
             database.add_item(SequenceItem::BlockStart {
                 kind: BlockKind::Rect,
                 label: String::new(),
@@ -537,7 +537,7 @@ impl SequenceParser {
 
         // Block dividers
         for kw in ["else", "and", "option"] {
-            if let Some(rest) = Self::strip_keyword(line, kw) {
+            if let Some(rest) = Self::keyword_rest(line, kw) {
                 if state.stack.last() == Some(&Context::Block) {
                     database.add_item(SequenceItem::BlockDivider {
                         label: Self::clean_label(rest),

@@ -17,7 +17,7 @@
 
 use super::database::{Excludes, GanttDatabase, Task, TaskTags, WeekendStart};
 use super::date::{add_months, DateFormat, MINUTES_PER_DAY};
-use crate::core::{skip_accessibility, strip_keyword, Source};
+use crate::core::{keyword_value, skip_accessibility, Source};
 use chumsky::prelude::*;
 use thiserror::Error;
 use tracing::{debug, span, trace, warn, Level};
@@ -660,14 +660,6 @@ fn strip_inline_comment(line: &str) -> &str {
         Some(idx) => &line[..idx],
         None => line,
     }
-}
-
-/// The value after a keyword. Mermaid needs whitespace after the keyword
-/// (its tokens are `keyword\s...`).
-fn keyword_value<'a>(stmt: &'a str, kw: &str) -> Option<&'a str> {
-    strip_keyword(stmt, kw, char::is_whitespace)
-        .filter(|rest| !rest.is_empty())
-        .map(str::trim_start)
 }
 
 /// Cut a keyword value at `#`/`;` (upstream token exclusions) and trim
