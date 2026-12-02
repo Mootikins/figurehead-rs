@@ -54,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a warning with `skipped = true`.
 - Sequence, gitGraph, timeline, journey, kanban and info diagrams report
   each line that they drop, with its line number. `figurehead validate`
-  fails for such a line. In the Mermaid docs, no example changes its
+  fails for such a line (a 0.5.0 known limit). In the Mermaid docs, no example changes its
   `validate` result.
 
 ### Fixed
@@ -68,12 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line that starts with `accTitle` or `accDescr` without `:` (a period); a
   gitGraph `title` statement (the diagram title).
 - State diagrams show a note on a state inside a composite state, also if
-  the `note` line is outside the composite block.
+  the `note` line is outside the composite block (a 0.5.0 known limit).
 - gitGraph: a repeated commit ID replaces the first commit, as in Mermaid.
   The commit takes the new parent, the new branch and the last position.
   Its children keep their link to it. A repeat directly after the first
   copy gets no edge to itself. The new `GitGraphDatabase::replace_commit`
-  does this.
+  does this (a 0.5.0 known limit).
 
 ## [0.5.0] - 2026-12-02
 
@@ -301,14 +301,20 @@ because it is an external Mermaid plugin.
   defects.
 - A subgraph title can cover an edge that enters through the top border.
 - The labels of a state split can overlap.
+- Figurehead drops a state note if its state is in a composite state and the
+  `note` line is outside the composite block.
 - Very deep nests are slow. 1000 levels of composite states take about 5 s,
   and 2000 levels take about 40 s. A program that renders untrusted input
   must limit the input size.
+- `validate` cannot find a dropped line in sequence, gitGraph, timeline,
+  journey, kanban and info diagrams.
 - Flowchart does not support a quoted label on more than one line, except a
   Markdown string. Class does not support nested generics in a class name,
   such as `class Box~List~T~~`.
 - If copies of one state transition have different labels, only the last
   label shows.
+- For a repeated gitGraph commit ID, Figurehead warns as Mermaid does, but it
+  draws the commit at a different place.
 - A terminal that shows a joined emoji or a VS16 emoji (such as ❤️) in 2
   cells can show the border after it in a different column.
 
