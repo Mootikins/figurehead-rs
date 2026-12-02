@@ -155,6 +155,15 @@ fn split_logical_lines(input: &str) -> Vec<String> {
             ';' if !in_quotes => {
                 lines.push(std::mem::take(&mut current));
             }
+            // A Markdown string ("`...`") can continue on the next line.
+            '\n' if in_quotes
+                && current
+                    .rsplit('"')
+                    .next()
+                    .is_some_and(|s| s.starts_with('`')) =>
+            {
+                current.push(c);
+            }
             '\n' => {
                 lines.push(std::mem::take(&mut current));
                 in_quotes = false;
@@ -301,7 +310,12 @@ pub(crate) fn normalize_label(label: &str) -> String {
 
     // Markdown strings: "`text`" (the quotes are stripped by the parser)
     if text.len() >= 2 && text.starts_with('`') && text.ends_with('`') {
-        text = text[1..text.len() - 1].to_string();
+        // Markdown ignores indentation and blank lines between lines of text.
+        let lines = text[1..text.len() - 1].lines().map(str::trim);
+        text = lines
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         text = text.replace("**", "");
         text = text.replace('*', "");
     }

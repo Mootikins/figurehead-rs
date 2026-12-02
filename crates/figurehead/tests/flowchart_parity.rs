@@ -643,6 +643,21 @@ fn markdown_strings() {
 }
 
 #[test]
+fn multi_line_markdown_strings() {
+    // From mermaid docs (Markdown Strings): a label can continue on the next line.
+    let input = "flowchart LR\nsubgraph \"One\"\n  a(\"`The **cat**\n  in the hat`\") -- \"edge label\" --> b{{\"`The **dog** in the hog`\"}}\nend\nsubgraph \"`**Two**`\"\n  c(\"`The **cat**\n  in the hat`\") -- \"`Bold **edge label**`\" --> d(\"The dog in the hog\")\nend\n";
+    let db = parse(input);
+    assert_eq!(db.get_node("a").unwrap().label, "The cat\nin the hat");
+    assert_eq!(db.get_node("c").unwrap().label, "The cat\nin the hat");
+    assert_eq!(db.edge_count(), 2);
+    assert_eq!(db.direction(), Direction::LeftRight);
+
+    let db = parse("flowchart TD\n    A[\"`one\n\n    two`\"] --> B[\"`three`\"]");
+    assert_eq!(db.get_node("A").unwrap().label, "one\ntwo");
+    assert_eq!(db.get_node("B").unwrap().label, "three");
+}
+
+#[test]
 fn vertex_with_properties() {
     // Undocumented jison rule: A[|borders:no|text]
     let db = parse("graph TD\n    A[|borders:no|text]");
