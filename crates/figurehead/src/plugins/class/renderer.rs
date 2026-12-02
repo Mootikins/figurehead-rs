@@ -9,12 +9,8 @@ use super::layout::{
     ClassLayoutAlgorithm, ClassLayoutResult, PositionedClass, PositionedNamespace, PositionedNote,
     PositionedRelationship,
 };
-use super::router::{self, Dir, Pass};
+use super::router::{self, Dir, Pass, RectMask};
 use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet, Rect};
-
-fn in_obstacle(obstacles: &[Rect], x: usize, y: usize) -> bool {
-    obstacles.iter().any(|r| r.contains_point(x, y))
-}
 
 /// Direction an arrowhead points (toward the class it touches)
 #[derive(Debug, Clone, Copy)]
@@ -400,7 +396,7 @@ impl ClassRenderer {
         &self,
         rel: &PositionedRelationship,
         layout: &ClassLayoutResult,
-        obstacles: &[Rect],
+        obstacles: &RectMask,
     ) -> bool {
         // Self-relationships keep the legacy rendering
         if rel.from_class == rel.to_class {
@@ -410,7 +406,7 @@ impl ClassRenderer {
             // Horizontal: check the drawn open range between the boxes
             let y = rel.from_y;
             let (lo, hi) = (rel.from_x.min(rel.to_x), rel.from_x.max(rel.to_x));
-            !(lo..hi).any(|x| in_obstacle(obstacles, x, y))
+            !(lo..hi).any(|x| obstacles.contains(x, y))
         } else {
             // Vertical: the shared column must lie strictly inside both
             // boxes and cross no other box on the way
@@ -427,7 +423,7 @@ impl ClassRenderer {
                 return false;
             }
             let (lo, hi) = (rel.from_y.min(rel.to_y), rel.from_y.max(rel.to_y));
-            !(lo..hi).any(|y| in_obstacle(obstacles, x, y))
+            !(lo..hi).any(|y| obstacles.contains(x, y))
         }
     }
 
@@ -437,7 +433,7 @@ impl ClassRenderer {
         canvas: &AsciiCanvas,
         rel: &PositionedRelationship,
         layout: &ClassLayoutResult,
-        obstacles: &[Rect],
+        obstacles: &RectMask,
     ) -> Option<Vec<(usize, usize)>> {
         let from = layout.classes.iter().find(|c| c.name == rel.from_class)?;
         let to = layout.classes.iter().find(|c| c.name == rel.to_class)?;
@@ -447,7 +443,7 @@ impl ClassRenderer {
         let height = (layout.height + 8).max(canvas.height() + 2);
 
         let passable = |x: usize, y: usize, d: Dir| -> Pass {
-            if in_obstacle(obstacles, x, y) {
+            if obstacles.contains(x, y) {
                 return Pass::Blocked;
             }
             match canvas.get_char(x, y) {
@@ -658,17 +654,18 @@ impl ClassRenderer {
         }
 
         // Box rectangles the relationship lines must not cut through
-        let obstacles: Vec<Rect> = layout
-            .classes
-            .iter()
-            .map(|c| Rect::new(c.x, c.y, c.width, c.height))
-            .chain(
-                layout
-                    .notes
-                    .iter()
-                    .map(|n| Rect::new(n.x, n.y, n.width, n.height)),
-            )
-            .collect();
+        let obstacles = RectMask::new(
+            layout
+                .classes
+                .iter()
+                .map(|c| Rect::new(c.x, c.y, c.width, c.height))
+                .chain(
+                    layout
+                        .notes
+                        .iter()
+                        .map(|n| Rect::new(n.x, n.y, n.width, n.height)),
+                ),
+        );
 
         let needs_route: Vec<bool> = layout
             .relationships

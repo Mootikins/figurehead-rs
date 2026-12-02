@@ -8,6 +8,7 @@
 //! straight through (e.g. crossing a perpendicular line or a boundary
 //! frame border), or must avoid the cell entirely.
 
+use crate::core::Rect;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -262,6 +263,42 @@ pub fn perimeter(x: usize, y: usize, w: usize, h: usize, outward: bool) -> Vec<E
     out
 }
 
+/// The cells of a set of rectangles. A route search checks many cells, and a
+/// scan of all the rectangles for each cell makes large diagrams slow.
+pub struct RectMask {
+    width: usize,
+    cells: Vec<bool>,
+}
+
+impl RectMask {
+    pub fn new(rects: impl IntoIterator<Item = Rect> + Clone) -> Self {
+        let width = rects
+            .clone()
+            .into_iter()
+            .map(|r| r.right())
+            .max()
+            .unwrap_or(0);
+        let height = rects
+            .clone()
+            .into_iter()
+            .map(|r| r.bottom())
+            .max()
+            .unwrap_or(0);
+        let mut cells = vec![false; width * height];
+        for r in rects {
+            for y in r.y..r.bottom() {
+                cells[y * width + r.x..][..r.w].fill(true);
+            }
+        }
+        Self { width, cells }
+    }
+
+    /// True if a rectangle contains the cell
+    pub fn contains(&self, x: usize, y: usize) -> bool {
+        x < self.width && self.cells.get(y * self.width + x) == Some(&true)
+    }
+}
+
 /// Direction of travel between two adjacent cells
 pub fn dir_between(from: (usize, usize), to: (usize, usize)) -> Dir {
     if to.0 > from.0 {
@@ -398,5 +435,23 @@ mod tests {
         assert_eq!(mid.cost, 0);
         // No top-side endpoints when the box touches the grid edge
         assert!(pts.iter().all(|p| p.dir != Dir::Up));
+    }
+
+    #[test]
+    fn rect_mask_matches_the_rectangles() {
+        let rects = [
+            Rect::new(1, 1, 3, 2),
+            Rect::new(2, 2, 4, 3),
+            Rect::new(7, 0, 0, 4),
+            Rect::new(0, 6, 2, 1),
+        ];
+        let mask = RectMask::new(rects);
+        for y in 0..10 {
+            for x in 0..10 {
+                let expected = rects.iter().any(|r| r.contains_point(x, y));
+                assert_eq!(mask.contains(x, y), expected, "({x}, {y})");
+            }
+        }
+        assert!(!RectMask::new([]).contains(0, 0));
     }
 }

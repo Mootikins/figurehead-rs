@@ -9,7 +9,7 @@
 use super::database::{C4Boundary, C4Diagram, C4Element, C4Item, C4Rel, C4Type};
 use super::layout::{self, Block};
 use crate::core::{text_cells, wrap_label, AsciiCanvas, BoxChars, LineChars, Rect, RenderConfig};
-use crate::plugins::class::router::{self, Dir, Pass};
+use crate::plugins::class::router::{self, Dir, Pass, RectMask};
 use std::collections::HashMap;
 use tracing::{debug, info, span, warn, Level};
 
@@ -68,12 +68,17 @@ impl C4Renderer {
         let mut element_aliases: Vec<String> = Vec::new();
         let mut boundary_aliases: Vec<String> = Vec::new();
         collect_aliases(&diagram.items, &mut element_aliases, &mut boundary_aliases);
+        let elements = RectMask::new(
+            element_aliases
+                .iter()
+                .filter_map(|alias| rects.get(alias.as_str()).copied()),
+        );
 
         for (i, rel) in diagram.rels.iter().enumerate() {
             self.draw_rel(
                 &mut canvas,
                 &rects,
-                &element_aliases,
+                &elements,
                 &boundary_aliases,
                 rel,
                 i,
@@ -129,7 +134,7 @@ impl C4Renderer {
         &self,
         canvas: &mut AsciiCanvas,
         rects: &HashMap<&str, Rect>,
-        element_aliases: &[String],
+        elements: &RectMask,
         boundary_aliases: &[String],
         rel: &C4Rel,
         index: usize,
@@ -149,16 +154,18 @@ impl C4Renderer {
         // boundary that contains neither endpoint (the line passes "behind"
         // those). Boundaries enclosing an endpoint stay open so the line can
         // reach elements inside them.
-        let mut blocked: Vec<Rect> = element_aliases
-            .iter()
-            .filter_map(|alias| rects.get(alias.as_str()).copied())
-            .collect();
-        blocked.extend(boundary_aliases.iter().filter_map(|alias| {
-            rects
-                .get(alias.as_str())
-                .filter(|r| !r.contains(&a) && !r.contains(&b))
-                .copied()
-        }));
+        let blocked = Blocked {
+            elements,
+            boundaries: boundary_aliases
+                .iter()
+                .filter_map(|alias| {
+                    rects
+                        .get(alias.as_str())
+                        .filter(|r| !r.contains(&a) && !r.contains(&b))
+                        .copied()
+                })
+                .collect(),
+        };
 
         let chars = LineChars::new(self.config.style);
         let corner = if self.config.style.is_ascii() {
@@ -233,7 +240,7 @@ impl C4Renderer {
     fn route_rel(
         &self,
         canvas: &mut AsciiCanvas,
-        blocked: &[Rect],
+        blocked: &Blocked,
         a: Rect,
         b: Rect,
         rel: &C4Rel,
@@ -356,7 +363,7 @@ impl C4Renderer {
     fn place_label_along_path(
         &self,
         canvas: &mut AsciiCanvas,
-        blocked: &[Rect],
+        blocked: &Blocked,
         path: &[(usize, usize)],
         label: &str,
     ) {
@@ -379,7 +386,7 @@ impl C4Renderer {
     fn draw_vertical_rel(
         &self,
         canvas: &mut AsciiCanvas,
-        blocked: &[Rect],
+        blocked: &Blocked,
         x: usize,
         top: Rect,
         bottom: Rect,
@@ -412,7 +419,7 @@ impl C4Renderer {
     fn draw_horizontal_rel(
         &self,
         canvas: &mut AsciiCanvas,
-        blocked: &[Rect],
+        blocked: &Blocked,
         y: usize,
         a: Rect,
         b: Rect,
@@ -451,7 +458,7 @@ impl C4Renderer {
     fn draw_l_rel(
         &self,
         canvas: &mut AsciiCanvas,
-        blocked: &[Rect],
+        blocked: &Blocked,
         a: Rect,
         b: Rect,
         rel: &C4Rel,
@@ -506,7 +513,7 @@ impl C4Renderer {
     fn place_label_near_vertical(
         &self,
         canvas: &mut AsciiCanvas,
-        blocked: &[Rect],
+        blocked: &Blocked,
         x: usize,
         y_start: usize,
         y_end: usize,
@@ -556,7 +563,7 @@ impl C4Renderer {
     fn try_place_label_near_point(
         &self,
         canvas: &mut AsciiCanvas,
-        blocked: &[Rect],
+        blocked: &Blocked,
         x: usize,
         y: usize,
         label: &str,
@@ -591,7 +598,7 @@ impl C4Renderer {
     fn place_label_near_point(
         &self,
         canvas: &mut AsciiCanvas,
-        blocked: &[Rect],
+        blocked: &Blocked,
         x: usize,
         y: usize,
         label: &str,
@@ -658,13 +665,19 @@ fn collect_aliases(items: &[C4Item], elements: &mut Vec<String>, boundaries: &mu
     }
 }
 
-fn in_blocked(blocked: &[Rect], x: usize, y: usize) -> bool {
-    blocked.iter().any(|r| r.contains_point(x, y))
+/// The cells that a connector must not enter
+struct Blocked<'a> {
+    elements: &'a RectMask,
+    boundaries: Vec<Rect>,
+}
+
+fn in_blocked(blocked: &Blocked, x: usize, y: usize) -> bool {
+    blocked.elements.contains(x, y) || blocked.boundaries.iter().any(|r| r.contains_point(x, y))
 }
 
 /// Draw `c` only on cells that are blank and outside all blocked regions,
 /// so connectors pass "behind" boxes instead of through them.
-fn set_if_free(canvas: &mut AsciiCanvas, blocked: &[Rect], x: usize, y: usize, c: char) {
+fn set_if_free(canvas: &mut AsciiCanvas, blocked: &Blocked, x: usize, y: usize, c: char) {
     if canvas.get_char(x, y) == ' ' && !in_blocked(blocked, x, y) {
         canvas.set_char(x, y, c);
     }
@@ -680,7 +693,7 @@ fn splits_text(canvas: &AsciiCanvas, x: usize, y: usize) -> bool {
 
 /// [`set_if_free`] for vertical line chars: additionally refuses to draw in
 /// the middle of caption text it is crossing.
-fn set_vline_if_free(canvas: &mut AsciiCanvas, blocked: &[Rect], x: usize, y: usize, c: char) {
+fn set_vline_if_free(canvas: &mut AsciiCanvas, blocked: &Blocked, x: usize, y: usize, c: char) {
     if canvas.get_char(x, y) == ' ' && !in_blocked(blocked, x, y) && !splits_text(canvas, x, y) {
         canvas.set_char(x, y, c);
     }
@@ -741,7 +754,7 @@ fn place_arrow_on_row(
 /// would inevitably pass through a box and must be routed instead.
 fn pick_clear_column(
     canvas: &AsciiCanvas,
-    blocked: &[Rect],
+    blocked: &Blocked,
     chars: &LineChars,
     x_lo: usize,
     x_hi: usize,
@@ -783,7 +796,7 @@ fn pick_clear_column(
 /// Row counterpart of [`pick_clear_column`] for horizontal connectors.
 fn pick_clear_row(
     canvas: &AsciiCanvas,
-    blocked: &[Rect],
+    blocked: &Blocked,
     chars: &LineChars,
     y_lo: usize,
     y_hi: usize,
@@ -827,7 +840,7 @@ fn pick_clear_row(
 
 /// True when the L-shaped connector between `a` and `b` stays outside all
 /// blocked boxes.
-fn l_rel_is_clear(blocked: &[Rect], a: Rect, b: Rect) -> bool {
+fn l_rel_is_clear(blocked: &Blocked, a: Rect, b: Rect) -> bool {
     let x = a.cx();
     let y = b.cy();
     let below = b.cy() > a.cy();
@@ -851,7 +864,7 @@ fn l_rel_is_clear(blocked: &[Rect], a: Rect, b: Rect) -> bool {
 /// preferring (center-out) columns not already used by another connector.
 fn pick_free_column(
     canvas: &AsciiCanvas,
-    blocked: &[Rect],
+    blocked: &Blocked,
     chars: &LineChars,
     x_lo: usize,
     x_hi: usize,
@@ -888,7 +901,7 @@ fn pick_free_column(
 /// Row counterpart of [`pick_free_column`] for horizontal connectors.
 fn pick_free_row(
     canvas: &AsciiCanvas,
-    blocked: &[Rect],
+    blocked: &Blocked,
     chars: &LineChars,
     y_lo: usize,
     y_hi: usize,
@@ -924,7 +937,7 @@ fn pick_free_row(
 
 /// True if the label region (with one cell of margin each side) is blank
 /// and outside all blocked regions.
-fn region_is_free(canvas: &AsciiCanvas, blocked: &[Rect], x: usize, y: usize, len: usize) -> bool {
+fn region_is_free(canvas: &AsciiCanvas, blocked: &Blocked, x: usize, y: usize, len: usize) -> bool {
     (0..len + 2).all(|i| {
         let cx = (x + i).saturating_sub(1);
         canvas.get_char(cx, y) == ' ' && !in_blocked(blocked, cx, y)
