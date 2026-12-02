@@ -24,8 +24,13 @@ pub fn assign_stages(diagram: &SankeyDiagram) -> Result<HashMap<&str, usize>> {
     let nodes = diagram.nodes();
     let mut stages: HashMap<&str, usize> = nodes.iter().map(|&n| (n, 0)).collect();
     let mut indegree: HashMap<&str, usize> = HashMap::new();
+    let mut targets: HashMap<&str, Vec<&str>> = HashMap::new();
     for link in &diagram.links {
         *indegree.entry(link.target.as_str()).or_default() += 1;
+        targets
+            .entry(link.source.as_str())
+            .or_default()
+            .push(link.target.as_str());
     }
 
     // Kahn's algorithm with longest-path relaxation
@@ -38,16 +43,13 @@ pub fn assign_stages(diagram: &SankeyDiagram) -> Result<HashMap<&str, usize>> {
     while let Some(node) = queue.pop() {
         processed += 1;
         let stage = stages[node];
-        for link in &diagram.links {
-            if link.source == node {
-                let target = link.target.as_str();
-                let entry = stages.get_mut(target).expect("target is a known node");
-                *entry = (*entry).max(stage + 1);
-                let deg = indegree.get_mut(target).expect("target has indegree");
-                *deg -= 1;
-                if *deg == 0 {
-                    queue.push(target);
-                }
+        for &target in targets.get(node).into_iter().flatten() {
+            let entry = stages.get_mut(target).expect("target is a known node");
+            *entry = (*entry).max(stage + 1);
+            let deg = indegree.get_mut(target).expect("target has indegree");
+            *deg -= 1;
+            if *deg == 0 {
+                queue.push(target);
             }
         }
     }

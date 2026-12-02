@@ -3,7 +3,7 @@
 //! Stores the parsed flow links of a sankey diagram. Nodes are implied by
 //! their appearance in links, in order of first appearance.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A single flow link between two nodes
 #[derive(Debug, Clone, PartialEq)]
@@ -41,15 +41,16 @@ impl SankeyDiagram {
     /// All node labels in order of first appearance (sources before targets
     /// within each link)
     pub fn nodes(&self) -> Vec<&str> {
-        let mut seen = Vec::new();
+        let mut seen = HashSet::new();
+        let mut nodes = Vec::new();
         for link in &self.links {
             for name in [link.source.as_str(), link.target.as_str()] {
-                if !seen.contains(&name) {
-                    seen.push(name);
+                if seen.insert(name) {
+                    nodes.push(name);
                 }
             }
         }
-        seen
+        nodes
     }
 
     /// Total incoming flow per node

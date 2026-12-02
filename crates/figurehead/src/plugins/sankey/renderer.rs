@@ -11,6 +11,7 @@ use super::layout::assign_stages;
 use crate::core::{pad_text, text_cells, CharacterSet, RenderConfig};
 use anyhow::Result;
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use tracing::{debug, span, Level};
 
 /// Renderer for sankey diagrams
@@ -57,7 +58,9 @@ impl SankeyRenderer {
 
         let stages = assign_stages(diagram)?;
         let nodes = diagram.nodes();
-        let node_order = |name: &str| nodes.iter().position(|&n| n == name).unwrap_or(usize::MAX);
+        let positions: HashMap<&str, usize> =
+            nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+        let node_order = |name: &str| positions.get(name).copied().unwrap_or(usize::MAX);
 
         // Tercile thresholds over all link values
         let mut sorted_values: Vec<f64> = diagram.links.iter().map(|l| l.value).collect();
