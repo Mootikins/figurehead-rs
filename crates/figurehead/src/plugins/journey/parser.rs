@@ -16,9 +16,7 @@
 //! - `accTitle` / `accDescr` (single-line and `{ ... }` block): parse-and-ignore
 
 use super::database::{JourneyDatabase, JourneyTask};
-use crate::core::{
-    invalid_statement, skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source,
-};
+use crate::core::{skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source};
 use thiserror::Error;
 use tracing::{info, span, trace, Level};
 
@@ -137,11 +135,6 @@ pub fn parse_journey(
         if let Some(rest) = strip_keyword(statement, "title") {
             db.title = Some(rest.trim().to_string());
             trace!(title = ?db.title, "parsed title");
-        } else if strip_keyword(statement, "accTitle").is_some()
-            || strip_keyword(statement, "accDescr").is_some()
-        {
-            // `skip_accessibility` takes the valid forms, with `:` or `{`.
-            skip!(diagnostics, line_no, line, invalid_statement("journey"));
         } else if let Some(rest) = strip_keyword(statement, "section") {
             // section name stops at `:` per the jison lexer
             let (name, after) = rest.split_once(':').unwrap_or((rest, ""));

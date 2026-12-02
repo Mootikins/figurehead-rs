@@ -47,6 +47,8 @@ pub(crate) enum Statement {
     },
     /// A `branch` statement
     Branch { name: String, order: Option<f64> },
+    /// A `title` statement. It replaces the title of the frontmatter.
+    Title(String),
 }
 
 /// A `key: value` or bare-value token scanned from a statement tail
@@ -513,11 +515,13 @@ impl GitGraphSyntaxParser {
         let mut state = State::new(main_branch);
 
         let source = Source::new(input);
+        let mut seen_header = false;
         for source_line in skip_accessibility(source.lines()) {
             let line = source_line.text.trim();
 
-            // Header line (with optional orientation suffix)
-            if line.to_lowercase().starts_with("gitgraph") {
+            // The first header line; `GitGraphConfig` reads its orientation.
+            if !seen_header && line.to_lowercase().starts_with("gitgraph") {
+                seen_header = true;
                 continue;
             }
             if let Some(rest) = strip_keyword(line, "cherry-pick") {
@@ -532,8 +536,9 @@ impl GitGraphSyntaxParser {
                 Self::handle_checkout(&mut state, rest)?;
             } else if let Some(rest) = strip_keyword(line, "merge") {
                 Self::handle_merge(&mut state, rest, &source_line, diagnostics)?;
-            } else if strip_keyword(line, "title").is_none() {
-                // `GitGraphConfig` reads the title.
+            } else if let Some(rest) = strip_keyword(line, "title") {
+                state.nodes.push(Statement::Title(rest.trim().to_string()));
+            } else {
                 let reason = invalid_statement("gitGraph");
                 skip!(diagnostics, Some(source_line.number), line, reason);
             }
@@ -550,7 +555,7 @@ impl GitGraphSyntaxParser {
 
 /// Strip a statement keyword from a line (case-insensitive), requiring the
 /// keyword to be followed by whitespace or end-of-line
-pub(super) fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
+fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
     strip_prefix_ignore_case(line, keyword)
         .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }

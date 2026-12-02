@@ -374,10 +374,25 @@ impl SequenceParser {
         if let Some(rest) = Self::strip_keyword(line, "accDescr") {
             if rest.starts_with('{') && !rest.contains('}') {
                 state.in_acc_descr = true;
+            } else if !rest.starts_with([':', '{']) {
+                skip!(
+                    diagnostics,
+                    Some(line_no),
+                    line,
+                    invalid_statement("sequence")
+                );
             }
             return Ok(());
         }
-        if Self::strip_keyword(line, "accTitle").is_some() {
+        if let Some(rest) = Self::strip_keyword(line, "accTitle") {
+            if !rest.starts_with(':') {
+                skip!(
+                    diagnostics,
+                    Some(line_no),
+                    line,
+                    invalid_statement("sequence")
+                );
+            }
             return Ok(());
         }
 
@@ -393,15 +408,21 @@ impl SequenceParser {
         // Autonumber
         if let Some(rest) = Self::strip_keyword(line, "autonumber") {
             let rest = rest.trim();
-            if rest.eq_ignore_ascii_case("off") {
-                state.autonumber = None;
-            } else {
-                let mut nums = rest
-                    .split_whitespace()
-                    .filter_map(|w| w.parse::<u32>().ok());
-                let next = nums.next().unwrap_or(1);
-                let step = nums.next().unwrap_or(1);
-                state.autonumber = Some(AutoNumber { next, step });
+            // Mermaid accepts `off`, or up to two numbers: start and step.
+            let nums: Option<Vec<u32>> = rest.split_whitespace().map(|w| w.parse().ok()).collect();
+            match nums {
+                _ if rest.eq_ignore_ascii_case("off") => state.autonumber = None,
+                Some(nums) if nums.len() <= 2 => {
+                    let next = nums.first().copied().unwrap_or(1);
+                    let step = nums.get(1).copied().unwrap_or(1);
+                    state.autonumber = Some(AutoNumber { next, step });
+                }
+                _ => skip!(
+                    diagnostics,
+                    Some(line_no),
+                    line,
+                    invalid_statement("sequence")
+                ),
             }
             return Ok(());
         }

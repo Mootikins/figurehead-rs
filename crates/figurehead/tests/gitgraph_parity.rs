@@ -663,3 +663,11 @@ fn test_merge_from_a_later_commit_on_the_same_lane_is_drawn_tb() {
         "{output}"
     );
 }
+
+#[test]
+fn test_title_statement_sets_the_title_and_accessibility_text_does_not() {
+    let input =
+        "---\ntitle: Old\n---\ngitGraph\n  title New\n  accDescr {\n  title Wrong\n  }\n  commit\n";
+    let db = parse(input).unwrap();
+    assert_eq!(db.title(), Some("New"));
+}

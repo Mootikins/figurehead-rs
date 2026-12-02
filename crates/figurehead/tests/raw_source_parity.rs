@@ -113,9 +113,9 @@ fn accessibility_text_is_ignored() {
     let loose = "ACCTITLE A title\naccdescr One line\naccdescr{\n  bogus\n}\n";
     for (name, clean) in samples() {
         let ignores_loose = match name.as_str() {
-            "gantt" | "xychart" | "quadrant" | "journey" | "gitgraph" => true,
-            // Mermaid reads a timeline keyword without `:` as a period.
-            "pie" | "packet" | "treemap" | "block" | "c4" | "timeline" => false,
+            "gantt" | "xychart" | "quadrant" | "gitgraph" => true,
+            // Mermaid reads a timeline or journey keyword without `:` as text.
+            "pie" | "packet" | "treemap" | "block" | "c4" | "timeline" | "journey" => false,
             _ => continue,
         };
         let expected = process(&name, &clean);

@@ -292,3 +292,41 @@ fn validate_accepts_lines_that_mermaid_accepts_in_line_based_types() {
         assert!(output.status.success(), "{input}\n{stdout}");
     }
 }
+
+#[test]
+fn validate_fails_for_lines_that_mermaid_rejects_in_line_based_types() {
+    let cases = [
+        ("gitGraph\n  commit\n  gitGraph\n", "Line 3: 'gitGraph'"),
+        ("gitGraph\n  commit\n  gitgraphx\n", "Line 3: 'gitgraphx'"),
+        (
+            "sequenceDiagram\n  accTitle foo\n  A->>B: hi\n",
+            "Line 2: 'accTitle foo'",
+        ),
+        (
+            "sequenceDiagram\n  autonumber zz\n  A->>B: hi\n",
+            "Line 2: 'autonumber zz'",
+        ),
+        ("info\n  title T\n  showInfo\n", "Line 3: 'showInfo'"),
+    ];
+    for (input, line) in cases {
+        let output = run("validate", input, &["--log-level", "error"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{input}\n{stdout}");
+        assert!(stdout.contains(&format!("\n  {line}")), "{input}\n{stdout}");
+    }
+}
+
+#[test]
+fn validate_accepts_more_lines_that_mermaid_accepts() {
+    let cases = [
+        "sequenceDiagram\n  accTitle: T\n  accDescr: D\n  autonumber 10 5\n  A->>B: hi\n",
+        "sequenceDiagram\n  autonumber off\n  A->>B: hi\n",
+        "journey\n  section S\n  accTitle foo: 3: Me\n",
+        "info\n  showInfo\n  title T\n",
+    ];
+    for input in cases {
+        let output = run("validate", input, &["--log-level", "error"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{input}\n{stdout}");
+    }
+}

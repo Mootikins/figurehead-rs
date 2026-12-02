@@ -223,6 +223,18 @@ pub(crate) fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Optio
         .then(|| &text[prefix.len()..])
 }
 
+/// Remove a keyword at the start of `text`, in any letter case. The keyword
+/// must be a whole word: the text ends after it, or the next character is one
+/// that `is_boundary` accepts. The rest of the text does not change.
+pub(crate) fn strip_keyword<'a>(
+    text: &'a str,
+    keyword: &str,
+    is_boundary: impl Fn(char) -> bool,
+) -> Option<&'a str> {
+    strip_prefix_ignore_case(text, keyword)
+        .filter(|rest| rest.chars().next().is_none_or(&is_boundary))
+}
+
 /// Split text at `<br>`, `<br/>` and `<br />`, with any whitespace before the
 /// slash and in any letter case. This is the `lineBreakRegex` rule of Mermaid.
 pub(crate) fn split_breaks(text: &str) -> impl Iterator<Item = &str> {

@@ -81,6 +81,10 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
                     database.set_edge_kind(&from, &to, kind);
                     edge_count += 1;
                 }
+                Statement::Title(title) => {
+                    // Mermaid sets the title after the frontmatter title.
+                    database.set_title(Some(title).filter(|title| !title.is_empty()));
+                }
                 Statement::Branch { name, order } => {
                     database.register_branch(&name, order);
                     debug!(branch = %name, ?order, "Registered branch lane");

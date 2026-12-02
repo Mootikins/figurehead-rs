@@ -65,8 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A gitGraph header with an unknown orientation gives one warning, not two.
 - These lines are now read as Mermaid reads them, not dropped: text after
   the `timeline`, `journey` and `sequenceDiagram` header keyword; a timeline
-  line that starts with `accTitle` or `accDescr` without `:` (a period); a
-  gitGraph `title` statement (the diagram title).
+  or journey line that starts with `accTitle` or `accDescr` without `:` (a
+  period or a task); a gitGraph `title` statement (the diagram title). Text
+  in an `accDescr { }` block is not a title.
+- These lines are now reported, because Mermaid rejects them: a second
+  gitGraph header; a sequence `accTitle` or `accDescr` without `:` or `{`;
+  `autonumber` with a value that is not `off` or one or two numbers; an info
+  `showInfo` after the title or an accessibility statement.
 - State diagrams show a note on a state inside a composite state, also if
   the `note` line is outside the composite block (a 0.5.0 known limit).
 - gitGraph: a repeated commit ID replaces the first commit, as in Mermaid.

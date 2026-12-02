@@ -14,8 +14,8 @@
 //! following line, matching the upstream langium grammar.
 
 use crate::core::{
-    header_confidence, invalid_statement, skip, skip_accessibility, Diagnostics, DiagramPipeline,
-    RenderConfig, Source,
+    header_confidence, invalid_statement, skip, skip_accessibility, strip_keyword, Diagnostics,
+    DiagramPipeline, RenderConfig, Source, SourceLine,
 };
 use crate::plugins::pie::{content_lines, first_content_word};
 use anyhow::{anyhow, bail, Result};
@@ -79,14 +79,21 @@ fn parse(input: &str, diagnostics: &mut Diagnostics) -> Result<()> {
             other
         ),
     };
-    for line in skip_accessibility(lines) {
+    let lines: Vec<SourceLine> = lines.collect();
+    let kept: Vec<usize> = skip_accessibility(lines.iter().copied())
+        .map(|line| line.number)
+        .collect();
+    // Mermaid accepts `showInfo` only before the title and accessibility lines.
+    let mut seen_title = false;
+    for line in &lines {
         let text = line.text.trim();
-        let title = text
-            .strip_prefix("title")
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
-        if text == "showInfo" && !show_info {
+        if !kept.contains(&line.number)
+            || strip_keyword(text, "title", char::is_whitespace).is_some()
+        {
+            seen_title = true;
+        } else if text == "showInfo" && !show_info && !seen_title {
             show_info = true;
-        } else if !title {
+        } else {
             skip!(
                 diagnostics,
                 Some(line.number),
