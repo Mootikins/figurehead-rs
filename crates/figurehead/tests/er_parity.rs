@@ -456,17 +456,12 @@ fn mirrored_cardinality_glyph_orientations_accepted() {
 
 #[test]
 fn label_does_not_overwrite_connector_corner() {
-    // With a tight horizontal run the centered padded label used to start
-    // exactly on the elbow corner cell, erasing it with the leading space
-    // and leaving a floating vertical segment above.
-    let out = render("erDiagram\n  A ||--|| B : xx\n  CC\n");
-    let label_row = out
+    // The line from PRODUCT turns into LINE-ITEM. The label `ordered in`
+    // must not hide the corner.
+    let out = render(include_str!("../../../samples/05_er.mmd"));
+    let row = out
         .lines()
-        .find(|l| l.contains("xx"))
-        .unwrap_or_else(|| panic!("label missing in:\n{}", out));
-    assert!(
-        label_row.contains('└'),
-        "elbow corner erased by label in:\n{}",
-        out
-    );
+        .find(|l| l.contains("LINE-ITEM"))
+        .unwrap_or_else(|| panic!("LINE-ITEM missing in:\n{}", out));
+    assert!(row.ends_with('┘'), "corner hidden by a label in:\n{}", out);
 }

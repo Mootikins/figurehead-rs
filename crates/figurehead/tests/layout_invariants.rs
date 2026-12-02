@@ -293,14 +293,12 @@ fn flowchart_sample_subgraph() {
 }
 
 #[test]
-#[ignore = "known layout defect: 0..N overwrites 1..N at entity C"]
 fn er_shared_entity_labels() {
     let d = draw("erDiagram\nA ||--|{ C : x\nB ||--o{ C : y");
     d.check_labels(&["1", "1", "1..N", "0..N", "x", "y"]);
 }
 
 #[test]
-#[ignore = "known layout defect: 0..N overwrites 1..N at LINE-ITEM"]
 fn er_sample_labels() {
     let d = draw(ER);
     d.check_labels(&["1", "1", "1", "1..N", "0..N", "0..N"]);

@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The class `Statement::Direction` holds a `ClassDirection`, not a string.
 - `figurehead::plugins::flowchart::take_warnings` and `clear_warnings` are
   removed. Use `Orchestrator::process_with` and `Diagnostics::items`.
+- `ErLayoutAlgorithm`, `ErLayoutResult`, `PlacedEntity`, `PlacedEdge` and
+  `ErRenderer` are no longer public. Use `ErPipeline`.
 
 ### Added
 
@@ -38,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ER diagrams use the graph core for the layout. Lines do not overlap, and
+  a label does not cover another label or a line. The cardinalities stand
+  near their ends. A relationship of an entity to itself now has a line.
+  The core adds a diagnostic for each label without room and for each
+  relationship without a free route. Most drawings change.
 - The WASM function `render_diagram_json` gives `warnings` for all diagram
   types, not only for flowchart. It also gives the warnings together with an
   error.

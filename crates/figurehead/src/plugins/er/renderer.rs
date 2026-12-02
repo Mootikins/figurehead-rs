@@ -3,59 +3,14 @@
 //! Draws the laid-out ER diagram onto an [`AsciiCanvas`], honoring the
 //! configured [`CharacterSet`] (ascii vs unicode box drawing).
 
-use anyhow::Result;
 use tracing::{span, Level};
 
-use super::layout::{ErLayoutResult, JunctionSide, PlacedEdge, PlacedEntity};
-use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet, Rect};
-
-/// Line drawing characters for relationship edges
-struct EdgeChars {
-    horizontal: char,
-    vertical: char,
-    corner_tl: char,
-    corner_tr: char,
-    corner_bl: char,
-    corner_br: char,
-    junction_top: char,
-    junction_bottom: char,
-    junction_left: char,
-    junction_right: char,
-}
-
-impl EdgeChars {
-    fn new(style: CharacterSet, identifying: bool) -> Self {
-        match style {
-            CharacterSet::Ascii | CharacterSet::Compact => Self {
-                horizontal: if identifying { '-' } else { '.' },
-                vertical: if identifying { '|' } else { ':' },
-                corner_tl: '+',
-                corner_tr: '+',
-                corner_bl: '+',
-                corner_br: '+',
-                junction_top: '+',
-                junction_bottom: '+',
-                junction_left: '+',
-                junction_right: '+',
-            },
-            _ => Self {
-                horizontal: if identifying { '─' } else { '╌' },
-                vertical: if identifying { '│' } else { '┆' },
-                corner_tl: '┌',
-                corner_tr: '┐',
-                corner_bl: '└',
-                corner_br: '┘',
-                junction_top: '┴',
-                junction_bottom: '┬',
-                junction_left: '┤',
-                junction_right: '├',
-            },
-        }
-    }
-}
+use super::layout::{ErLayoutResult, PlacedEntity};
+use crate::core::graph::{draw_routes, EdgeGlyphs, Lines};
+use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet};
 
 /// ER diagram renderer
-pub struct ErRenderer {
+pub(crate) struct ErRenderer {
     style: CharacterSet,
 }
 
@@ -65,7 +20,7 @@ impl ErRenderer {
     }
 
     /// Render the layout to a string
-    pub fn render(&self, layout: &ErLayoutResult) -> Result<String> {
+    pub fn render(&self, layout: &ErLayoutResult) -> String {
         let render_span = span!(
             Level::INFO,
             "er_render",
@@ -77,33 +32,38 @@ impl ErRenderer {
         let _enter = render_span.enter();
 
         if layout.entities.is_empty() {
-            return Ok(String::new());
+            return String::new();
         }
 
-        let mut canvas = AsciiCanvas::new(layout.width + 1, layout.height + 1);
-
-        for edge in &layout.edges {
-            self.draw_edge_line(&mut canvas, edge);
-        }
+        let mut canvas = AsciiCanvas::new(layout.width, layout.height);
         for entity in &layout.entities {
             self.draw_entity(&mut canvas, entity);
         }
-        for edge in &layout.edges {
-            self.draw_edge_decorations(&mut canvas, edge);
+        let routes: Vec<_> = layout.edges.iter().map(|e| e.route.clone()).collect();
+        draw_routes(&mut canvas, &routes, |e| EdgeGlyphs {
+            lines: if layout.edges[e].identifying {
+                Lines::solid(self.style)
+            } else {
+                Lines::dotted(self.style)
+            },
+            start: None,
+            end: None,
+        });
+        for (text, x, y) in layout.edges.iter().flat_map(|e| &e.texts) {
+            canvas.draw_text(*x, *y, text);
         }
-
-        Ok(canvas.to_string())
+        canvas.to_string()
     }
 
     fn draw_entity(&self, canvas: &mut AsciiCanvas, entity: &PlacedEntity) {
         let chars = BoxChars::rectangle(self.style);
-        let frame = Rect::new(entity.x, entity.y, entity.width, entity.height);
-        let (x, y) = (entity.x, entity.y);
+        let frame = entity.rect;
+        let (x, y) = (frame.x, frame.y);
         canvas.clear_inside(frame);
 
         // Name header (centered)
         let name_w = text_cells(entity.display.as_str());
-        let pad = (entity.width - 2).saturating_sub(name_w) / 2;
+        let pad = (frame.w - 2).saturating_sub(name_w) / 2;
         canvas.draw_text(x + 1 + pad, y + 1, &entity.display);
         for (i, row) in entity.attr_rows.iter().enumerate() {
             canvas.draw_text(x + 2, y + 3 + i, row);
@@ -115,83 +75,6 @@ impl ErRenderer {
             canvas.draw_divider(frame, y + 2, &chars);
         }
     }
-
-    fn draw_edge_line(&self, canvas: &mut AsciiCanvas, edge: &PlacedEdge) {
-        let chars = EdgeChars::new(self.style, edge.identifying);
-
-        // Dedupe consecutive identical points
-        let mut pts: Vec<(usize, usize)> = Vec::with_capacity(edge.points.len());
-        for &p in &edge.points {
-            if pts.last() != Some(&p) {
-                pts.push(p);
-            }
-        }
-        if pts.len() < 2 {
-            return;
-        }
-
-        let cross = match self.style {
-            CharacterSet::Ascii | CharacterSet::Compact => '+',
-            _ => '┼',
-        };
-        let is_vertical_line = |c: char| matches!(c, '│' | '┆' | '|' | ':');
-        let is_horizontal_line = |c: char| matches!(c, '─' | '╌' | '-' | '.');
-
-        // Draw segments, marking crossings with other edges
-        for pair in pts.windows(2) {
-            let (x1, y1) = pair[0];
-            let (x2, y2) = pair[1];
-            if y1 == y2 {
-                let (lo, hi) = (x1.min(x2), x1.max(x2));
-                for x in lo..=hi {
-                    let existing = canvas.get_char(x, y1);
-                    if is_vertical_line(existing) || existing == cross {
-                        canvas.set_char(x, y1, cross);
-                    } else {
-                        canvas.set_char(x, y1, chars.horizontal);
-                    }
-                }
-            } else {
-                let (lo, hi) = (y1.min(y2), y1.max(y2));
-                for y in lo..=hi {
-                    let existing = canvas.get_char(x1, y);
-                    if is_horizontal_line(existing) || existing == cross {
-                        canvas.set_char(x1, y, cross);
-                    } else {
-                        canvas.set_char(x1, y, chars.vertical);
-                    }
-                }
-            }
-        }
-
-        // Corner characters at interior vertices where direction changes
-        for window in pts.windows(3) {
-            let (px, py) = window[0];
-            let (cx, cy) = window[1];
-            let (nx, ny) = window[2];
-            let d_in = direction(px, py, cx, cy);
-            let d_out = direction(cx, cy, nx, ny);
-            if let Some(c) = corner_char(&chars, d_in, d_out) {
-                canvas.set_char(cx, cy, c);
-            }
-        }
-    }
-
-    fn draw_edge_decorations(&self, canvas: &mut AsciiCanvas, edge: &PlacedEdge) {
-        let chars = EdgeChars::new(self.style, edge.identifying);
-        for &(jx, jy, side) in &edge.junctions {
-            let c = match side {
-                JunctionSide::Top => chars.junction_top,
-                JunctionSide::Bottom => chars.junction_bottom,
-                JunctionSide::Left => chars.junction_left,
-                JunctionSide::Right => chars.junction_right,
-            };
-            canvas.set_char(jx, jy, c);
-        }
-        for (text, x, y) in &edge.texts {
-            canvas.draw_text(*x, *y, text);
-        }
-    }
 }
 
 impl Default for ErRenderer {
@@ -200,47 +83,15 @@ impl Default for ErRenderer {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Dir {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
-fn direction(x1: usize, y1: usize, x2: usize, y2: usize) -> Dir {
-    if y1 == y2 {
-        if x2 > x1 {
-            Dir::Right
-        } else {
-            Dir::Left
-        }
-    } else if y2 > y1 {
-        Dir::Down
-    } else {
-        Dir::Up
-    }
-}
-
-fn corner_char(chars: &EdgeChars, d_in: Dir, d_out: Dir) -> Option<char> {
-    match (d_in, d_out) {
-        (Dir::Down, Dir::Right) | (Dir::Left, Dir::Up) => Some(chars.corner_bl),
-        (Dir::Down, Dir::Left) | (Dir::Right, Dir::Up) => Some(chars.corner_br),
-        (Dir::Up, Dir::Right) | (Dir::Left, Dir::Down) => Some(chars.corner_tl),
-        (Dir::Up, Dir::Left) | (Dir::Right, Dir::Down) => Some(chars.corner_tr),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::plugins::er::database::{Attribute, Cardinality, ErDatabase, Relationship};
-    use crate::plugins::er::layout::ErLayoutAlgorithm;
+    use crate::plugins::er::layout::layout;
 
     fn render_db(db: &ErDatabase, style: CharacterSet) -> String {
-        let layout = ErLayoutAlgorithm::new().layout(db).unwrap();
-        ErRenderer::new(style).render(&layout).unwrap()
+        let layout = layout(db);
+        ErRenderer::new(style).render(&layout)
     }
 
     #[test]

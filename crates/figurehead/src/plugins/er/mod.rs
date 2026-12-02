@@ -12,11 +12,10 @@ mod parser;
 mod renderer;
 
 pub use database::{Attribute, Cardinality, Entity, ErDatabase, ErDirection, Relationship};
-pub use layout::{ErLayoutAlgorithm, ErLayoutResult, PlacedEdge, PlacedEntity};
 pub use parser::{ErParser, ParsedEntity, Statement};
-pub use renderer::ErRenderer;
+use renderer::ErRenderer;
 
-use crate::core::{diagram_body, Diagnostics, DiagramPipeline, RenderConfig};
+use crate::core::{diagram_body, skip, Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 use tracing::{debug, info};
 
@@ -56,8 +55,11 @@ impl DiagramPipeline for ErPipeline {
             "parsed er diagram"
         );
 
-        let layout = ErLayoutAlgorithm::new().layout(&db)?;
-        ErRenderer::new(config.style).render(&layout)
+        let layout = layout::layout(&db);
+        for (part, reason) in &layout.problems {
+            skip!(diagnostics, None, part, reason);
+        }
+        Ok(ErRenderer::new(config.style).render(&layout))
     }
 }
 
