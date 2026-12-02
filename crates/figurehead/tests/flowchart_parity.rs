@@ -927,3 +927,16 @@ fn a_quote_that_takes_lines_of_other_statements_does_not_lose_them() {
         ["Line 2: 'A[\"open': not a valid flowchart statement"]
     );
 }
+
+#[test]
+fn quoted_edge_label_on_two_lines() {
+    for input in [
+        "flowchart TD\n  A -- \"two\n  lines\" --> B\n",
+        "flowchart TD\n  A -->|\"two\n  lines\"| B\n",
+    ] {
+        let db = parse(input);
+        let edges: Vec<_> = db.edges().collect();
+        assert_eq!(edges.len(), 1, "{input}");
+        assert_eq!(edges[0].label.as_deref(), Some("two\nlines"), "{input}");
+    }
+}

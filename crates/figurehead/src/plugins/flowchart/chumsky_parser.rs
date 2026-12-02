@@ -638,16 +638,28 @@ impl ChumskyFlowchartParser {
             .then_ignore(just(open))
             .then_ignore(none_of(not_after).rewind())
             .then(
-                any()
-                    .and_is(close.clone().ignored().not())
-                    .and_is(none_of("\n\r|").ignored())
+                // A quoted part can continue on the next lines.
+                Self::quoted_string()
+                    .ignored()
+                    .or(any()
+                        .and_is(close.clone().ignored().not())
+                        .and_is(none_of("\n\r|").ignored())
+                        .ignored())
                     .repeated()
                     .at_least(1)
-                    .collect::<String>(),
+                    .to_slice()
+                    .map(str::to_string),
             )
             .then(close)
             .map(|((left, text), (body, right))| {
-                Connector::from_heads(body, left, right, Some(text.trim().to_string()))
+                // A quoted text is a string, as in Mermaid: without its quotes.
+                let text = text.trim();
+                let text = text
+                    .strip_prefix('"')
+                    .and_then(|rest| rest.strip_suffix('"'))
+                    .filter(|inner| !inner.contains('"'))
+                    .unwrap_or(text);
+                Connector::from_heads(body, left, right, Some(text.to_string()))
             })
     }
 

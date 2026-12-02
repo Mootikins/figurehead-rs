@@ -108,6 +108,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   diagram. Before, the parser dropped the full subgraph.
 - Flowchart: a node ID that starts with `accTitle` or `accDescr`, such as
   `accTitleNode`, is a node. Before, the parser ignored the statement.
+- Flowchart: a quoted text in a link, such as `A -- "text" --> B`, shows
+  without its quotes, as in Mermaid, and it can continue on more lines.
 
 ## [0.5.0] - 2026-12-02
 
