@@ -301,3 +301,23 @@ fn errors_give_the_line_number_of_the_original_input() {
         );
     }
 }
+
+#[test]
+fn a_byte_order_mark_has_no_effect_on_the_output() {
+    let samples = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples");
+    let mut count = 0;
+    for entry in std::fs::read_dir(samples).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "mmd") {
+            continue;
+        }
+        let input = std::fs::read_to_string(&path).unwrap();
+        let expected = orchestrator().process(&input).map_err(|e| e.to_string());
+        let actual = orchestrator()
+            .process(&format!("\u{feff}{input}"))
+            .map_err(|e| e.to_string());
+        assert_eq!(actual, expected, "{}", path.display());
+        count += 1;
+    }
+    assert!(count > 20);
+}

@@ -89,6 +89,8 @@ examples from the official mermaid syntax docs render successfully.
 - Frontmatter delimiters can have indentation. If there is no closing `---`,
   a `...` line closes the block. The block can follow a byte order mark.
   Figurehead now shows the title of such a block for all diagram types.
+- A byte order mark at the start of the input has no effect. Before, it could
+  stop the detection of some types, such as pie, and a flowchart ignored `LR`.
 - All parsers read frontmatter, directives and comment lines with the same
   rules, also when you call them directly with raw text.
 - Timeline does not accept a `#` comment line before frontmatter.

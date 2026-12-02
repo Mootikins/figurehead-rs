@@ -57,8 +57,9 @@ pub fn preprocess(input: &str) -> PreprocessResult {
 
     trace!("Starting preprocessing");
 
-    // Step 1: normalize line endings (mermaid cleanupText: /\r\n?/g -> '\n')
-    let normalized = normalize_line_endings(input);
+    // Step 1: remove a byte order mark, then normalize line endings
+    // (mermaid cleanupText: /\r\n?/g -> '\n')
+    let normalized = normalize_line_endings(input.trim_start_matches('\u{feff}'));
 
     // Step 2: frontmatter
     let (text, frontmatter) = extract_frontmatter(&normalized);
@@ -136,7 +137,7 @@ fn normalize_line_endings(input: &str) -> String {
 /// Extract a Jekyll-style frontmatter block at the top of the text.
 ///
 /// This rule accepts more than mermaid's `frontMatterRegex`:
-/// - Blank lines or a byte order mark can come before the block.
+/// - Blank lines can come before the block.
 /// - The `---` delimiters can have indentation.
 /// - A `---` with the same indentation as the opening one closes the block.
 ///   If there is none, a `---` with other indentation closes it.
@@ -145,7 +146,7 @@ fn normalize_line_endings(input: &str) -> String {
 ///
 /// Without an end delimiter, the text does not change.
 fn extract_frontmatter(text: &str) -> (String, Option<Frontmatter>) {
-    let lines: Vec<&str> = text.trim_start_matches('\u{feff}').split('\n').collect();
+    let lines: Vec<&str> = text.split('\n').collect();
     let open = lines
         .iter()
         .position(|line| !line.trim().is_empty())
