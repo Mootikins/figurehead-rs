@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `tools/compare.py` and `just compare OLD NEW` compare the output of two
+  binaries on the Mermaid docs, the Mermaid demos and `samples/`, in 4
+  styles. The report gives the changed drawings and the canvas area for each
+  diagram type. The option `--stable RUNS` also finds output that changes
+  between runs.
+
 ## [0.5.0] - 2026-12-02
 
 This version adds 18 diagram types and changes the public API. Figurehead

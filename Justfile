@@ -87,3 +87,7 @@ ideal-diff: ideal-current
 	  base=$(basename "$f" .mmd); \
 	  diff -u "docs/ideal-output/${base}.unicode.ideal.txt" "docs/ideal-output/current/${base}.unicode.current.txt" || true; \
 	done
+
+# Compare the output of two figurehead binaries, e.g. `just compare old/figurehead target/release/figurehead`
+compare old new *args:
+	python3 -I tools/compare.py {{old}} {{new}} {{args}}
