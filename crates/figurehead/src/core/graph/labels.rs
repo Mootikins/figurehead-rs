@@ -7,12 +7,13 @@
 //! - A middle label stands on its route or beside it, as near to the
 //!   middle cell of the route as possible.
 //! - A start or end label stands beside its route, as near to that end as
-//!   possible. If no side has room, it stands on its route.
+//!   possible, and at most `NEAR_END` cells from it. If no side has room,
+//!   it stands on its route.
 //!
 //! A label without room goes to the retry of `layout`, which grows the gap
 //! of the label.
 
-use super::{straight_at, Axis, Edge, EdgeLabels, Occupied, Rect, Route, Size};
+use super::{straight_at, Axis, Edge, EdgeLabels, Occupied, Rect, Route, Size, NEAR_END};
 
 /// The most route cells that the stage tries for one label
 const ANCHORS: usize = 64;
@@ -115,16 +116,15 @@ fn candidates<'a>(
             k.sort_by_key(|&k| (k.abs_diff(n / 2), k));
             k
         }
-        Place::Start => (0..n).collect(),
-        Place::End => (0..n).rev().collect(),
+        Place::Start => (0..n.min(NEAR_END + 1)).collect(),
+        Place::End => (n.saturating_sub(NEAR_END + 1)..n).rev().collect(),
+    };
+    // A start or end label tries its route too, after all the sides.
+    let last: Vec<Rect> = match place {
+        Place::Middle => Vec::new(),
+        _ => inner.iter().map(|&k| on_route(cells[k], s)).collect(),
     };
     let anchors = inner.into_iter().take(ANCHORS);
-    // A start or end label tries its route too, after all the sides.
-    let last = (place != Place::Middle)
-        .then(|| (1..n.saturating_sub(1)).take(ANCHORS))
-        .into_iter()
-        .flatten()
-        .map(move |k| on_route(cells[k], s));
     anchors
         .flat_map(move |k| {
             let (x, y) = cells[k];
@@ -176,5 +176,14 @@ mod tests {
         let cells: Vec<(usize, usize)> = (0..9).map(|y| (5, y)).collect();
         let first = candidates(&cells, Place::End, Size::new(2, 1)).next();
         assert_eq!(first, Some(Rect::new(6, 8, 2, 1)));
+    }
+
+    #[test]
+    fn an_end_label_stays_near_its_end() {
+        let cells: Vec<(usize, usize)> = (0..40).map(|y| (5, y)).collect();
+        let end = &cells[40 - (NEAR_END + 1)..];
+        for r in candidates(&cells, Place::End, Size::new(2, 1)) {
+            assert!(end.iter().any(|&c| super::super::touches(&r, c)), "{r:?}");
+        }
     }
 }

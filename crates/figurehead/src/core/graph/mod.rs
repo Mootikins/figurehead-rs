@@ -511,6 +511,19 @@ pub(crate) struct Layout {
     pub violations: Vec<Violation>,
 }
 
+/// How near to its end a start or end label stands: it covers or touches
+/// one of the first (or last) `NEAR_END + 1` cells of its route. A label
+/// such as a multiplicity has a wrong meaning near the other end.
+pub(crate) const NEAR_END: usize = 6;
+
+/// True if `cell` is in `r` or next to a side of `r`
+pub(crate) fn touches(r: &Rect, (x, y): (usize, usize)) -> bool {
+    let across = (r.x..r.right()).contains(&x);
+    let down = (r.y..r.bottom()).contains(&y);
+    (across && (down || y + 1 == r.y || y == r.bottom()))
+        || (down && (x + 1 == r.x || x == r.right()))
+}
+
 /// The direction of a route through a cell where it does not turn
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Axis {

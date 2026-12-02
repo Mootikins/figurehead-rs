@@ -10,8 +10,8 @@
 use std::ops::Range;
 
 use super::{
-    mark_at, straight_at, Axis, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox, GroupId, Item,
-    Layout, NodeId, Rect, Route, Side, Sides, Size, Span, Violation,
+    mark_at, straight_at, touches, Axis, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox, GroupId,
+    Item, Layout, NodeId, Rect, Route, Side, Sides, Size, Span, Violation, NEAR_END,
 };
 
 /// A rule of section 2.2 of the plan
@@ -20,7 +20,9 @@ pub(crate) enum Rule {
     /// R1. No route cell is inside a node. A route ends one cell outside
     /// its nodes, so this rule has no exception for the nodes of the edge.
     RouteInNode,
-    /// R2. Each label has the requested size and is inside the layout. It
+    /// R2. Each label has the requested size and is inside the layout. A
+    /// start or end label covers or touches one of the `NEAR_END + 1` route
+    /// cells at its end. It
     /// shares no cell with a node, a group border, a title, a divider,
     /// another label or another route. A label can cover its own route, as
     /// an inline flowchart label does.
@@ -481,6 +483,17 @@ fn check_labels(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec
     for (i, (edge, route)) in graph.edges.iter().zip(&layout.edges).enumerate() {
         let Some(route) = route else { continue };
         if !labels_match(&edge.labels, &route.labels) {
+            add(found, Rule::Label, Item::Edge(EdgeId(i)), None);
+        }
+        // A start or end label stands near its end (see `NEAR_END`).
+        let cells = &route.cells;
+        let near = NEAR_END + 1;
+        let start = &cells[..cells.len().min(near)];
+        let end = &cells[cells.len().saturating_sub(near)..];
+        let far = |label: Option<Rect>, cells: &[(usize, usize)]| {
+            label.is_some_and(|r| !cells.iter().any(|&c| touches(&r, c)))
+        };
+        if far(route.labels.start, start) || far(route.labels.end, end) {
             add(found, Rule::Label, Item::Edge(EdgeId(i)), None);
         }
         labels.extend(route.labels.places().into_iter().flatten().map(|r| (*r, i)));
@@ -1238,5 +1251,20 @@ mod tests {
         let line = Rect::new(11, 15, 0, 2);
         assert!(!overlaps(&Rect::new(10, 16, 4, 1), &line));
         assert!(overlaps(&Rect::new(10, 16, 4, 1), &Rect::new(11, 15, 1, 2)));
+    }
+
+    #[test]
+    fn r2_an_end_label_far_from_its_end() {
+        let (mut graph, mut layout) = columns();
+        // A route of 10 cells from A to B; the end label stands beside the
+        // first cell, 9 cells from the end.
+        layout.nodes[1] = Rect::new(0, 13, 5, 3);
+        layout.size.h = 16;
+        layout.edges[0] = route(&line((2, 3), (2, 12)));
+        graph.edges[0].labels.end = Some(Size::new(1, 1));
+        layout.edges[0].as_mut().unwrap().labels.end = Some(Rect::new(3, 4, 1, 1));
+        assert_eq!(rules(&graph, &layout), [Rule::Label]);
+        layout.edges[0].as_mut().unwrap().labels.end = Some(Rect::new(3, 10, 1, 1));
+        assert_eq!(check(&graph, &layout), []);
     }
 }
