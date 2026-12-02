@@ -4,7 +4,14 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
 fn run(command: &str, input: &str, args: &[&str]) -> Output {
+    run_with_env(command, input, args, &[])
+}
+
+fn run_with_env(command: &str, input: &str, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_figurehead"))
+        .env_remove("RUST_LOG")
+        .env_remove("FIGUREHEAD_LOG_LEVEL")
+        .envs(env.iter().copied())
         .args([command, "-i", "-"])
         .args(args)
         .stdin(Stdio::piped())
@@ -57,4 +64,80 @@ fn validate_accepts_a_warning_about_input_that_mermaid_accepts() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success(), "{input}\n{stdout}");
     }
+}
+
+#[test]
+fn validate_fails_for_dropped_input_in_more_types() {
+    // Mermaid rejects an edge to an undeclared service.
+    let architecture = "architecture-beta\n  service a(server)[A]\n  a:R --> L:zz\n";
+    let output = run("validate", architecture, &[]);
+    assert!(!output.status.success());
+}
+
+#[test]
+fn validate_accepts_input_that_only_a_renderer_drops() {
+    // Mermaid ignores metadata on a column.
+    let kanban = "kanban\n  todo[Todo]@{ ticket: 1 }\n    a[Card]\n";
+    // A note on a state in a composite state is valid Mermaid.
+    let state = "stateDiagram-v2\n  state Outer {\n    Inner --> Other\n  }\n  note right of Inner : text\n";
+    for input in [kanban, state] {
+        let output = run("validate", input, &[]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{input}\n{stdout}");
+    }
+}
+
+#[test]
+fn validate_result_does_not_depend_on_the_log_settings() {
+    type Setting<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
+    let settings: [Setting; 7] = [
+        (&[], &[("RUST_LOG", "off")]),
+        (&[], &[("RUST_LOG", "trace")]),
+        (&[], &[("FIGUREHEAD_LOG_LEVEL", "off")]),
+        (&["--log-level", "error"], &[]),
+        (&["--log-level", "warn"], &[]),
+        (&["--log-level", "trace"], &[]),
+        (&["--log-level", "trace"], &[("RUST_LOG", "off")]),
+    ];
+    for (args, env) in settings {
+        let bad = run_with_env("validate", BAD, args, env);
+        let good = run_with_env("validate", "graph TD\nA-->B\n", args, env);
+        assert!(!bad.status.success(), "{args:?} {env:?}");
+        assert!(good.status.success(), "{args:?} {env:?}");
+    }
+}
+
+/// The log lines without the time stamp and the colors.
+fn log_lines(output: &Output) -> Vec<String> {
+    let text = String::from_utf8_lossy(&output.stderr);
+    let mut plain = String::new();
+    let mut in_escape = false;
+    for c in text.chars() {
+        match c {
+            '\u{1b}' => in_escape = true,
+            'm' if in_escape => in_escape = false,
+            _ if in_escape => {}
+            _ => plain.push(c),
+        }
+    }
+    plain
+        .lines()
+        .filter(|l| l.starts_with(|c: char| c.is_ascii_digit()))
+        .map(|l| l.split_once(' ').map_or("", |(_, rest)| rest).to_string())
+        .collect()
+}
+
+#[test]
+fn validate_keeps_the_log_lines_of_the_user() {
+    let env = [("RUST_LOG", "debug")];
+    let validate = log_lines(&run_with_env("validate", BAD, &[], &env));
+    let convert = log_lines(&run_with_env("convert", BAD, &["--color", "never"], &env));
+    assert!(convert.len() > 10, "{convert:#?}");
+    // validate also logs its detection step before the pipeline.
+    assert!(
+        validate
+            .windows(convert.len())
+            .any(|w| w == convert.as_slice()),
+        "validate:\n{validate:#?}\nconvert:\n{convert:#?}"
+    );
 }
