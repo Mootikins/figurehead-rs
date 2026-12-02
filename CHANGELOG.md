@@ -27,11 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tools/compare.py` and `just compare OLD NEW` compare the output of two
   binaries on the Mermaid docs, the Mermaid demos and `samples/`, in 4
   styles. The report gives the changed drawings and the canvas area for each
-  diagram type. The option `--stable RUNS` also finds output that changes
-  between runs.
+  diagram type, and it counts differences only in stderr separately. The
+  option `--stable RUNS` also finds output that changes between runs.
 - `core::Diagnostic` and `core::Diagnostics`: the parts of the input that a
   pipeline skipped, with the line (if known), the text and the reason.
   `Orchestrator::process_with` gives them to the caller, also after an error.
+  A pipeline outside the crate records a skip with `Diagnostics::push`.
 
 ### Changed
 
@@ -39,14 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   types, not only for flowchart. It also gives the warnings together with an
   error.
 - `figurehead validate` shows each skip as `Line N: 'text': reason`. If the
-  pipeline also fails, `validate` shows the error and then the skips.
+  pipeline also fails, `validate` shows the error and then the skips. For a
+  statement that a parser cannot read, the reason is short, for example
+  `not a valid c4 statement`. Class and state skips show the line number.
 - The log event of a skip has the reason as its message and the fields
   `skipped = true`, `line` (if known) and `statement`. Its target is the
   plugin module, as before. The other fields of these events are removed.
-- The class error `Unrecognized class diagram statement` and the state error
-  `Unrecognized statement` do not repeat the statement.
 - Architecture: the database stage, not the layout, reports an edge to an
-  undeclared node.
+  undeclared node, and it does not add the edge to the database.
 - Quadrant charts: an unrecognized statement gives only the error, not also
   a warning with `skipped = true`.
 

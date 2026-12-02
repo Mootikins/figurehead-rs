@@ -6,7 +6,8 @@
 use super::chumsky_parser::{ChumskyFlowchartParser, Edge, NodeRef, Statement, SubgraphHeader};
 use super::FlowchartDatabase;
 use crate::core::{
-    decode_entities, skip, split_breaks, Database, Diagnostics, EdgeData, NodeData, Parser, Source,
+    decode_entities, invalid_statement, skip, split_breaks, Database, Diagnostics, EdgeData,
+    NodeData, Parser, Source,
 };
 use anyhow::Result;
 use tracing::{debug, error, info, span, trace, Level};
@@ -81,8 +82,8 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
                         return Err(e);
                     }
                 }
-                Err(e) => {
-                    let reason = format!("Failed to parse statement: {e}");
+                Err(_) => {
+                    let reason = invalid_statement("flowchart");
                     skip!(diagnostics, None, statement_text, reason);
                     skipped_statements.push(statement_text);
                 }

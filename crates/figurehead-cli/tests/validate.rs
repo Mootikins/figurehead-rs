@@ -170,26 +170,44 @@ fn validate_prints_each_failure_one_time_on_stdout() {
 }
 
 #[test]
-fn validate_names_the_statement_and_the_reason_for_each_type() {
+fn validate_names_the_line_the_statement_and_a_short_reason() {
     let cases = [
-        ("graph TD\nA-->B\n@@@ x\n", "Parse errors"),
+        (
+            "graph TD\nA-->B\n@@@ x\n",
+            "'@@@ x': not a valid flowchart statement",
+        ),
         (
             "classDiagram\nclass A\n@@@ x\n",
-            "Unrecognized class diagram statement",
+            "Line 3: '@@@ x': not a valid class diagram statement",
         ),
-        ("erDiagram\nA ||--o{ B : has\n@@@ x\n", "parse error"),
         (
-            "stateDiagram-v2\nA --> B\n@@@ x\n",
-            "Unrecognized statement",
+            "erDiagram\nA ||--o{ B : has\n@@@ x\n",
+            "'@@@ x': not a valid er statement",
+        ),
+        (
+            "---\ntitle: T\n---\nstateDiagram-v2\nA --> B\n@@@ x\n",
+            "Line 6: '@@@ x': not a valid state statement",
+        ),
+        (
+            "C4Context\nPerson(a, \"A\")\n@@@ x {\n",
+            "Line 3: '@@@ x {': not a valid c4 statement",
+        ),
+        (
+            "architecture-beta\n  service a(server)[A]\n  @@@ x\n",
+            "'@@@ x': not a valid architecture statement",
         ),
     ];
-    for (input, reason) in cases {
+    for (input, line) in cases {
         let output = run("validate", input, &["--log-level", "error"]);
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert_eq!(output.status.code(), Some(1), "{input}");
         assert!(stdout.contains("skipped input"), "{input}\n{stdout}");
-        assert!(stdout.contains("@@@ x"), "{input}\n{stdout}");
-        assert!(stdout.contains(reason), "{input}\n{stdout}");
+        assert!(
+            stdout.contains(&format!("\n  {line}\n")),
+            "{input}\n{stdout}"
+        );
+        assert_eq!(stdout.matches("@@@ x").count(), 1, "{input}\n{stdout}");
+        assert!(!stdout.contains("EmptyErr"), "{input}\n{stdout}");
     }
 }
 

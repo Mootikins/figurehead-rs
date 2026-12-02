@@ -7,7 +7,7 @@
 
 use super::database::{Attribute, Cardinality, ErDirection, Relationship};
 use crate::core::chumsky_utils::{inline_whitespace, optional_whitespace};
-use crate::core::{skip, Diagnostics};
+use crate::core::{invalid_statement, skip, Diagnostics};
 use anyhow::Result;
 use chumsky::prelude::*;
 use tracing::trace;
@@ -56,13 +56,8 @@ impl ErParser {
                     trace!(chunk = %chunk, "parsed er statement");
                     statements.push(stmt);
                 }
-                Err(err) => {
-                    skip!(
-                        diagnostics,
-                        None,
-                        chunk,
-                        format!("skipping unparseable er statement: {err}")
-                    );
+                Err(_) => {
+                    skip!(diagnostics, None, chunk.trim(), invalid_statement("er"));
                     failed.push(chunk.clone());
                 }
             }

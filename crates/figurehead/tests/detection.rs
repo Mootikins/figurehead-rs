@@ -1,6 +1,6 @@
 //! The diagram type that each header and each text without a header selects
 
-use figurehead::core::{Detector, Diagnostics, DiagramPipeline, RenderConfig};
+use figurehead::core::{Detector, Diagnostic, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::flowchart::FlowchartDetector;
 use figurehead::plugins::Orchestrator;
 
@@ -286,4 +286,46 @@ fn direct_calls_do_not_add_a_title() {
         let output: anyhow::Result<String> = process(&raw);
         assert_eq!(output.unwrap(), process(body).unwrap(), "{name}");
     }
+}
+
+/// A pipeline outside the crate can record a skip.
+struct SkippingPipeline;
+
+impl DiagramPipeline for SkippingPipeline {
+    fn name(&self) -> &'static str {
+        "skipping"
+    }
+
+    fn headers(&self) -> &'static [&'static str] {
+        &["skipping"]
+    }
+
+    fn render(
+        &self,
+        _input: &str,
+        _config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> anyhow::Result<String> {
+        diagnostics.push(Diagnostic {
+            line: Some(2),
+            text: "bad".to_string(),
+            reason: "not valid".to_string(),
+        });
+        Ok("done".to_string())
+    }
+}
+
+#[test]
+fn an_outside_pipeline_records_a_skip() {
+    let mut orchestrator = Orchestrator::new();
+    orchestrator.register_pipeline(Box::new(SkippingPipeline));
+    let mut diagnostics = Diagnostics::default();
+    let output = orchestrator.process_with("skipping\nbad\n", &mut diagnostics);
+    assert_eq!(output.unwrap(), "done");
+    let text: Vec<String> = diagnostics
+        .items()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(text, ["Line 2: 'bad': not valid"]);
 }

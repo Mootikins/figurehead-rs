@@ -8,7 +8,10 @@
 
 use super::database::{Classifier, HeadKind, LineStyle, RelationshipKind, Visibility};
 use crate::core::chumsky_utils::inline_whitespace;
-use crate::core::{skip, Diagnostics, Source};
+use crate::core::{invalid_statement, skip, Diagnostics, Source};
+
+/// A line or a statement, with the number of its first line if it is known
+type Line = (Option<usize>, String);
 use anyhow::{anyhow, Result};
 use chumsky::prelude::*;
 
@@ -91,7 +94,7 @@ impl ChumskyClassParser {
 
         // Strip the diagram header if present (classDiagram / classDiagram-v2)
         let mut lines = lines;
-        if let Some(first) = lines.first() {
+        if let Some((_, first)) = lines.first() {
             let lower = first.to_lowercase();
             if lower.starts_with("classdiagram") {
                 let prefix_len = if lower.starts_with("classdiagram-v2") {
@@ -103,7 +106,7 @@ impl ChumskyClassParser {
                 if rest.is_empty() {
                     lines.remove(0);
                 } else {
-                    lines[0] = rest;
+                    lines[0].1 = rest;
                 }
             }
         }
@@ -112,18 +115,13 @@ impl ChumskyClassParser {
     }
 
     /// Parse the statements of these lines. Skip each statement that is not valid.
-    fn dispatch_all(lines: &[String], diagnostics: &mut Diagnostics) -> Vec<Statement> {
+    fn dispatch_all(lines: &[Line], diagnostics: &mut Diagnostics) -> Vec<Statement> {
         let mut statements = Vec::new();
-        for text in Self::assemble_statements(lines) {
+        for (line, text) in Self::assemble_statements(lines) {
             match Self::dispatch_statement(&text, diagnostics) {
                 Ok(Statement::Ignored) => {}
                 Ok(st) => statements.push(st),
-                Err(e) => skip!(
-                    diagnostics,
-                    None,
-                    text,
-                    format!("Skipping unparseable class diagram statement: {e}")
-                ),
+                Err(_) => skip!(diagnostics, line, text, invalid_statement("class diagram")),
             }
         }
         statements
@@ -136,34 +134,36 @@ impl ChumskyClassParser {
         let first = statements
             .first()
             .ok_or_else(|| anyhow!("No statement found"))?;
-        Self::dispatch_statement(first, &mut Diagnostics::default())
+        Self::dispatch_statement(&first.1, &mut Diagnostics::default())
     }
 
     // =========================================================================
     // Preprocessing
     // =========================================================================
 
-    /// Split input into trimmed lines that are not blank
-    fn logical_lines(input: &str) -> Vec<String> {
+    /// Split input into trimmed lines that are not blank, with their numbers
+    fn logical_lines(input: &str) -> Vec<Line> {
         Source::new(input)
             .lines()
-            .map(|line| line.text.trim().to_string())
+            .map(|line| (Some(line.number), line.text.trim().to_string()))
             .collect()
     }
 
     /// Group lines into logical statements, joining `{ ... }` blocks that span
-    /// multiple lines.
-    fn assemble_statements(lines: &[String]) -> Vec<String> {
+    /// multiple lines. A statement has the number of its first line.
+    fn assemble_statements(lines: &[Line]) -> Vec<Line> {
         let mut statements = Vec::new();
         let mut current = String::new();
+        let mut number = None;
         let mut depth: i32 = 0;
 
-        for line in lines {
+        for (line_number, line) in lines {
             let opens = line.matches('{').count() as i32;
             let closes = line.matches('}').count() as i32;
 
             if current.is_empty() {
                 current = line.clone();
+                number = *line_number;
             } else {
                 current.push('\n');
                 current.push_str(line);
@@ -171,13 +171,13 @@ impl ChumskyClassParser {
             depth += opens - closes;
 
             if depth <= 0 {
-                statements.push(std::mem::take(&mut current));
+                statements.push((number, std::mem::take(&mut current)));
                 depth = 0;
             }
         }
         // Tolerate unclosed blocks: emit what we have
         if !current.is_empty() {
-            statements.push(current);
+            statements.push((number, current));
         }
         statements
     }
@@ -253,7 +253,7 @@ impl ChumskyClassParser {
             }
         }
 
-        Err(anyhow!("Unrecognized class diagram statement"))
+        Err(anyhow!("Unrecognized class diagram statement: {}", t))
     }
 
     // =========================================================================
@@ -471,10 +471,11 @@ impl ChumskyClassParser {
             return Err(anyhow!("namespace without a name"));
         }
 
-        let lines: Vec<String> = body
+        // shortcut: lines in a namespace have no number, add them if a user asks.
+        let lines: Vec<Line> = body
             .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
+            .map(|l| (None, l.trim().to_string()))
+            .filter(|(_, l)| !l.is_empty())
             .collect();
         Ok(Statement::Namespace {
             name: name.to_string(),
@@ -649,6 +650,14 @@ impl Default for ChumskyClassParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_statement_error_names_the_statement() {
+        let error = ChumskyClassParser::new()
+            .parse_statement("@@@ x")
+            .unwrap_err();
+        assert!(error.to_string().contains("@@@ x"), "{error}");
+    }
 
     #[test]
     fn test_parse_simple_class() {

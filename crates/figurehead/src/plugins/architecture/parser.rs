@@ -7,7 +7,7 @@
 
 use super::database::{Edge, Group, Junction, Service, Side};
 use crate::core::chumsky_utils::inline_whitespace;
-use crate::core::{skip, Diagnostics};
+use crate::core::{invalid_statement, skip, Diagnostics};
 use anyhow::Result;
 use chumsky::prelude::*;
 use tracing::trace;
@@ -49,13 +49,9 @@ impl ArchParser {
                     trace!(chunk = %chunk, "parsed architecture statement");
                     statements.push(stmt);
                 }
-                Err(err) => {
-                    skip!(
-                        diagnostics,
-                        None,
-                        chunk,
-                        format!("skipping unparseable architecture statement: {err}")
-                    );
+                Err(_) => {
+                    let reason = invalid_statement("architecture");
+                    skip!(diagnostics, None, chunk.trim(), reason);
                     failed.push(chunk.clone());
                 }
             }

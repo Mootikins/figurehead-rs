@@ -56,10 +56,31 @@ impl Diagnostics {
         &self.items
     }
 
-    /// Add a skip. Use the `skip!` macro, which also writes the log event.
-    pub(crate) fn push(&mut self, diagnostic: Diagnostic) {
+    /// Add a skip. This writes no log event.
+    ///
+    /// A pipeline outside this crate uses this method. A plugin in this crate
+    /// uses the `skip!` macro, which also writes the log event.
+    ///
+    /// # Example
+    /// ```
+    /// use figurehead::core::{Diagnostic, Diagnostics};
+    ///
+    /// let mut diagnostics = Diagnostics::default();
+    /// diagnostics.push(Diagnostic {
+    ///     line: Some(2),
+    ///     text: "bad".to_string(),
+    ///     reason: "not valid".to_string(),
+    /// });
+    /// assert_eq!(diagnostics.items()[0].to_string(), "Line 2: 'bad': not valid");
+    /// ```
+    pub fn push(&mut self, diagnostic: Diagnostic) {
         self.items.push(diagnostic);
     }
+}
+
+/// The reason for a statement that the parser of `kind` cannot read
+pub(crate) fn invalid_statement(kind: &str) -> String {
+    format!("not a valid {kind} statement")
 }
 
 /// Record a skipped part of the input, and write one `warn!` event for it.

@@ -12,7 +12,7 @@ use super::database::{
     ElementVariant,
 };
 use crate::core::chumsky_utils::inline_whitespace;
-use crate::core::{skip, skip_accessibility, split_breaks, Diagnostics, Source};
+use crate::core::{invalid_statement, skip, skip_accessibility, split_breaks, Diagnostics, Source};
 use crate::plugins::pie::content_lines;
 use anyhow::Result;
 use chumsky::prelude::*;
@@ -116,14 +116,7 @@ impl C4Parser {
                 }
                 Ok(Statement::Rel(rel)) => diagram.rels.push(rel),
                 Ok(Statement::Ignored) => {}
-                Err(err) => {
-                    skip!(
-                        diagnostics,
-                        Some(line_no),
-                        rest,
-                        format!("skipping unparseable c4 statement: {err}")
-                    );
-                }
+                Err(_) => skip!(diagnostics, Some(line_no), rest, invalid_statement("c4")),
             }
         }
 

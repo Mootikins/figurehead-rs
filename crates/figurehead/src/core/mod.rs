@@ -24,7 +24,7 @@ pub use canvas::*;
 pub use chumsky_utils::*;
 pub use database::*;
 pub use detector::*;
-pub(crate) use diagnostics::skip;
+pub(crate) use diagnostics::{invalid_statement, skip};
 pub use diagnostics::{Diagnostic, Diagnostics};
 pub use layout::*;
 pub use logging::*;

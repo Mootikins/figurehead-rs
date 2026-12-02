@@ -68,12 +68,13 @@ impl DiagramPipeline for ArchitecturePipeline {
 /// Build the database from parsed statements
 fn build_database(statements: Vec<Statement>, diagnostics: &mut Diagnostics) -> ArchDatabase {
     let mut db = ArchDatabase::new();
+    let mut edges = Vec::new();
     for stmt in statements {
         match stmt {
             Statement::Group(g) => db.add_group(g),
             Statement::Service(s) => db.add_service(s),
             Statement::Junction(j) => db.add_junction(j),
-            Statement::Edge(e) => db.add_edge(e),
+            Statement::Edge(e) => edges.push(e),
             Statement::Ignored => {}
         }
     }
@@ -90,15 +91,17 @@ fn build_database(statements: Vec<Statement>, diagnostics: &mut Diagnostics) -> 
             }
         }
     }
-    // The layout drops an edge to an undeclared node.
-    for edge in db.edges() {
-        if !db.has_node(&edge.lhs_id) || !db.has_node(&edge.rhs_id) {
+    // An edge can come before the declaration of its nodes.
+    for edge in edges {
+        if db.has_node(&edge.lhs_id) && db.has_node(&edge.rhs_id) {
+            db.add_edge(edge);
+        } else {
             let text = format!("{} -> {}", edge.lhs_id, edge.rhs_id);
             skip!(
                 diagnostics,
                 None,
                 text,
-                "edge references undeclared id; skipping"
+                "edge references an undeclared node"
             );
         }
     }
@@ -125,6 +128,19 @@ fn diagram_body(input: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_database_gets_no_edge_to_an_undeclared_node() {
+        let body =
+            "service a(server)[A]\na:R --> L:zz\nzz:R --> L:a\nservice b(server)[B]\nb:R --> L:a\n";
+        let mut diagnostics = Diagnostics::default();
+        let statements = ArchParser::new()
+            .parse_body(body, &mut diagnostics)
+            .unwrap();
+        let db = build_database(statements, &mut diagnostics);
+        assert_eq!(db.edges().len(), 1);
+        assert_eq!(diagnostics.items().len(), 2);
+    }
+
     use super::*;
     use crate::core::CharacterSet;
 

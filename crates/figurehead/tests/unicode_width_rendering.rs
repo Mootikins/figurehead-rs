@@ -637,7 +637,7 @@ fn render_type(template: &str, text: &str, drawn: &str) -> String {
 }
 
 #[test]
-#[should_panic(expected = "skipping unparseable er statement")]
+#[should_panic(expected = "not a valid er statement")]
 fn table_tests_fail_if_a_parser_logs_skipped_input() {
     render_type("erDiagram\n A[\"§\"] ||--o{ B : \"§\"\n C[\"§\"]", "x", "x");
 }

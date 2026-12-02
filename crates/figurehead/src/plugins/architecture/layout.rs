@@ -484,7 +484,7 @@ fn resolve_edges(
                 index.get(edge.lhs_id.as_str()),
                 index.get(edge.rhs_id.as_str()),
             ) else {
-                // `build_database` records the skip of this edge.
+                // The pipeline does not add such an edge. A database built by hand can have one.
                 return None;
             };
             Some(PlacedEdge {
