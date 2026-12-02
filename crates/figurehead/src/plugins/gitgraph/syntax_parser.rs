@@ -20,8 +20,7 @@
 use super::database::{CommitMeta, CommitType, EdgeKind};
 use super::errors::GitGraphError;
 use crate::core::{
-    invalid_statement, skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source,
-    SourceLine,
+    invalid_statement, skip, skip_accessibility, strip_keyword, Diagnostics, Source, SourceLine,
 };
 use anyhow::Result;
 use std::collections::HashMap;
@@ -524,19 +523,19 @@ impl GitGraphSyntaxParser {
                 seen_header = true;
                 continue;
             }
-            if let Some(rest) = strip_keyword(line, "cherry-pick") {
+            if let Some(rest) = strip_keyword(line, "cherry-pick", char::is_whitespace) {
                 Self::handle_cherry_pick(&mut state, rest, &source_line, diagnostics)?;
-            } else if let Some(rest) = strip_keyword(line, "commit") {
+            } else if let Some(rest) = strip_keyword(line, "commit", char::is_whitespace) {
                 Self::handle_commit(&mut state, rest, &source_line, diagnostics);
-            } else if let Some(rest) = strip_keyword(line, "branch") {
+            } else if let Some(rest) = strip_keyword(line, "branch", char::is_whitespace) {
                 Self::handle_branch(&mut state, rest, &source_line, diagnostics)?;
-            } else if let Some(rest) =
-                strip_keyword(line, "checkout").or_else(|| strip_keyword(line, "switch"))
+            } else if let Some(rest) = strip_keyword(line, "checkout", char::is_whitespace)
+                .or_else(|| strip_keyword(line, "switch", char::is_whitespace))
             {
                 Self::handle_checkout(&mut state, rest)?;
-            } else if let Some(rest) = strip_keyword(line, "merge") {
+            } else if let Some(rest) = strip_keyword(line, "merge", char::is_whitespace) {
                 Self::handle_merge(&mut state, rest, &source_line, diagnostics)?;
-            } else if let Some(rest) = strip_keyword(line, "title") {
+            } else if let Some(rest) = strip_keyword(line, "title", char::is_whitespace) {
                 state.nodes.push(Statement::Title(rest.trim().to_string()));
             } else {
                 let reason = invalid_statement("gitGraph");
@@ -551,13 +550,6 @@ impl GitGraphSyntaxParser {
         );
         Ok(state.nodes)
     }
-}
-
-/// Strip a statement keyword from a line (case-insensitive), requiring the
-/// keyword to be followed by whitespace or end-of-line
-fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    strip_prefix_ignore_case(line, keyword)
-        .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 
 /// The commit type that a `type:` attribute gives. A diagram can give only

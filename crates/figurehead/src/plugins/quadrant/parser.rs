@@ -6,7 +6,7 @@
 //! with chumsky. Styling constructs (`classDef`, `:::class`, trailing style
 //! properties) are parsed and ignored, as are accessibility statements.
 
-use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source};
+use crate::core::{skip_accessibility, strip_keyword, strip_prefix_ignore_case, Source};
 use anyhow::{anyhow, Result};
 use chumsky::prelude::*;
 use tracing::{debug, span, trace, Level};
@@ -209,15 +209,9 @@ fn point_parser<'src>() -> impl Parser<'src, &'src str, RawPoint, extra::Err<Ric
         .map(|(((name, class), x), y)| RawPoint { name, class, x, y })
 }
 
-/// Strip a case-insensitive keyword that must be followed by whitespace or
-/// end-of-line; returns the trimmed remainder.
+/// The trimmed rest after a keyword and whitespace, or after a bare keyword
 fn strip_keyword_ci<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    let rest = strip_prefix_ignore_case(line, keyword)?;
-    match rest.chars().next() {
-        None => Some(""),
-        Some(c) if c.is_whitespace() => Some(rest.trim()),
-        _ => None,
-    }
+    strip_keyword(line, keyword, char::is_whitespace).map(str::trim)
 }
 
 /// Split axis text on the `--+>` delimiter (two or more dashes then `>`)

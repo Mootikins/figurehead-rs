@@ -12,7 +12,7 @@
 //! each statement body is parsed with chumsky combinators.
 
 use super::database::{Series, SeriesKind, XAxis, XyChartDatabase};
-use crate::core::{strip_prefix_ignore_case, Source};
+use crate::core::{strip_keyword, Source};
 use chumsky::prelude::*;
 use thiserror::Error;
 use tracing::{debug, span, trace, Level};
@@ -145,10 +145,9 @@ fn split_statements(line: &str) -> Vec<&str> {
     parts
 }
 
-/// Case-insensitively strip a statement keyword, requiring a token boundary
-fn strip_keyword<'a>(stmt: &'a str, kw: &str) -> Option<&'a str> {
-    strip_prefix_ignore_case(stmt, kw)
-        .filter(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '"', '[']))
+/// The rest after a statement keyword, which a value can follow directly
+fn strip_xy_keyword<'a>(stmt: &'a str, kw: &str) -> Option<&'a str> {
+    strip_keyword(stmt, kw, |c| matches!(c, ' ' | '\t' | '"' | '['))
 }
 
 fn parse_header(stmt: &str, line_no: usize, db: &mut XyChartDatabase) -> Result<(), XyChartError> {
@@ -185,7 +184,7 @@ fn parse_statement(
         return Ok(outcome);
     }
 
-    if let Some(rest) = strip_keyword(stmt, "x-axis") {
+    if let Some(rest) = strip_xy_keyword(stmt, "x-axis") {
         db.x_axis = x_axis_rest()
             .parse(rest)
             .into_result()
@@ -193,7 +192,7 @@ fn parse_statement(
         trace!(x_axis = ?db.x_axis, "Parsed x-axis");
         return Ok(StatementOutcome::Done);
     }
-    if let Some(rest) = strip_keyword(stmt, "y-axis") {
+    if let Some(rest) = strip_xy_keyword(stmt, "y-axis") {
         let (title, range) = y_axis_rest()
             .parse(rest)
             .into_result()
@@ -203,12 +202,12 @@ fn parse_statement(
         trace!(y_axis = ?db.y_axis, "Parsed y-axis");
         return Ok(StatementOutcome::Done);
     }
-    if let Some(rest) = strip_keyword(stmt, "title") {
+    if let Some(rest) = strip_xy_keyword(stmt, "title") {
         db.title = Some(parse_title(rest));
         return Ok(StatementOutcome::Done);
     }
     for (kw, kind) in [("line", SeriesKind::Line), ("bar", SeriesKind::Bar)] {
-        if let Some(rest) = strip_keyword(stmt, kw) {
+        if let Some(rest) = strip_xy_keyword(stmt, kw) {
             let (name, values) = data_rest().parse(rest).into_result().map_err(|_| {
                 syntax_err(line_no, format!("invalid {kw} data statement: `{stmt}`"))
             })?;

@@ -16,7 +16,7 @@
 //! - `accTitle` / `accDescr` (single-line and `{ ... }` block): parse-and-ignore
 
 use super::database::{JourneyDatabase, JourneyTask};
-use crate::core::{skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source};
+use crate::core::{skip, skip_accessibility, strip_keyword, Diagnostics, Source};
 use thiserror::Error;
 use tracing::{info, span, trace, Level};
 
@@ -31,18 +31,6 @@ pub enum JourneyParseError {
         /// The line content that was found instead
         found: String,
     },
-}
-
-/// Case-insensitive keyword prefix match. Returns the rest of the line
-/// (everything after the keyword) when `line` starts with `keyword`
-/// followed by end-of-line or a non-alphanumeric character.
-fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    let rest = strip_prefix_ignore_case(line, keyword)?;
-    match rest.chars().next() {
-        None => Some(rest),
-        Some(c) if !c.is_alphanumeric() => Some(rest),
-        Some(_) => None,
-    }
 }
 
 /// Parse a task line into a [`JourneyTask`].
@@ -108,7 +96,7 @@ pub fn parse_journey(
         }
 
         if !seen_header {
-            match strip_keyword(line, "journey") {
+            match strip_keyword(line, "journey", |c| !c.is_alphanumeric()) {
                 Some(rest) => {
                     seen_header = true;
                     trace!(line = line_no, "found journey header");
@@ -132,10 +120,10 @@ pub fn parse_journey(
         if !after.trim().is_empty() {
             skip!(diagnostics, line_no, line, "text after ';' is not valid");
         }
-        if let Some(rest) = strip_keyword(statement, "title") {
+        if let Some(rest) = strip_keyword(statement, "title", |c| !c.is_alphanumeric()) {
             db.title = Some(rest.trim().to_string());
             trace!(title = ?db.title, "parsed title");
-        } else if let Some(rest) = strip_keyword(statement, "section") {
+        } else if let Some(rest) = strip_keyword(statement, "section", |c| !c.is_alphanumeric()) {
             // section name stops at `:` per the jison lexer
             let (name, after) = rest.split_once(':').unwrap_or((rest, ""));
             if !after.trim().is_empty() {

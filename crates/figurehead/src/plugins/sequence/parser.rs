@@ -10,7 +10,8 @@ use super::database::{
     ParticipantKind, SequenceDatabase, SequenceItem,
 };
 use crate::core::{
-    decode_entities, invalid_statement, skip, split_breaks, Diagnostics, Parser, Source,
+    decode_entities, invalid_statement, skip, split_breaks, strip_keyword, Diagnostics, Parser,
+    Source,
 };
 use anyhow::Result;
 use tracing::{debug, span, trace, Level};
@@ -104,24 +105,10 @@ impl SequenceParser {
         Self
     }
 
-    /// Case-insensitively strip a leading keyword followed by a word
-    /// boundary. Returns the trimmed remainder if the keyword matches.
+    /// The rest after a keyword, without leading whitespace. A `:` can follow
+    /// the keyword directly, as in `title:`.
     fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-        // The boundary check also guards against multibyte characters
-        // straddling the keyword length (split_at would panic otherwise).
-        if line.len() < keyword.len() || !line.is_char_boundary(keyword.len()) {
-            return None;
-        }
-        let (head, rest) = line.split_at(keyword.len());
-        if !head.eq_ignore_ascii_case(keyword) {
-            return None;
-        }
-        // Word boundary: end of line, whitespace, or ':' (for `title:`)
-        match rest.chars().next() {
-            None => Some(""),
-            Some(c) if c.is_whitespace() || c == ':' => Some(rest.trim_start()),
-            _ => None,
-        }
+        strip_keyword(line, keyword, |c| c.is_whitespace() || c == ':').map(str::trim_start)
     }
 
     /// Decode only the `#...;` form. Mermaid keeps `&...;` in sequence text,

@@ -14,9 +14,7 @@
 //! `%%`/`#` comments, blank lines, `\r\n` endings, leading indentation and a
 //! YAML frontmatter block are all tolerated.
 
-use crate::core::{
-    skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source, SourceLine,
-};
+use crate::core::{skip, skip_accessibility, strip_keyword, Diagnostics, Source, SourceLine};
 use anyhow::Result;
 use tracing::{debug, span, trace, Level};
 
@@ -85,11 +83,10 @@ fn split_on_event_colons(line: &str) -> Vec<String> {
     parts
 }
 
-/// Case-insensitive check that `line` starts with `keyword` followed by
-/// whitespace; returns the remainder trimmed.
+/// The value after a keyword. Mermaid needs whitespace and a value.
 fn keyword_arg<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
-    strip_prefix_ignore_case(line, keyword)
-        .filter(|rest| rest.starts_with(char::is_whitespace))
+    strip_keyword(line, keyword, char::is_whitespace)
+        .filter(|rest| !rest.is_empty())
         .map(str::trim)
 }
 

@@ -17,7 +17,7 @@
 
 use super::database::{Excludes, GanttDatabase, Task, TaskTags, WeekendStart};
 use super::date::{add_months, DateFormat, MINUTES_PER_DAY};
-use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source};
+use crate::core::{skip_accessibility, strip_keyword, Source};
 use chumsky::prelude::*;
 use thiserror::Error;
 use tracing::{debug, span, trace, warn, Level};
@@ -189,27 +189,27 @@ impl ParseState {
             return Ok(());
         }
 
-        if let Some(value) = strip_keyword(stmt, "dateFormat") {
+        if let Some(value) = keyword_value(stmt, "dateFormat") {
             self.date_format = DateFormat::compile(clean_value(value));
             trace!(value = clean_value(value), "Set dateFormat");
             return Ok(());
         }
         // Terminal-meaningless statements: parse and ignore
         for kw in ["axisFormat", "tickInterval", "todayMarker", "weekday"] {
-            if strip_keyword(stmt, kw).is_some() {
+            if keyword_value(stmt, kw).is_some() {
                 trace!(keyword = kw, "Ignoring statement");
                 return Ok(());
             }
         }
-        if let Some(value) = strip_keyword(stmt, "excludes") {
+        if let Some(value) = keyword_value(stmt, "excludes") {
             self.exclude_tokens.extend(split_list(clean_value(value)));
             return Ok(());
         }
-        if let Some(value) = strip_keyword(stmt, "includes") {
+        if let Some(value) = keyword_value(stmt, "includes") {
             self.include_tokens.extend(split_list(clean_value(value)));
             return Ok(());
         }
-        if let Some(value) = strip_keyword(stmt, "weekend") {
+        if let Some(value) = keyword_value(stmt, "weekend") {
             match clean_value(value).to_ascii_lowercase().as_str() {
                 "friday" => self.weekend_start = WeekendStart::Friday,
                 "saturday" => self.weekend_start = WeekendStart::Saturday,
@@ -231,14 +231,14 @@ impl ParseState {
         if lower == "topaxis" {
             return Ok(());
         }
-        if strip_keyword(stmt, "click").is_some() {
+        if keyword_value(stmt, "click").is_some() {
             return Ok(());
         }
-        if let Some(value) = strip_keyword(stmt, "title") {
+        if let Some(value) = keyword_value(stmt, "title") {
             self.title = Some(value.trim().to_string());
             return Ok(());
         }
-        if let Some(value) = strip_keyword(stmt, "section") {
+        if let Some(value) = keyword_value(stmt, "section") {
             self.current_section = Some(value.trim().to_string());
             return Ok(());
         }
@@ -347,7 +347,7 @@ impl ParseState {
 
     /// Parse a start item: `after id [id...]` or a date
     fn parse_start(&self, item: &str, line_no: usize) -> Result<StartSpec, GanttError> {
-        if let Some(ids) = strip_keyword(item, "after") {
+        if let Some(ids) = keyword_value(item, "after") {
             let ids: Vec<String> = ids.split_whitespace().map(str::to_string).collect();
             if ids.is_empty() {
                 return Err(syntax_err(line_no, "`after` requires at least one task id"));
@@ -365,7 +365,7 @@ impl ParseState {
 
     /// Parse an end item: `until id [id...]`, a date, or a duration
     fn parse_end(&self, item: &str, line_no: usize) -> Result<EndSpec, GanttError> {
-        if let Some(ids) = strip_keyword(item, "until") {
+        if let Some(ids) = keyword_value(item, "until") {
             let ids: Vec<String> = ids.split_whitespace().map(str::to_string).collect();
             if ids.is_empty() {
                 return Err(syntax_err(line_no, "`until` requires at least one task id"));
@@ -662,11 +662,11 @@ fn strip_inline_comment(line: &str) -> &str {
     }
 }
 
-/// Case-insensitively strip a statement keyword, requiring a whitespace
-/// boundary (upstream keyword tokens are `keyword\s...`)
-fn strip_keyword<'a>(stmt: &'a str, kw: &str) -> Option<&'a str> {
-    strip_prefix_ignore_case(stmt, kw)
-        .filter(|rest| rest.starts_with([' ', '\t']))
+/// The value after a keyword. Mermaid needs whitespace after the keyword
+/// (its tokens are `keyword\s...`).
+fn keyword_value<'a>(stmt: &'a str, kw: &str) -> Option<&'a str> {
+    strip_keyword(stmt, kw, char::is_whitespace)
+        .filter(|rest| !rest.is_empty())
         .map(str::trim_start)
 }
 
