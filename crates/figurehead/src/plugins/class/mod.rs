@@ -23,7 +23,7 @@ pub use layout::{
 pub use parser::ClassParser;
 pub use renderer::ClassRenderer;
 
-use crate::core::{Detector, DiagramPipeline, Parser, RenderConfig};
+use crate::core::{Detector, Diagnostics, DiagramPipeline, Parser, RenderConfig};
 use anyhow::Result;
 use tracing::debug;
 
@@ -47,9 +47,14 @@ impl DiagramPipeline for ClassPipeline {
         ClassDetector::new().confidence(input)
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let mut database = ClassDatabase::new();
-        ClassParser::new().parse(input, &mut database)?;
+        ClassParser::new().parse_with(input, &mut database, diagnostics)?;
         debug!(
             class_count = database.class_count(),
             relationship_count = database.relationship_count(),

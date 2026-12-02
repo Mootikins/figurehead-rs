@@ -24,7 +24,7 @@ pub use layout::assign_stages;
 pub use parser::SankeyParser;
 pub use renderer::SankeyRenderer;
 
-use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
+use crate::core::{header_confidence, Diagnostics, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
 
@@ -48,7 +48,12 @@ impl DiagramPipeline for SankeyPipeline {
         header_confidence(&first_content_word(input), self.headers())
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let diagram = SankeyParser::new().parse(input)?;
         SankeyRenderer::new(*config).render(&diagram)
     }
@@ -74,9 +79,10 @@ mod tests {
     #[test]
     fn full_pipeline() {
         let out = SankeyPipeline
-            .process(
+            .render(
                 "sankey-beta\nBio-conversion,Losses,26.862\nBio-conversion,Solid,280.322\n",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.contains("Bio-conversion"));

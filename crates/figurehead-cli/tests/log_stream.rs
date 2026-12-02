@@ -45,3 +45,31 @@ fn logs_in_a_pipe_have_no_color_codes() {
         assert!(!stderr.contains("\\u{1b}"), "{format}: {stderr}");
     }
 }
+
+/// A JSON log escapes each skipped statement one time, in one event. Before,
+/// a second event held the list of statements as Debug text, escaped two times.
+#[test]
+fn json_logs_show_each_skipped_statement_one_time() {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_figurehead"))
+        .args(["convert", "--color", "never", "--log-format", "json"])
+        .args(["--log-level", "warn"])
+        .env_remove("FIGUREHEAD_LOG_LEVEL")
+        .env_remove("FIGUREHEAD_LOG_FORMAT")
+        .env_remove("RUST_LOG")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"graph TD\nA-->B\n@@@ \"q\" \\ x\n")
+        .unwrap();
+    let stderr = String::from_utf8(child.wait_with_output().unwrap().stderr).unwrap();
+    assert_eq!(stderr.matches(r#"@@@ \"q\" \\ x"#).count(), 1, "{stderr}");
+    assert!(!stderr.contains(r#"\\\""#), "{stderr}");
+    assert!(stderr.contains(r#""skipped":true"#), "{stderr}");
+}

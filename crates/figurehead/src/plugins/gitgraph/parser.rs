@@ -5,7 +5,7 @@
 use super::config::GitGraphConfig;
 use super::syntax_parser::{GitGraphSyntaxParser, Statement};
 use super::GitGraphDatabase;
-use crate::core::{Database, EdgeData, NodeData, NodeShape, Parser};
+use crate::core::{Database, Diagnostics, EdgeData, NodeData, NodeShape, Parser};
 use anyhow::Result;
 use tracing::{debug, info, span, trace, Level};
 
@@ -29,7 +29,12 @@ impl Default for GitGraphParser {
 }
 
 impl Parser<GitGraphDatabase> for GitGraphParser {
-    fn parse(&self, input: &str, database: &mut GitGraphDatabase) -> Result<()> {
+    fn parse_with(
+        &self,
+        input: &str,
+        database: &mut GitGraphDatabase,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<()> {
         let parse_span = span!(Level::INFO, "parse_gitgraph", input_len = input.len());
         let _enter = parse_span.enter();
 
@@ -37,7 +42,7 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
 
         // Diagram-level configuration: orientation suffix (gitGraph LR:/TB:/BT:),
         // frontmatter title and gitGraph options, %%{init}%% directives.
-        let config = GitGraphConfig::from_input(input);
+        let config = GitGraphConfig::from_input(input, diagnostics);
         if let Some(direction) = config.direction {
             database.set_direction(direction);
             debug!(?direction, "Parsed git graph orientation");
@@ -48,7 +53,9 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
         database.set_main_branch(&config.main_branch_name);
         database.set_main_branch_order(config.main_branch_order);
 
-        let statements = self.syntax_parser.parse(input)?;
+        let statements = self
+            .syntax_parser
+            .parse(input, &config.main_branch_name, diagnostics)?;
         debug!(statement_count = statements.len(), "Parsed statements");
 
         let mut node_count = 0;

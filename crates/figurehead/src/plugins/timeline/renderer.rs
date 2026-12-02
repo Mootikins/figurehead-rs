@@ -150,7 +150,9 @@ mod tests {
     use super::*;
 
     fn render_with(input: &str, style: CharacterSet) -> String {
-        let diagram = TimelineParser::new().parse(input).unwrap();
+        let diagram = TimelineParser::new()
+            .parse(input, &mut crate::core::Diagnostics::default())
+            .unwrap();
         let layout = TimelineLayoutAlgorithm::new().layout(&diagram);
         TimelineRenderer::with_config(RenderConfig {
             style,

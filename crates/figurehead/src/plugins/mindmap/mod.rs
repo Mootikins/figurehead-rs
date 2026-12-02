@@ -19,7 +19,7 @@ pub use database::{MindmapDatabase, MindmapError, MindmapNode};
 pub use parser::{MindmapParseError, MindmapParser, NodeShape, ParsedStatement};
 pub use renderer::MindmapRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 
 /// Pipeline for the `mindmap` diagram type
@@ -38,7 +38,12 @@ impl DiagramPipeline for MindmapPipeline {
         &["mindmap"]
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let parser = MindmapParser::new();
         let statements = parser.parse(input)?;
 
@@ -63,7 +68,11 @@ mod tests {
     fn full_pipeline_renders_tree() {
         let pipeline = MindmapPipeline;
         let out = pipeline
-            .process("mindmap\n  Root\n    A\n    B\n", &RenderConfig::default())
+            .render(
+                "mindmap\n  Root\n    A\n    B\n",
+                &RenderConfig::default(),
+                &mut Diagnostics::default(),
+            )
             .unwrap();
         assert!(out.contains("Root"));
         assert!(out.contains('A'));
@@ -81,7 +90,11 @@ mod tests {
     fn empty_diagram_is_error() {
         let pipeline = MindmapPipeline;
         assert!(pipeline
-            .process("mindmap\n", &RenderConfig::default())
+            .render(
+                "mindmap\n",
+                &RenderConfig::default(),
+                &mut Diagnostics::default()
+            )
             .is_err());
     }
 }

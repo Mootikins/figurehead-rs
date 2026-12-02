@@ -12,11 +12,11 @@ use super::database::{
     ElementVariant,
 };
 use crate::core::chumsky_utils::inline_whitespace;
-use crate::core::{skip_accessibility, split_breaks, Source};
+use crate::core::{skip, skip_accessibility, split_breaks, Diagnostics, Source};
 use crate::plugins::pie::content_lines;
 use anyhow::Result;
 use chumsky::prelude::*;
-use tracing::{debug, info, span, trace, warn, Level};
+use tracing::{debug, info, span, trace, Level};
 
 /// Chumsky-based C4 diagram parser
 pub struct C4Parser;
@@ -48,7 +48,7 @@ impl C4Parser {
     ///
     /// Tolerates comments, blank lines, CRLF, indentation and YAML
     /// frontmatter even though the orchestrator normally strips those.
-    pub fn parse(&self, input: &str) -> Result<C4Diagram> {
+    pub fn parse(&self, input: &str, diagnostics: &mut Diagnostics) -> Result<C4Diagram> {
         let parse_span = span!(Level::INFO, "parse_c4", input_len = input.len());
         let _enter = parse_span.enter();
 
@@ -81,12 +81,14 @@ impl C4Parser {
                 if let Some(after) = rest.strip_prefix('{') {
                     match pending.take() {
                         Some(b) => stack.push(b),
-                        None => warn!(skipped = true, line = line_no, "stray '{{' in c4 diagram"),
+                        None => skip!(diagnostics, Some(line_no), "{", "stray '{' in c4 diagram"),
                     }
                     rest = after.trim_start();
                 } else if let Some(after) = rest.strip_prefix('}') {
                     flush_pending(&mut stack, &mut pending);
-                    close_boundary(&mut stack);
+                    if !close_boundary(&mut stack) {
+                        skip!(diagnostics, Some(line_no), "}", "stray '}' in c4 diagram");
+                    }
                     rest = after.trim_start();
                 } else {
                     break;
@@ -115,17 +117,19 @@ impl C4Parser {
                 Ok(Statement::Rel(rel)) => diagram.rels.push(rel),
                 Ok(Statement::Ignored) => {}
                 Err(err) => {
-                    warn!(skipped = true, line = line_no, statement = %rest, error = %err,
-                        "skipping unparseable c4 statement");
+                    skip!(
+                        diagnostics,
+                        Some(line_no),
+                        rest,
+                        format!("skipping unparseable c4 statement: {err}")
+                    );
                 }
             }
         }
 
         flush_pending(&mut stack, &mut pending);
         // Tolerate unbalanced braces by closing whatever is still open.
-        while stack.len() > 1 {
-            close_boundary(&mut stack);
-        }
+        while close_boundary(&mut stack) {}
         diagram.items = stack.pop().map(|b| b.children).unwrap_or_default();
 
         info!(
@@ -168,12 +172,14 @@ fn flush_pending(stack: &mut [C4Boundary], pending: &mut Option<C4Boundary>) {
     }
 }
 
-fn close_boundary(stack: &mut Vec<C4Boundary>) {
+/// Close the innermost open boundary. Return false if only the root is open.
+fn close_boundary(stack: &mut Vec<C4Boundary>) -> bool {
     if stack.len() > 1 {
         let done = stack.pop().expect("len checked");
         attach(stack, C4Item::Boundary(done));
+        true
     } else {
-        warn!(skipped = true, "stray '}}' in c4 diagram");
+        false
     }
 }
 
@@ -435,7 +441,9 @@ mod tests {
     use super::*;
 
     fn parse(input: &str) -> C4Diagram {
-        C4Parser::new().parse(input).unwrap()
+        C4Parser::new()
+            .parse(input, &mut Diagnostics::default())
+            .unwrap()
     }
 
     #[test]
@@ -454,8 +462,12 @@ mod tests {
 
     #[test]
     fn rejects_non_c4_input() {
-        assert!(C4Parser::new().parse("flowchart LR\nA-->B").is_err());
-        assert!(C4Parser::new().parse("").is_err());
+        assert!(C4Parser::new()
+            .parse("flowchart LR\nA-->B", &mut Diagnostics::default())
+            .is_err());
+        assert!(C4Parser::new()
+            .parse("", &mut Diagnostics::default())
+            .is_err());
     }
 
     #[test]

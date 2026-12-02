@@ -38,7 +38,7 @@
 pub mod core;
 pub mod plugins;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 pub mod wasm;
 
 pub use core::*;

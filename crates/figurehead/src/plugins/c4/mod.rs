@@ -32,7 +32,7 @@ pub use database::{
 pub use parser::C4Parser;
 pub use renderer::C4Renderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 
 /// Pipeline for the `C4Context` diagram type
@@ -57,9 +57,14 @@ impl DiagramPipeline for C4Pipeline {
         ]
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let diagram = C4Parser::new().parse(input)?;
-        Ok(C4Renderer::new(*config).render(&diagram))
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
+        let diagram = C4Parser::new().parse(input, diagnostics)?;
+        Ok(C4Renderer::new(*config).render(&diagram, diagnostics))
     }
 }
 
@@ -93,7 +98,9 @@ mod tests {
   System(bank, "Banking System")
   Rel(customer, bank, "Uses")
 "#;
-        let out = C4Pipeline.process(input, &RenderConfig::default()).unwrap();
+        let out = C4Pipeline
+            .render(input, &RenderConfig::default(), &mut Diagnostics::default())
+            .unwrap();
         assert!(out.contains("Small bank"));
         assert!(out.contains("Customer"));
         assert!(out.contains("Banking System"));

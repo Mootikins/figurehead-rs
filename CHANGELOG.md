@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `DiagramPipeline::process` is replaced by `render`. `render` also takes a
+  `&mut Diagnostics`, and records each part of the input that it skips. To
+  run a pipeline, use `Orchestrator::process` or `Orchestrator::process_with`.
+- The `Parser` trait: implement `parse_with`, which also takes a
+  `&mut Diagnostics`. `parse` is now a provided method.
+- These methods take a `&mut Diagnostics` as a new last parameter:
+  `ErParser::parse_body`, `ArchParser::parse_body`, `BlockParser::parse`,
+  `BlockRenderer::render`, `C4Parser::parse`, `C4Renderer::render`,
+  `TimelineParser::parse`, `ChumskyClassParser::parse_diagram` and
+  `GitGraphConfig::from_input`.
+- `figurehead::plugins::flowchart::take_warnings` and `clear_warnings` are
+  removed. Use `Orchestrator::process_with` and `Diagnostics::items`.
+
 ### Added
 
 - `tools/compare.py` and `just compare OLD NEW` compare the output of two
@@ -14,6 +29,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   styles. The report gives the changed drawings and the canvas area for each
   diagram type. The option `--stable RUNS` also finds output that changes
   between runs.
+- `core::Diagnostic` and `core::Diagnostics`: the parts of the input that a
+  pipeline skipped, with the line (if known), the text and the reason.
+  `Orchestrator::process_with` gives them to the caller, also after an error.
+
+### Changed
+
+- The WASM function `render_diagram_json` gives `warnings` for all diagram
+  types, not only for flowchart. It also gives the warnings together with an
+  error.
+- `figurehead validate` shows each skip as `Line N: 'text': reason`. If the
+  pipeline also fails, `validate` shows the error and then the skips.
+- The log event of a skip has the reason as its message and the fields
+  `skipped = true`, `line` (if known) and `statement`. Its target is the
+  plugin module, as before. The other fields of these events are removed.
+- The class error `Unrecognized class diagram statement` and the state error
+  `Unrecognized statement` do not repeat the statement.
+- Architecture: the database stage, not the layout, reports an edge to an
+  undeclared node.
+- Quadrant charts: an unrecognized statement gives only the error, not also
+  a warning with `skipped = true`.
+
+### Fixed
+
+- A JSON log shows each skipped flowchart statement one time. The event
+  `Skipped invalid statements` is removed. Before, it showed the statements
+  again as escaped Debug text.
+- A gitGraph header with an unknown orientation gives one warning, not two.
 
 ## [0.5.0] - 2026-12-02
 

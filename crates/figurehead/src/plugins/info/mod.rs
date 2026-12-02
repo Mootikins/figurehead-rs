@@ -13,7 +13,7 @@
 //! optional `showInfo` keyword is accepted on the header line or on a
 //! following line, matching the upstream langium grammar.
 
-use crate::core::{header_confidence, DiagramPipeline, RenderConfig, Source};
+use crate::core::{header_confidence, Diagnostics, DiagramPipeline, RenderConfig, Source};
 use crate::plugins::pie::{content_lines, first_content_word};
 use anyhow::{anyhow, bail, Result};
 
@@ -37,7 +37,12 @@ impl DiagramPipeline for InfoPipeline {
         header_confidence(&first_content_word(input), self.headers())
     }
 
-    fn process(&self, input: &str, _config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        _config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         parse(input)?;
         Ok(format!("v{}", env!("CARGO_PKG_VERSION")))
     }
@@ -83,7 +88,11 @@ mod tests {
     #[test]
     fn renders_version() {
         let out = InfoPipeline
-            .process("info", &RenderConfig::default())
+            .render(
+                "info",
+                &RenderConfig::default(),
+                &mut Diagnostics::default(),
+            )
             .unwrap();
         assert_eq!(out, version());
     }
@@ -92,11 +101,15 @@ mod tests {
     fn show_info_accepted_inline_and_on_next_line() {
         let config = RenderConfig::default();
         assert_eq!(
-            InfoPipeline.process("info showInfo", &config).unwrap(),
+            InfoPipeline
+                .render("info showInfo", &config, &mut Diagnostics::default())
+                .unwrap(),
             version()
         );
         assert_eq!(
-            InfoPipeline.process("info\nshowInfo\n", &config).unwrap(),
+            InfoPipeline
+                .render("info\nshowInfo\n", &config, &mut Diagnostics::default())
+                .unwrap(),
             version()
         );
     }
@@ -104,7 +117,11 @@ mod tests {
     #[test]
     fn rejects_unknown_header_token() {
         assert!(InfoPipeline
-            .process("info nonsense", &RenderConfig::default())
+            .render(
+                "info nonsense",
+                &RenderConfig::default(),
+                &mut Diagnostics::default()
+            )
             .is_err());
     }
 
@@ -121,7 +138,7 @@ mod tests {
         let input = "---\ntitle: x\n---\n%% comment\ninfo\n";
         assert_eq!(
             InfoPipeline
-                .process(input, &RenderConfig::default())
+                .render(input, &RenderConfig::default(), &mut Diagnostics::default())
                 .unwrap(),
             version()
         );

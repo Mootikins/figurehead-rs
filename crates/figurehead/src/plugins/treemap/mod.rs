@@ -28,7 +28,7 @@ pub use database::{TreemapDatabase, TreemapError, TreemapNode};
 pub use parser::{ParsedTreemap, TreemapParser, TreemapRow};
 pub use renderer::TreemapRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 
 /// Pipeline for the `treemap` diagram type
@@ -47,7 +47,12 @@ impl DiagramPipeline for TreemapPipeline {
         &["treemap", "treemap-beta"]
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let parsed = TreemapParser::new().parse(input)?;
         let db = TreemapDatabase::from_rows(&parsed.rows)?;
         let computed = layout::compute(&db);
@@ -74,9 +79,10 @@ mod tests {
     #[test]
     fn full_pipeline() {
         let out = TreemapPipeline
-            .process(
+            .render(
                 "treemap-beta\n\"Category A\"\n    \"Item A1\": 10\n    \"Item A2\": 20\n",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.contains("Category A"));
@@ -87,7 +93,11 @@ mod tests {
     #[test]
     fn empty_body_is_error() {
         assert!(TreemapPipeline
-            .process("treemap-beta\n", &RenderConfig::default())
+            .render(
+                "treemap-beta\n",
+                &RenderConfig::default(),
+                &mut Diagnostics::default()
+            )
             .is_err());
     }
 }

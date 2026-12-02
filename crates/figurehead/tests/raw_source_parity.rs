@@ -1,7 +1,7 @@
 //! Direct calls on raw text must give the same result as calls on clean text.
 //! The orchestrator cleans the text first, so its tests cannot check this.
 
-use figurehead::core::prepend_title;
+use figurehead::core::{prepend_title, Diagnostics};
 use figurehead::plugins::{default_pipelines, Orchestrator};
 use figurehead::RenderConfig;
 use std::path::Path;
@@ -35,7 +35,7 @@ fn process(name: &str, input: &str) -> String {
             .iter()
             .find(|pipeline| pipeline.name() == name)
             .unwrap_or_else(|| panic!("no pipeline for {name}"))
-            .process(input, &RenderConfig::default()),
+            .render(input, &RenderConfig::default(), &mut Diagnostics::default()),
     }
     .unwrap_or_else(|error| panic!("{name}: {error}\n{input}"))
 }

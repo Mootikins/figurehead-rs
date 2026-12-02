@@ -3,12 +3,12 @@
 //! Examples taken from mermaid docs (packages/mermaid/src/docs/syntax/xyChart.md)
 //! and the upstream jison grammar.
 
-use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
+use figurehead::core::{CharacterSet, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::xychart::XyChartPipeline;
 
 fn render(input: &str) -> String {
     XyChartPipeline
-        .process(input, &RenderConfig::default())
+        .render(input, &RenderConfig::default(), &mut Diagnostics::default())
         .expect("xychart should render")
 }
 
@@ -18,7 +18,7 @@ fn render_ascii(input: &str) -> String {
         ..Default::default()
     };
     XyChartPipeline
-        .process(input, &config)
+        .render(input, &config, &mut Diagnostics::default())
         .expect("xychart should render in ascii")
 }
 
@@ -220,14 +220,22 @@ fn equal_values_do_not_crash() {
 #[test]
 fn invalid_statement_is_an_error() {
     let config = RenderConfig::default();
-    let result = XyChartPipeline.process("xychart\n    this is not valid\n", &config);
+    let result = XyChartPipeline.render(
+        "xychart\n    this is not valid\n",
+        &config,
+        &mut Diagnostics::default(),
+    );
     assert!(result.is_err());
 }
 
 #[test]
 fn no_data_is_an_error() {
     let config = RenderConfig::default();
-    let result = XyChartPipeline.process("xychart\n    title \"Empty\"\n", &config);
+    let result = XyChartPipeline.render(
+        "xychart\n    title \"Empty\"\n",
+        &config,
+        &mut Diagnostics::default(),
+    );
     assert!(result.is_err());
 }
 

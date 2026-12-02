@@ -8,9 +8,10 @@
 use super::database::{ArrowDir, ArrowHead, BlockDiagram, BlockShape};
 use super::layout::{BlockLayout, PlacedBlock};
 use crate::core::{
-    text_cells, wrap_label, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect, RenderConfig,
+    skip, text_cells, wrap_label, AsciiCanvas, BoxChars, CharacterSet, Diagnostics, LineChars,
+    Rect, RenderConfig,
 };
-use tracing::{debug, span, warn, Level};
+use tracing::{debug, span, Level};
 
 /// Maximum label width before wrapping (matches the layout module)
 const MAX_LABEL_WIDTH: usize = 26;
@@ -29,7 +30,12 @@ impl BlockRenderer {
     }
 
     /// Render the laid-out diagram to a string
-    pub fn render(&self, diagram: &BlockDiagram, layout: &BlockLayout) -> String {
+    pub fn render(
+        &self,
+        diagram: &BlockDiagram,
+        layout: &BlockLayout,
+        diagnostics: &mut Diagnostics,
+    ) -> String {
         let render_span = span!(
             Level::INFO,
             "render_block",
@@ -43,7 +49,7 @@ impl BlockRenderer {
             self.draw_block(&mut canvas, diagram, placed);
         }
         for edge in &diagram.edges {
-            self.draw_edge(&mut canvas, layout, edge);
+            self.draw_edge(&mut canvas, layout, edge, diagnostics);
         }
         debug!("Block rendering completed");
         canvas.to_string()
@@ -282,12 +288,19 @@ impl BlockRenderer {
         canvas: &mut AsciiCanvas,
         layout: &BlockLayout,
         edge: &super::database::BlockEdge,
+        diagnostics: &mut Diagnostics,
     ) {
         let (Some(&from), Some(&to)) = (
             layout.rect_by_id.get(&edge.from),
             layout.rect_by_id.get(&edge.to),
         ) else {
-            warn!(skipped = true, from = %edge.from, to = %edge.to, "Skipping edge with unknown endpoint");
+            let text = format!("{} -> {}", edge.from, edge.to);
+            skip!(
+                diagnostics,
+                None,
+                text,
+                "Skipping edge with unknown endpoint"
+            );
             return;
         };
         let lines = LineChars::new(self.style);
@@ -494,13 +507,15 @@ mod tests {
     use crate::plugins::block::parser::BlockParser;
 
     fn render(input: &str, style: CharacterSet) -> String {
-        let d = BlockParser::new().parse(input).unwrap();
+        let d = BlockParser::new()
+            .parse(input, &mut Diagnostics::default())
+            .unwrap();
         let l = BlockLayoutEngine::new().layout(&d);
         BlockRenderer::new(RenderConfig {
             style,
             ..Default::default()
         })
-        .render(&d, &l)
+        .render(&d, &l, &mut Diagnostics::default())
     }
 
     #[test]

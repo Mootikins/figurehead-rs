@@ -20,7 +20,7 @@ pub use layout::{
 pub use parser::{RequirementParser, Statement};
 pub use renderer::RequirementRenderer;
 
-use crate::core::{first_word, DiagramPipeline, RenderConfig};
+use crate::core::{first_word, Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 use tracing::{debug, info};
 
@@ -49,7 +49,12 @@ impl DiagramPipeline for RequirementPipeline {
         }
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let statements = RequirementParser::new().parse_diagram(input)?;
 
         let mut database = RequirementDatabase::new();
@@ -104,7 +109,11 @@ mod tests {
         let pipeline = RequirementPipeline;
         let input = "requirementDiagram\n\nrequirement test_req {\nid: 1\ntext: the test text.\nrisk: high\nverifymethod: test\n}\n\nelement test_entity {\ntype: simulation\n}\n\ntest_entity - satisfies -> test_req\n";
         let output = pipeline
-            .process(input, &config(CharacterSet::Unicode))
+            .render(
+                input,
+                &config(CharacterSet::Unicode),
+                &mut Diagnostics::default(),
+            )
             .unwrap();
         assert!(output.contains("test_req"));
         assert!(output.contains("test_entity"));
@@ -115,7 +124,11 @@ mod tests {
     fn test_empty_diagram_renders_empty() {
         let pipeline = RequirementPipeline;
         let output = pipeline
-            .process("requirementDiagram\n", &config(CharacterSet::Unicode))
+            .render(
+                "requirementDiagram\n",
+                &config(CharacterSet::Unicode),
+                &mut Diagnostics::default(),
+            )
             .unwrap();
         assert_eq!(output, "");
     }
@@ -124,9 +137,10 @@ mod tests {
     fn test_invalid_input_errors() {
         let pipeline = RequirementPipeline;
         assert!(pipeline
-            .process(
+            .render(
                 "requirementDiagram\n???not valid???\n",
-                &config(CharacterSet::Unicode)
+                &config(CharacterSet::Unicode),
+                &mut Diagnostics::default()
             )
             .is_err());
     }

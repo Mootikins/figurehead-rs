@@ -5,7 +5,7 @@
 //! accTitle/accDescr (graceful ignore), comments, blank lines,
 //! indentation, CRLF line endings, and YAML frontmatter tolerance.
 
-use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
+use figurehead::core::{CharacterSet, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::journey::JourneyPipeline;
 
 /// Doc example from mermaid/packages/mermaid/src/docs/syntax/userJourney.md
@@ -22,7 +22,7 @@ const DOC_EXAMPLE: &str = "journey
 
 fn process(input: &str) -> String {
     JourneyPipeline
-        .process(input, &RenderConfig::default())
+        .render(input, &RenderConfig::default(), &mut Diagnostics::default())
         .unwrap()
 }
 
@@ -31,7 +31,9 @@ fn process_ascii(input: &str) -> String {
         style: CharacterSet::Ascii,
         ..Default::default()
     };
-    JourneyPipeline.process(input, &config).unwrap()
+    JourneyPipeline
+        .render(input, &config, &mut Diagnostics::default())
+        .unwrap()
 }
 
 #[test]

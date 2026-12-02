@@ -14,7 +14,7 @@ pub use database::{Excludes, GanttDatabase, Task, TaskTags, WeekendStart};
 pub use parser::{GanttError, GanttParser};
 pub use renderer::GanttRenderer;
 
-use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig};
+use crate::core::{first_word, header_confidence, Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 
 /// Pipeline for the `gantt` diagram type
@@ -37,7 +37,12 @@ impl DiagramPipeline for GanttPipeline {
         header_confidence(&first_word(input).to_ascii_lowercase(), self.headers())
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let database = GanttParser::new().parse(input)?;
         Ok(GanttRenderer::new(*config).render(&database))
     }
@@ -59,9 +64,10 @@ mod tests {
     #[test]
     fn process_full_pipeline() {
         let out = GanttPipeline
-            .process(
+            .render(
                 "gantt\n title T\n dateFormat YYYY-MM-DD\n a :2014-01-01, 3d",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.contains('░'));
@@ -71,16 +77,21 @@ mod tests {
     #[test]
     fn process_reports_errors() {
         assert!(GanttPipeline
-            .process("pie\n \"a\": 1", &RenderConfig::default())
+            .render(
+                "pie\n \"a\": 1",
+                &RenderConfig::default(),
+                &mut Diagnostics::default()
+            )
             .is_err());
     }
 
     #[test]
     fn process_config_only_renders_empty_chart() {
         let out = GanttPipeline
-            .process(
+            .render(
                 "gantt\n  tickInterval 1week\n  weekday monday\n",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.is_empty());

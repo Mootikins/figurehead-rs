@@ -1,0 +1,102 @@
+//! The parts of the input that a pipeline skips
+//!
+//! A pipeline does not stop at each statement that it cannot use. It skips the
+//! statement and records a [`Diagnostic`] in a [`Diagnostics`] list. The caller
+//! owns the list, thus it keeps the skips that came before an error.
+//! `figurehead validate` and the WASM function `render_diagram_json` read it.
+
+use std::fmt;
+
+/// One part of the input that a pipeline skipped
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// The line number in the input (from 1), if the pipeline knows it
+    pub line: Option<usize>,
+    /// The skipped text. It can be empty.
+    pub text: String,
+    /// Why the pipeline skipped the text
+    pub reason: String,
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(line) = self.line {
+            write!(f, "Line {line}: ")?;
+        }
+        if !self.text.is_empty() {
+            write!(f, "'{}': ", self.text)?;
+        }
+        f.write_str(&self.reason)
+    }
+}
+
+/// The skips of one pipeline run, in the order that they occurred
+///
+/// # Example
+/// ```
+/// use figurehead::core::Diagnostics;
+/// use figurehead::plugins::Orchestrator;
+///
+/// let mut diagnostics = Diagnostics::default();
+/// let output = Orchestrator::with_all_plugins()
+///     .process_with("classDiagram\nclass A\n@@@ x\n", &mut diagnostics)
+///     .unwrap();
+/// assert!(output.contains('A'));
+/// assert_eq!(diagnostics.items().len(), 1);
+/// assert_eq!(diagnostics.items()[0].text, "@@@ x");
+/// ```
+#[derive(Debug, Default)]
+pub struct Diagnostics {
+    items: Vec<Diagnostic>,
+}
+
+impl Diagnostics {
+    /// The skips, in the order that they occurred
+    pub fn items(&self) -> &[Diagnostic] {
+        &self.items
+    }
+
+    /// Add a skip. Use the `skip!` macro, which also writes the log event.
+    pub(crate) fn push(&mut self, diagnostic: Diagnostic) {
+        self.items.push(diagnostic);
+    }
+}
+
+/// Record a skipped part of the input, and write one `warn!` event for it.
+///
+/// `skip!(diagnostics, line, text, reason)`: `line` is an `Option<usize>`,
+/// `text` and `reason` are `Display` values. The event has the field
+/// `skipped = true` and the module of the caller as its target, thus a log
+/// filter for a plugin module also shows its skips.
+macro_rules! skip {
+    ($diagnostics:expr, $line:expr, $text:expr, $reason:expr $(,)?) => {{
+        let diagnostic = $crate::core::Diagnostic {
+            line: $line,
+            text: ::std::string::ToString::to_string(&$text),
+            reason: ::std::string::ToString::to_string(&$reason),
+        };
+        ::tracing::warn!(
+            skipped = true,
+            line = diagnostic.line,
+            statement = %diagnostic.text,
+            "{}",
+            diagnostic.reason
+        );
+        $diagnostics.push(diagnostic);
+    }};
+}
+pub(crate) use skip;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_shows_the_known_parts() {
+        let mut diagnostics = Diagnostics::default();
+        skip!(diagnostics, Some(3), "a b", "bad statement");
+        skip!(diagnostics, None, "", "stray '}'");
+        let text: Vec<String> = diagnostics.items().iter().map(|d| d.to_string()).collect();
+        assert_eq!(text, ["Line 3: 'a b': bad statement", "stray '}'"]);
+    }
+}

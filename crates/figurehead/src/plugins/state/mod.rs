@@ -25,7 +25,7 @@ pub use layout::{Orientation, StateLayoutAlgorithm, StateLayoutResult};
 pub use parser::StateParser;
 pub use renderer::StateRenderer;
 
-use crate::core::{Detector, DiagramPipeline, Parser, RenderConfig};
+use crate::core::{Detector, Diagnostics, DiagramPipeline, Parser, RenderConfig};
 use anyhow::Result;
 
 /// Pipeline for the state diagram type
@@ -48,9 +48,14 @@ impl DiagramPipeline for StatePipeline {
         StateDetector::new().confidence(input)
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let mut database = StateDatabase::new();
-        StateParser::new().parse(input, &mut database)?;
+        StateParser::new().parse_with(input, &mut database, diagnostics)?;
         StateRenderer::with_style(config.style).render(&database)
     }
 }

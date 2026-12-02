@@ -16,7 +16,7 @@ pub use layout::{ErLayoutAlgorithm, ErLayoutResult, PlacedEdge, PlacedEntity};
 pub use parser::{ErParser, ParsedEntity, Statement};
 pub use renderer::ErRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig, Source};
+use crate::core::{Diagnostics, DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
 use tracing::{debug, info};
 
@@ -36,11 +36,16 @@ impl DiagramPipeline for ErPipeline {
         &["erDiagram"]
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let body = diagram_body(input);
         debug!(body_len = body.len(), "preprocessed er input");
 
-        let statements = ErParser::new().parse_body(&body)?;
+        let statements = ErParser::new().parse_body(&body, diagnostics)?;
         let db = build_database(statements);
         if db.entities().is_empty() {
             anyhow::bail!("er diagram contains no entities");
@@ -99,7 +104,9 @@ mod tests {
     use crate::core::CharacterSet;
 
     fn process(input: &str) -> String {
-        ErPipeline.process(input, &RenderConfig::default()).unwrap()
+        ErPipeline
+            .render(input, &RenderConfig::default(), &mut Diagnostics::default())
+            .unwrap()
     }
 
     #[test]
@@ -143,7 +150,11 @@ mod tests {
             ..Default::default()
         };
         let out = ErPipeline
-            .process("erDiagram\n  A ||--o{ B : has", &config)
+            .render(
+                "erDiagram\n  A ||--o{ B : has",
+                &config,
+                &mut Diagnostics::default(),
+            )
             .unwrap();
         assert!(!out.contains('┌'));
         assert!(out.contains('+'));
@@ -152,7 +163,11 @@ mod tests {
     #[test]
     fn test_process_empty_fails() {
         assert!(ErPipeline
-            .process("erDiagram\n", &RenderConfig::default())
+            .render(
+                "erDiagram\n",
+                &RenderConfig::default(),
+                &mut Diagnostics::default()
+            )
             .is_err());
     }
 

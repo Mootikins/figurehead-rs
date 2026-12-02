@@ -7,7 +7,7 @@
 //! display width: flowchart, sequence, class, er and mindmap.
 
 use figurehead::plugins::state::StatePipeline;
-use figurehead::DiagramPipeline;
+use figurehead::{Diagnostics, DiagramPipeline};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Display columns (terminal columns, not char indices) at which any of
@@ -690,7 +690,9 @@ fn no_raw_control_or_direction_character_reaches_the_output() {
     // `render` removes the frontmatter, so use the state pipeline directly
     for body in ["", "\n a --> b"] {
         let source = format!("---\ntitle: {text}\n---\nstateDiagram-v2{body}");
-        let output = without_warnings(|| StatePipeline.process(&source, &Default::default()));
+        let output = without_warnings(|| {
+            StatePipeline.render(&source, &Default::default(), &mut Diagnostics::default())
+        });
         check("state", &output.unwrap());
     }
 }

@@ -8,10 +8,9 @@
 
 use super::database::{Classifier, HeadKind, LineStyle, RelationshipKind, Visibility};
 use crate::core::chumsky_utils::inline_whitespace;
-use crate::core::Source;
+use crate::core::{skip, Diagnostics, Source};
 use anyhow::{anyhow, Result};
 use chumsky::prelude::*;
-use tracing::warn;
 
 /// AST types for class diagram parsing
 
@@ -83,7 +82,11 @@ impl ChumskyClassParser {
     }
 
     /// Parse a complete class diagram
-    pub fn parse_diagram(&self, input: &str) -> Result<Vec<Statement>> {
+    pub fn parse_diagram(
+        &self,
+        input: &str,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Vec<Statement>> {
         let lines = Self::logical_lines(input);
 
         // Strip the diagram header if present (classDiagram / classDiagram-v2)
@@ -105,18 +108,25 @@ impl ChumskyClassParser {
             }
         }
 
-        let statements_text = Self::assemble_statements(&lines);
+        Ok(Self::dispatch_all(&lines, diagnostics))
+    }
+
+    /// Parse the statements of these lines. Skip each statement that is not valid.
+    fn dispatch_all(lines: &[String], diagnostics: &mut Diagnostics) -> Vec<Statement> {
         let mut statements = Vec::new();
-        for text in &statements_text {
-            match Self::dispatch_statement(text) {
+        for text in Self::assemble_statements(lines) {
+            match Self::dispatch_statement(&text, diagnostics) {
                 Ok(Statement::Ignored) => {}
                 Ok(st) => statements.push(st),
-                Err(e) => {
-                    warn!(skipped = true, statement = %text, error = %e, "Skipping unparseable class diagram statement");
-                }
+                Err(e) => skip!(
+                    diagnostics,
+                    None,
+                    text,
+                    format!("Skipping unparseable class diagram statement: {e}")
+                ),
             }
         }
-        Ok(statements)
+        statements
     }
 
     /// Parse a single statement
@@ -126,7 +136,7 @@ impl ChumskyClassParser {
         let first = statements
             .first()
             .ok_or_else(|| anyhow!("No statement found"))?;
-        Self::dispatch_statement(first)
+        Self::dispatch_statement(first, &mut Diagnostics::default())
     }
 
     // =========================================================================
@@ -184,14 +194,14 @@ impl ChumskyClassParser {
             }
     }
 
-    fn dispatch_statement(text: &str) -> Result<Statement> {
+    fn dispatch_statement(text: &str, diagnostics: &mut Diagnostics) -> Result<Statement> {
         let t = text.trim();
 
         if Self::starts_with_word(t, "class") {
             return Self::parse_class_text(t).map(Statement::Class);
         }
         if Self::starts_with_word(t, "namespace") {
-            return Self::parse_namespace_text(t);
+            return Self::parse_namespace_text(t, diagnostics);
         }
         if Self::starts_with_word(t, "direction") {
             let dir = t["direction".len()..].trim();
@@ -243,7 +253,7 @@ impl ChumskyClassParser {
             }
         }
 
-        Err(anyhow!("Unrecognized class diagram statement: {}", t))
+        Err(anyhow!("Unrecognized class diagram statement"))
     }
 
     // =========================================================================
@@ -444,7 +454,7 @@ impl ChumskyClassParser {
     }
 
     /// Parse a `namespace Name { ... }` statement
-    fn parse_namespace_text(text: &str) -> Result<Statement> {
+    fn parse_namespace_text(text: &str, diagnostics: &mut Diagnostics) -> Result<Statement> {
         let open = text
             .find('{')
             .ok_or_else(|| anyhow!("namespace without body: {}", text))?;
@@ -466,21 +476,9 @@ impl ChumskyClassParser {
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
             .collect();
-        let inner_statements = Self::assemble_statements(&lines);
-        let mut statements = Vec::new();
-        for inner in &inner_statements {
-            match Self::dispatch_statement(inner) {
-                Ok(Statement::Ignored) => {}
-                Ok(st) => statements.push(st),
-                Err(e) => {
-                    warn!(skipped = true, statement = %inner, error = %e, "Skipping unparseable namespace statement");
-                }
-            }
-        }
-
         Ok(Statement::Namespace {
             name: name.to_string(),
-            statements,
+            statements: Self::dispatch_all(&lines, diagnostics),
         })
     }
 
@@ -1091,7 +1089,9 @@ mod tests {
         let parser = ChumskyClassParser::new();
         let input =
             "classDiagram\n%% this is a comment\n\nclass Shape\n%%{init: {'theme':'dark'}}%%\n";
-        let result = parser.parse_diagram(input).unwrap();
+        let result = parser
+            .parse_diagram(input, &mut Diagnostics::default())
+            .unwrap();
         assert_eq!(result.len(), 1);
     }
 
@@ -1099,7 +1099,9 @@ mod tests {
     fn test_parse_frontmatter_tolerated() {
         let parser = ChumskyClassParser::new();
         let input = "---\ntitle: Animal example\n---\nclassDiagram\nclass Animal";
-        let result = parser.parse_diagram(input).unwrap();
+        let result = parser
+            .parse_diagram(input, &mut Diagnostics::default())
+            .unwrap();
         assert_eq!(result.len(), 1);
     }
 
@@ -1107,7 +1109,9 @@ mod tests {
     fn test_parse_crlf_line_endings() {
         let parser = ChumskyClassParser::new();
         let input = "classDiagram\r\nclass Animal\r\nAnimal <|-- Dog\r\n";
-        let result = parser.parse_diagram(input).unwrap();
+        let result = parser
+            .parse_diagram(input, &mut Diagnostics::default())
+            .unwrap();
         assert_eq!(result.len(), 2);
     }
 
@@ -1115,7 +1119,9 @@ mod tests {
     fn test_parse_classdiagram_v2_header() {
         let parser = ChumskyClassParser::new();
         let input = "classDiagram-v2\n  class Animal";
-        let result = parser.parse_diagram(input).unwrap();
+        let result = parser
+            .parse_diagram(input, &mut Diagnostics::default())
+            .unwrap();
         assert_eq!(result.len(), 1);
     }
 
@@ -1128,7 +1134,9 @@ mod tests {
             }
             Animal <|-- Dog"#;
 
-        let result = parser.parse_diagram(input).unwrap();
+        let result = parser
+            .parse_diagram(input, &mut Diagnostics::default())
+            .unwrap();
         assert_eq!(result.len(), 2);
     }
 
@@ -1142,7 +1150,7 @@ mod tests {
 
         // Second test: with header, single relationship
         let input2 = "classDiagram\nPerson *-- Heart";
-        let result2 = parser.parse_diagram(input2);
+        let result2 = parser.parse_diagram(input2, &mut Diagnostics::default());
         assert!(
             result2.is_ok(),
             "With header single relationship failed: {:?}",
@@ -1153,7 +1161,7 @@ mod tests {
         let input3 = r#"classDiagram
     Person *-- Heart
     Person *-- Brain"#;
-        let result3 = parser.parse_diagram(input3);
+        let result3 = parser.parse_diagram(input3, &mut Diagnostics::default());
         assert!(result3.is_ok(), "Full test failed: {:?}", result3);
         assert_eq!(result3.unwrap().len(), 2);
     }

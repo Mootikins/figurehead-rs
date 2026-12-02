@@ -25,7 +25,9 @@ pub use renderer::PieRenderer;
 // Other plugins with the same inline comment rule also use this.
 pub(crate) use parser::content_lines;
 
-use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig, Source};
+use crate::core::{
+    first_word, header_confidence, Diagnostics, DiagramPipeline, RenderConfig, Source,
+};
 use anyhow::Result;
 
 /// Pipeline for the `pie` diagram type
@@ -48,7 +50,12 @@ impl DiagramPipeline for PiePipeline {
         header_confidence(&first_content_word(input), self.headers())
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let chart = PieParser::new().parse(input)?;
         Ok(PieRenderer::new(*config).render(&chart))
     }
@@ -85,9 +92,10 @@ mod tests {
     #[test]
     fn full_pipeline() {
         let out = PiePipeline
-            .process(
+            .render(
                 "pie title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85\n",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.contains("Pets"));

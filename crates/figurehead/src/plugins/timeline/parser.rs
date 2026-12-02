@@ -14,9 +14,11 @@
 //! `%%`/`#` comments, blank lines, `\r\n` endings, leading indentation and a
 //! YAML frontmatter block are all tolerated.
 
-use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source, SourceLine};
+use crate::core::{
+    skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source, SourceLine,
+};
 use anyhow::Result;
-use tracing::{debug, span, trace, warn, Level};
+use tracing::{debug, span, trace, Level};
 
 /// A parsed timeline diagram
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -101,7 +103,7 @@ impl TimelineParser {
     }
 
     /// Parse timeline markup into a [`TimelineDiagram`]
-    pub fn parse(&self, input: &str) -> Result<TimelineDiagram> {
+    pub fn parse(&self, input: &str, diagnostics: &mut Diagnostics) -> Result<TimelineDiagram> {
         let parse_span = span!(Level::INFO, "parse_timeline", input_len = input.len());
         let _enter = parse_span.enter();
         trace!("Starting timeline parsing");
@@ -163,12 +165,12 @@ impl TimelineParser {
                         trace!(count = events.len(), "Appending continuation events");
                         period.events.extend(events);
                     }
-                    None => {
-                        warn!(
-                            skipped = true,
-                            "Continuation line with no preceding period; ignoring"
-                        );
-                    }
+                    None => skip!(
+                        diagnostics,
+                        Some(line.number),
+                        trimmed,
+                        "Continuation line with no preceding period; ignoring"
+                    ),
                 }
                 continue;
             }
@@ -209,7 +211,9 @@ mod tests {
     use super::*;
 
     fn parse(input: &str) -> TimelineDiagram {
-        TimelineParser::new().parse(input).unwrap()
+        TimelineParser::new()
+            .parse(input, &mut Diagnostics::default())
+            .unwrap()
     }
 
     #[test]
@@ -262,8 +266,12 @@ mod tests {
 
     #[test]
     fn test_missing_header_is_error() {
-        assert!(TimelineParser::new().parse("pie\n a: 1\n").is_err());
-        assert!(TimelineParser::new().parse("").is_err());
+        assert!(TimelineParser::new()
+            .parse("pie\n a: 1\n", &mut Diagnostics::default())
+            .is_err());
+        assert!(TimelineParser::new()
+            .parse("", &mut Diagnostics::default())
+            .is_err());
     }
 
     #[test]

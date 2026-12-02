@@ -68,7 +68,12 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
            &["newtype"]
        }
 
-       fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+       fn render(
+           &self,
+           input: &str,
+           config: &RenderConfig,
+           diagnostics: &mut Diagnostics,
+       ) -> Result<String> {
            // parse, lay out and render
        }
    }
@@ -77,7 +82,10 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
    The older core traits (`Detector`, `Database`...) are not necessary.
 
 2. **Register it**: add a `pub mod` line and an entry in `default_pipelines()` in `src/plugins/mod.rs`
-3. **Parser**: read the text through `core::Source`. Use chumsky for the grammar
+3. **Parser**: read the text through `core::Source`. Use chumsky for the grammar.
+   To skip a part of the input that is not valid, call `skip!(diagnostics, line, text, reason)`.
+   The macro records a `Diagnostic` and writes one `warn!` event with `skipped = true`.
+   `figurehead validate` fails for each skip. Do not write `skipped = true` yourself
 4. **Renderer**: draw on `AsciiCanvas`. Use `Rect` and `draw_frame` for boxes, and `text_cells` for text width
 5. **Tests**: add the headers to the detection tests, a `newtype_parity.rs` file, and a diagram in `samples/`
    with its snapshots (`UPDATE_FIXTURES=1 cargo test`)

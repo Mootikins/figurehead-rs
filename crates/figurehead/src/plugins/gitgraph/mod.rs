@@ -25,7 +25,7 @@ pub use layout::{GitGraphLayoutAlgorithm, GitGraphLayoutResult};
 pub use parser::GitGraphParser;
 pub use renderer::GitGraphRenderer;
 
-use crate::core::{Detector, DiagramPipeline, Parser, RenderConfig, Renderer};
+use crate::core::{Detector, Diagnostics, DiagramPipeline, Parser, RenderConfig, Renderer};
 use anyhow::Result;
 
 /// Pipeline for the git graph type
@@ -48,9 +48,14 @@ impl DiagramPipeline for GitGraphPipeline {
         GitGraphDetector::new().confidence(input)
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let mut database = GitGraphDatabase::new();
-        GitGraphParser::new().parse(input, &mut database)?;
+        GitGraphParser::new().parse_with(input, &mut database, diagnostics)?;
         GitGraphRenderer::with_style(config.style).render(&database)
     }
 }

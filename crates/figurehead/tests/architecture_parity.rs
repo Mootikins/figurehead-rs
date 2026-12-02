@@ -4,12 +4,12 @@
 //! (packages/mermaid/src/docs/syntax/architecture.md) through the full
 //! DiagramPipeline (parse → layout → render).
 
-use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
+use figurehead::core::{CharacterSet, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::architecture::ArchitecturePipeline;
 
 fn render(input: &str) -> String {
     ArchitecturePipeline
-        .process(input, &RenderConfig::default())
+        .render(input, &RenderConfig::default(), &mut Diagnostics::default())
         .unwrap_or_else(|e| panic!("failed to render:\n{}\nerror: {}", input, e))
 }
 
@@ -19,7 +19,7 @@ fn render_with_style(input: &str, style: CharacterSet) -> String {
         ..Default::default()
     };
     ArchitecturePipeline
-        .process(input, &config)
+        .render(input, &config, &mut Diagnostics::default())
         .unwrap_or_else(|e| panic!("failed to render:\n{}\nerror: {}", input, e))
 }
 
@@ -278,7 +278,11 @@ fn edge_to_undeclared_service_is_skipped_not_fatal() {
 #[test]
 fn empty_diagram_fails_gracefully() {
     assert!(ArchitecturePipeline
-        .process("architecture-beta\n", &RenderConfig::default())
+        .render(
+            "architecture-beta\n",
+            &RenderConfig::default(),
+            &mut Diagnostics::default()
+        )
         .is_err());
 }
 

@@ -4,7 +4,7 @@
 //! examples from the mermaid documentation
 //! (mermaid/packages/mermaid/src/docs/syntax/requirementDiagram.md).
 
-use figurehead::core::{CharacterSet, DiagramPipeline, DiamondStyle, RenderConfig};
+use figurehead::core::{CharacterSet, Diagnostics, DiagramPipeline, DiamondStyle, RenderConfig};
 use figurehead::plugins::requirement::RequirementPipeline;
 
 fn render(input: &str) -> String {
@@ -13,7 +13,11 @@ fn render(input: &str) -> String {
 
 fn render_with(input: &str, style: CharacterSet) -> String {
     RequirementPipeline
-        .process(input, &RenderConfig::new(style, DiamondStyle::default()))
+        .render(
+            input,
+            &RenderConfig::new(style, DiamondStyle::default()),
+            &mut Diagnostics::default(),
+        )
         .unwrap()
 }
 

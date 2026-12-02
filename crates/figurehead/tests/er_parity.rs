@@ -4,12 +4,12 @@
 //! (packages/mermaid/src/docs/syntax/entityRelationshipDiagram.md) through
 //! the full DiagramPipeline (parse → layout → render).
 
-use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
+use figurehead::core::{CharacterSet, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::er::ErPipeline;
 
 fn render(input: &str) -> String {
     ErPipeline
-        .process(input, &RenderConfig::default())
+        .render(input, &RenderConfig::default(), &mut Diagnostics::default())
         .unwrap_or_else(|e| panic!("failed to render:\n{}\nerror: {}", input, e))
 }
 
@@ -19,7 +19,7 @@ fn render_with_style(input: &str, style: CharacterSet) -> String {
         ..Default::default()
     };
     ErPipeline
-        .process(input, &config)
+        .render(input, &config, &mut Diagnostics::default())
         .unwrap_or_else(|e| panic!("failed to render:\n{}\nerror: {}", input, e))
 }
 
@@ -415,7 +415,11 @@ fn quoted_entity_names_with_spaces_in_relationships() {
 #[test]
 fn empty_diagram_errors() {
     assert!(ErPipeline
-        .process("erDiagram\n", &RenderConfig::default())
+        .render(
+            "erDiagram\n",
+            &RenderConfig::default(),
+            &mut Diagnostics::default()
+        )
         .is_err());
 }
 

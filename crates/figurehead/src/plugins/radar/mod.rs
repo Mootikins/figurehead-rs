@@ -25,7 +25,7 @@ pub use database::{RadarAxis, RadarChart, RadarCurve};
 pub use parser::RadarParser;
 pub use renderer::RadarRenderer;
 
-use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
+use crate::core::{header_confidence, Diagnostics, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
 
@@ -50,7 +50,12 @@ impl DiagramPipeline for RadarPipeline {
         header_confidence(word.trim_end_matches(':'), self.headers())
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let chart = RadarParser::new().parse(input)?;
         Ok(RadarRenderer::new(*config).render(&chart))
     }
@@ -77,9 +82,9 @@ mod tests {
     #[test]
     fn full_pipeline() {
         let out = RadarPipeline
-            .process(
+            .render(
                 "radar-beta\n  title Grades\n  axis m[\"Math\"], s[\"Science\"]\n  curve a[\"Alice\"]{85, 90}\n  max 100\n",
-                &RenderConfig::default(),
+                &RenderConfig::default(), &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.contains("Grades"));

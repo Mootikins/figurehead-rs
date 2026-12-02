@@ -4,9 +4,8 @@
 
 use super::chumsky_parser::{ChumskyClassParser, ParsedMember, Statement};
 use super::database::{ClassDatabase, ClassDirection, Member, Note, Relationship};
-use crate::core::{split_breaks, Parser};
+use crate::core::{skip, split_breaks, Diagnostics, Parser};
 use anyhow::Result;
-use tracing::warn;
 
 /// Class diagram parser using chumsky
 pub struct ClassParser {
@@ -44,6 +43,7 @@ impl ClassParser {
         statements: Vec<Statement>,
         database: &mut ClassDatabase,
         namespace: Option<&str>,
+        diagnostics: &mut Diagnostics,
     ) -> Result<()> {
         for statement in statements {
             match statement {
@@ -105,11 +105,11 @@ impl ClassParser {
                 }
                 Statement::Direction(dir) => match ClassDirection::parse(&dir) {
                     Some(direction) => database.set_direction(direction),
-                    None => warn!(skipped = true, direction = %dir, "Ignoring unknown direction"),
+                    None => skip!(diagnostics, None, dir, "Ignoring unknown direction"),
                 },
                 Statement::Namespace { name, statements } => {
                     database.ensure_namespace(&name);
-                    Self::apply_statements(statements, database, Some(&name))?;
+                    Self::apply_statements(statements, database, Some(&name), diagnostics)?;
                 }
                 Statement::Ignored => {}
             }
@@ -125,9 +125,14 @@ impl Default for ClassParser {
 }
 
 impl Parser<ClassDatabase> for ClassParser {
-    fn parse(&self, input: &str, database: &mut ClassDatabase) -> Result<()> {
-        let statements = self.chumsky.parse_diagram(input)?;
-        Self::apply_statements(statements, database, None)
+    fn parse_with(
+        &self,
+        input: &str,
+        database: &mut ClassDatabase,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<()> {
+        let statements = self.chumsky.parse_diagram(input, diagnostics)?;
+        Self::apply_statements(statements, database, None, diagnostics)
     }
 
     fn name(&self) -> &'static str {

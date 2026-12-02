@@ -5,12 +5,12 @@
 //! DiagramPipeline (parse → layout → render), covering all five C4 chart
 //! variants: C4Context, C4Container, C4Component, C4Dynamic, C4Deployment.
 
-use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
+use figurehead::core::{CharacterSet, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::c4::C4Pipeline;
 
 fn render(input: &str) -> String {
     C4Pipeline
-        .process(input, &RenderConfig::default())
+        .render(input, &RenderConfig::default(), &mut Diagnostics::default())
         .unwrap_or_else(|e| panic!("failed to render:\n{}\nerror: {}", input, e))
 }
 
@@ -20,7 +20,7 @@ fn render_with_style(input: &str, style: CharacterSet) -> String {
         ..Default::default()
     };
     C4Pipeline
-        .process(input, &config)
+        .render(input, &config, &mut Diagnostics::default())
         .unwrap_or_else(|e| panic!("failed to render:\n{}\nerror: {}", input, e))
 }
 

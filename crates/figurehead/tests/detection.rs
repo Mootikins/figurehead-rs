@@ -1,6 +1,6 @@
 //! The diagram type that each header and each text without a header selects
 
-use figurehead::core::{Detector, DiagramPipeline, RenderConfig};
+use figurehead::core::{Detector, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::flowchart::FlowchartDetector;
 use figurehead::plugins::Orchestrator;
 
@@ -202,7 +202,12 @@ impl DiagramPipeline for CustomPipeline {
         }
     }
 
-    fn process(&self, input: &str, _config: &RenderConfig) -> anyhow::Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        _config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> anyhow::Result<String> {
         Ok(input.to_uppercase())
     }
 }

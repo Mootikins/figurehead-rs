@@ -9,9 +9,9 @@ use super::database::{
     ArrowType, BlockKind, Message, Note, NotePosition, Participant, ParticipantBox,
     ParticipantKind, SequenceDatabase, SequenceItem,
 };
-use crate::core::{decode_entities, split_breaks, Parser, Source};
+use crate::core::{decode_entities, skip, split_breaks, Diagnostics, Parser, Source};
 use anyhow::Result;
-use tracing::{debug, span, trace, warn, Level};
+use tracing::{debug, span, trace, Level};
 
 /// Constructor for an [`ArrowType`]
 type ArrowCtor = fn() -> ArrowType;
@@ -346,8 +346,10 @@ impl SequenceParser {
     fn handle_statement(
         &self,
         stmt: &str,
+        line_no: usize,
         database: &mut SequenceDatabase,
         state: &mut ParseState,
+        diagnostics: &mut Diagnostics,
     ) -> Result<()> {
         let line = stmt.trim();
         if line.is_empty() || line.starts_with("%%") {
@@ -420,7 +422,12 @@ impl SequenceParser {
                         database.add_item(SequenceItem::Create(id));
                     }
                 } else {
-                    warn!(skipped = true, statement = %line, "Malformed participant declaration");
+                    skip!(
+                        diagnostics,
+                        Some(line_no),
+                        line,
+                        "Malformed participant declaration"
+                    );
                 }
                 return Ok(());
             }
@@ -438,7 +445,7 @@ impl SequenceParser {
             if let Some(note) = Self::parse_note(rest) {
                 database.add_note(note)?;
             } else {
-                warn!(skipped = true, statement = %line, "Malformed note statement");
+                skip!(diagnostics, Some(line_no), line, "Malformed note statement");
             }
             return Ok(());
         }
@@ -514,7 +521,12 @@ impl SequenceParser {
             match state.stack.pop() {
                 Some(Context::Block) => database.add_item(SequenceItem::BlockEnd),
                 Some(Context::Box) => {}
-                None => warn!(skipped = true, "'end' without matching block or box"),
+                None => skip!(
+                    diagnostics,
+                    Some(line_no),
+                    line,
+                    "'end' without matching block or box"
+                ),
             }
             return Ok(());
         }
@@ -547,7 +559,12 @@ impl Default for SequenceParser {
 }
 
 impl Parser<SequenceDatabase> for SequenceParser {
-    fn parse(&self, input: &str, database: &mut SequenceDatabase) -> Result<()> {
+    fn parse_with(
+        &self,
+        input: &str,
+        database: &mut SequenceDatabase,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<()> {
         let parse_span = span!(Level::INFO, "parse_sequence", input_len = input.len());
         let _enter = parse_span.enter();
         trace!("Starting sequence parsing");
@@ -564,7 +581,7 @@ impl Parser<SequenceDatabase> for SequenceParser {
                 continue;
             }
             for stmt in Self::split_statements(trimmed) {
-                self.handle_statement(stmt, database, &mut state)?;
+                self.handle_statement(stmt, line.number, database, &mut state, diagnostics)?;
             }
         }
 

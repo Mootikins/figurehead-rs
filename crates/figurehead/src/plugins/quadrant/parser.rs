@@ -9,7 +9,7 @@
 use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source};
 use anyhow::{anyhow, Result};
 use chumsky::prelude::*;
-use tracing::{debug, span, trace, warn, Level};
+use tracing::{debug, span, trace, Level};
 
 use super::database::{QuadrantDatabase, QuadrantPoint};
 
@@ -147,10 +147,6 @@ impl QuadrantParser {
                 Ok(())
             }
             Err(errors) => {
-                warn!(
-                    skipped = true,
-                    line, "Unrecognized quadrant chart statement"
-                );
                 let detail = errors
                     .first()
                     .map(|e| e.to_string())

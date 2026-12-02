@@ -296,7 +296,9 @@ mod tests {
     use crate::plugins::block::parser::BlockParser;
 
     fn layout(input: &str) -> (BlockDiagram, BlockLayout) {
-        let d = BlockParser::new().parse(input).unwrap();
+        let d = BlockParser::new()
+            .parse(input, &mut crate::core::Diagnostics::default())
+            .unwrap();
         let l = BlockLayoutEngine::new().layout(&d);
         (d, l)
     }

@@ -29,7 +29,7 @@ pub use layout::{BlockLayout, BlockLayoutEngine, PlacedBlock};
 pub use parser::BlockParser;
 pub use renderer::BlockRenderer;
 
-use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
+use crate::core::{header_confidence, Diagnostics, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
 
@@ -53,10 +53,15 @@ impl DiagramPipeline for BlockPipeline {
         header_confidence(&first_content_word(input), self.headers())
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let diagram = BlockParser::new().parse(input)?;
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
+        let diagram = BlockParser::new().parse(input, diagnostics)?;
         let layout = BlockLayoutEngine::new().layout(&diagram);
-        Ok(BlockRenderer::new(*config).render(&diagram, &layout))
+        Ok(BlockRenderer::new(*config).render(&diagram, &layout, diagnostics))
     }
 }
 
@@ -84,7 +89,11 @@ mod tests {
     #[test]
     fn full_pipeline() {
         let out = BlockPipeline
-            .process("block\n  columns 2\n  a b c\n", &RenderConfig::default())
+            .render(
+                "block\n  columns 2\n  a b c\n",
+                &RenderConfig::default(),
+                &mut Diagnostics::default(),
+            )
             .unwrap();
         assert!(out.contains(" a "));
         assert!(out.contains(" c "));
@@ -92,6 +101,8 @@ mod tests {
 
     #[test]
     fn empty_input_is_error() {
-        assert!(BlockPipeline.process("", &RenderConfig::default()).is_err());
+        assert!(BlockPipeline
+            .render("", &RenderConfig::default(), &mut Diagnostics::default())
+            .is_err());
     }
 }

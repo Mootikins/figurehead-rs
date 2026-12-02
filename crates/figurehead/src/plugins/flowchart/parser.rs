@@ -5,30 +5,11 @@
 
 use super::chumsky_parser::{ChumskyFlowchartParser, Edge, NodeRef, Statement, SubgraphHeader};
 use super::FlowchartDatabase;
-use crate::core::{decode_entities, split_breaks, Database, EdgeData, NodeData, Parser, Source};
+use crate::core::{
+    decode_entities, skip, split_breaks, Database, Diagnostics, EdgeData, NodeData, Parser, Source,
+};
 use anyhow::Result;
-use std::cell::RefCell;
-use tracing::{debug, error, info, span, trace, warn, Level};
-
-thread_local! {
-    /// Thread-local storage for collecting parse warnings
-    static PARSE_WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Clear any accumulated warnings
-pub fn clear_warnings() {
-    PARSE_WARNINGS.with(|w| w.borrow_mut().clear());
-}
-
-/// Get all accumulated warnings and clear them
-pub fn take_warnings() -> Vec<String> {
-    PARSE_WARNINGS.with(|w| std::mem::take(&mut *w.borrow_mut()))
-}
-
-/// Add a warning to the collection
-fn add_warning(warning: String) {
-    PARSE_WARNINGS.with(|w| w.borrow_mut().push(warning));
-}
+use tracing::{debug, error, info, span, trace, Level};
 
 const CONNECTORS: [&str; 9] = [
     "-.->", "==>", "===", "-->", "---", "-.-", "--o", "--x", "~~~",
@@ -50,7 +31,12 @@ impl Default for FlowchartParser {
 }
 
 impl Parser<FlowchartDatabase> for FlowchartParser {
-    fn parse(&self, input: &str, database: &mut FlowchartDatabase) -> Result<()> {
+    fn parse_with(
+        &self,
+        input: &str,
+        database: &mut FlowchartDatabase,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<()> {
         let parse_span = span!(Level::INFO, "parse_flowchart", input_len = input.len());
         let _enter = parse_span.enter(); // Enter span to track duration
 
@@ -96,30 +82,21 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
                     }
                 }
                 Err(e) => {
-                    let warning = format!("Skipped invalid statement '{}': {}", statement_text, e);
-                    warn!(skipped = true, error = %e, statement = %statement_text, "Failed to parse statement");
-                    add_warning(warning);
+                    let reason = format!("Failed to parse statement: {e}");
+                    skip!(diagnostics, None, statement_text, reason);
                     skipped_statements.push(statement_text);
                 }
             }
         }
         drop(_statements_enter);
 
-        if !skipped_statements.is_empty() {
-            warn!(
-                skipped_count = skipped_statements.len(),
-                skipped_statements = ?skipped_statements,
-                "Skipped invalid statements"
-            );
-
-            // If we have no valid nodes/edges but had statements to parse, that's an error
-            if valid_count == 0 {
-                error!("No valid statements parsed");
-                return Err(anyhow::anyhow!(
-                    "Parse error: no valid statements found. Invalid syntax: {}",
-                    skipped_statements.join(", ")
-                ));
-            }
+        // If we have no valid nodes/edges but had statements to parse, that's an error
+        if !skipped_statements.is_empty() && valid_count == 0 {
+            error!("No valid statements parsed");
+            return Err(anyhow::anyhow!(
+                "Parse error: no valid statements found. Invalid syntax: {}",
+                skipped_statements.join(", ")
+            ));
         }
 
         // Edges naming a subgraph id connect to the subgraph itself, not to

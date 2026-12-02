@@ -6,7 +6,8 @@
 
 use super::database::{NotePosition, StateDatabase, StateKind, StateNote};
 use crate::core::{
-    preprocess, EdgeData, EdgeType, NodeData, NodeShape, Parser as CoreParser, StyleDefinition,
+    preprocess, skip, Diagnostics, EdgeData, EdgeType, NodeData, NodeShape, Parser as CoreParser,
+    StyleDefinition,
 };
 use anyhow::Result;
 use chumsky::prelude::*;
@@ -384,7 +385,7 @@ impl StateParser {
             _ if line.contains("-->") => self.parse_transition(line),
             _ if line.contains(':') => self.parse_description(line),
             _ if is_valid_ident(line) => Ok(Statement::Bare(line.to_string())),
-            _ => anyhow::bail!("Unrecognized statement: '{}'", line),
+            _ => anyhow::bail!("Unrecognized statement"),
         }
     }
 
@@ -504,7 +505,12 @@ impl StateParser {
 
     /// Parse a slice of lines into the given database (used recursively for
     /// composite state bodies)
-    fn parse_lines(&self, lines: &[&str], database: &mut StateDatabase) -> Result<usize> {
+    fn parse_lines(
+        &self,
+        lines: &[&str],
+        database: &mut StateDatabase,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<usize> {
         let mut applied = 0usize;
         let mut i = 0;
         while i < lines.len() {
@@ -526,8 +532,10 @@ impl StateParser {
             // Concurrency divider outside a composite state has no meaning;
             // consume without corrupting surrounding statements
             if line == "--" {
-                warn!(
-                    skipped = true,
+                skip!(
+                    diagnostics,
+                    None,
+                    line,
                     "Concurrency divider '--' outside a composite state; ignored"
                 );
                 continue;
@@ -573,10 +581,10 @@ impl StateParser {
                     debug!(state_id = %id, regions = segments.len(), "Concurrent regions");
                     for segment in segments {
                         let region = child.add_region();
-                        applied += self.parse_lines(segment, region)?;
+                        applied += self.parse_lines(segment, region, diagnostics)?;
                     }
                 } else {
-                    applied += self.parse_lines(body, child)?;
+                    applied += self.parse_lines(body, child, diagnostics)?;
                 }
                 applied += 1;
                 continue;
@@ -623,7 +631,12 @@ impl StateParser {
                         continue;
                     }
                     Err(e) => {
-                        warn!(skipped = true, line = %line, error = %e, "Skipping unparseable note statement");
+                        skip!(
+                            diagnostics,
+                            None,
+                            line,
+                            format!("Skipping unparseable note statement: {e}")
+                        );
                         continue;
                     }
                 }
@@ -631,9 +644,11 @@ impl StateParser {
 
             // Stray closing brace (unbalanced input): skip gracefully
             if line == "}" {
-                warn!(
-                    skipped = true,
-                    "Stray '}}' outside composite state block; skipping"
+                skip!(
+                    diagnostics,
+                    None,
+                    line,
+                    "Stray '}' outside composite state block; skipping"
                 );
                 continue;
             }
@@ -647,7 +662,12 @@ impl StateParser {
                     applied += 1;
                 }
                 Err(e) => {
-                    warn!(skipped = true, line = %line, error = %e, "Skipping unparseable line");
+                    skip!(
+                        diagnostics,
+                        None,
+                        line,
+                        format!("Skipping unparseable line: {e}")
+                    );
                     continue;
                 }
             }
@@ -691,7 +711,12 @@ impl Default for StateParser {
 }
 
 impl CoreParser<StateDatabase> for StateParser {
-    fn parse(&self, input: &str, database: &mut StateDatabase) -> Result<()> {
+    fn parse_with(
+        &self,
+        input: &str,
+        database: &mut StateDatabase,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<()> {
         let parse_span = span!(Level::INFO, "parse_state_diagram", input_len = input.len());
         let _enter = parse_span.enter();
         trace!("Starting state diagram parsing");
@@ -702,7 +727,7 @@ impl CoreParser<StateDatabase> for StateParser {
         }
         let lines: Vec<&str> = preprocessed.text.lines().collect();
 
-        self.parse_lines(&lines, database)?;
+        self.parse_lines(&lines, database, diagnostics)?;
 
         info!(
             state_count = database.state_count(),

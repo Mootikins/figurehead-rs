@@ -3,7 +3,7 @@
 //! Examples taken from mermaid docs (packages/mermaid/src/docs/syntax/gantt.md)
 //! and the upstream jison grammar / ganttDb semantics.
 
-use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
+use figurehead::core::{CharacterSet, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::gantt::{GanttParser, GanttPipeline};
 use std::sync::mpsc;
 use std::thread;
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 fn render(input: &str) -> String {
     GanttPipeline
-        .process(input, &RenderConfig::default())
+        .render(input, &RenderConfig::default(), &mut Diagnostics::default())
         .expect("gantt should render")
 }
 
@@ -21,7 +21,7 @@ fn render_ascii(input: &str) -> String {
         ..Default::default()
     };
     GanttPipeline
-        .process(input, &config)
+        .render(input, &config, &mut Diagnostics::default())
         .expect("gantt should render in ascii")
 }
 
@@ -168,7 +168,7 @@ fn compact_and_unicode_math_styles_render() {
             ..Default::default()
         };
         let out = GanttPipeline
-            .process(INTRO_EXAMPLE, &config)
+            .render(INTRO_EXAMPLE, &config, &mut Diagnostics::default())
             .expect("all styles should render");
         assert!(out.contains("A task"), "style {style} broke output");
     }

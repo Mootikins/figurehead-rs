@@ -9,9 +9,7 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use crate::core::{CharacterSet, Database, Parser, RenderConfig, Renderer};
 #[cfg(target_arch = "wasm32")]
-use crate::plugins::flowchart::{
-    clear_warnings, take_warnings, FlowchartDatabase, FlowchartParser, FlowchartRenderer,
-};
+use crate::plugins::flowchart::{FlowchartDatabase, FlowchartParser, FlowchartRenderer};
 #[cfg(target_arch = "wasm32")]
 use crate::plugins::Orchestrator;
 
@@ -162,10 +160,11 @@ pub fn render_diagram_with_style(input: &str, style: &str) -> Result<String, JsV
 ///
 /// # Returns
 /// * JSON string with fields: output, warnings, error
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen]
+#[cfg(any(target_arch = "wasm32", test))]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub fn render_diagram_json(input: &str, style: &str) -> String {
-    clear_warnings();
+    use crate::core::{CharacterSet, Diagnostics, RenderConfig};
+    use crate::plugins::Orchestrator;
 
     let character_set: CharacterSet = match style.parse() {
         Ok(cs) => cs,
@@ -184,31 +183,72 @@ pub fn render_diagram_json(input: &str, style: &str) -> String {
         ..Default::default()
     };
 
-    match Orchestrator::all_plugins(config).process(input) {
-        Ok(output) => {
-            let warnings = take_warnings();
-            serde_json::json!({
-                "output": output,
-                "warnings": warnings,
-                "error": null
-            })
-            .to_string()
-        }
-        Err(e) => {
-            let warnings = take_warnings();
-            serde_json::json!({
-                "output": "",
-                "warnings": warnings,
-                "error": format!("{}", e)
-            })
-            .to_string()
-        }
-    }
+    let mut diagnostics = Diagnostics::default();
+    let result = Orchestrator::all_plugins(config).process_with(input, &mut diagnostics);
+    let warnings: Vec<String> = diagnostics
+        .items()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let (output, error) = match result {
+        Ok(output) => (output, None),
+        Err(e) => (String::new(), Some(e.to_string())),
+    };
+    serde_json::json!({
+        "output": output,
+        "warnings": warnings,
+        "error": error
+    })
+    .to_string()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub mod wasm {
-    //! Placeholder module for non-WASM builds
-    //!
-    //! This module is only available when compiling for WASM targets.
+#[cfg(test)]
+mod tests {
+    use super::render_diagram_json;
+    use serde_json::Value;
+
+    fn json(input: &str) -> Value {
+        serde_json::from_str(&render_diagram_json(input, "unicode")).unwrap()
+    }
+
+    #[test]
+    fn warnings_name_a_skipped_class_statement() {
+        let result = json("classDiagram\nclass A\n@@@ x\n");
+        assert!(result["output"].as_str().unwrap().contains('A'), "{result}");
+        assert!(result["error"].is_null(), "{result}");
+        let warnings = result["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 1, "{result}");
+        assert!(warnings[0].as_str().unwrap().contains("@@@ x"), "{result}");
+    }
+
+    #[test]
+    fn warnings_stay_together_with_an_error() {
+        let result = json("gitGraph\n  commit foo: \"x\"\n  checkout nope\n");
+        assert_eq!(result["output"], "", "{result}");
+        assert!(result["error"]
+            .as_str()
+            .unwrap()
+            .contains("checkout branch"));
+        let warnings = result["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 1, "{result}");
+        assert!(
+            warnings[0].as_str().unwrap().contains("commit foo"),
+            "{result}"
+        );
+    }
+
+    #[test]
+    fn a_valid_diagram_gives_no_warnings() {
+        let result = json("graph TD\nA-->B\n");
+        assert_eq!(result["warnings"], serde_json::json!([]), "{result}");
+        assert!(result["error"].is_null(), "{result}");
+    }
+
+    #[test]
+    fn an_unknown_style_is_an_error() {
+        let result: Value =
+            serde_json::from_str(&render_diagram_json("graph TD\nA-->B\n", "bad")).unwrap();
+        assert_eq!(result["output"], "");
+        assert!(result["error"].is_string(), "{result}");
+    }
 }

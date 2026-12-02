@@ -9,103 +9,11 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use crate::colorizer::{colorize_output, colorize_state_output, extract_styles, StyleInfo};
-use figurehead::core::escape_controls;
 use figurehead::core::logging::init_logging;
+use figurehead::core::{escape_controls, Diagnostics};
 use figurehead::plugins::state::{StateDatabase, StateParser};
 use figurehead::plugins::{default_pipelines, Orchestrator};
 use figurehead::{prepend_title, preprocess, CharacterSet, DiamondStyle, RenderConfig};
-
-/// Collects the events that have the field `skipped`. A plugin sets this field
-/// when it drops or ignores a part of the input text. The collector sends each
-/// call to the subscriber of the user too, thus the user's logs do not change.
-struct WarnCollector {
-    inner: tracing::Dispatch,
-    skipped: std::sync::Mutex<Vec<String>>,
-}
-
-impl WarnCollector {
-    fn new() -> Self {
-        Self {
-            inner: tracing::dispatcher::get_default(tracing::Dispatch::clone),
-            skipped: std::sync::Mutex::default(),
-        }
-    }
-
-    fn collects(metadata: &tracing::Metadata<'_>) -> bool {
-        metadata.is_event() && metadata.fields().field("skipped").is_some()
-    }
-}
-
-impl tracing::Subscriber for WarnCollector {
-    fn register_callsite(
-        &self,
-        metadata: &'static tracing::Metadata<'static>,
-    ) -> tracing::subscriber::Interest {
-        let interest = self.inner.register_callsite(metadata);
-        // The filter of the user can disable a callsite that the collector needs.
-        if Self::collects(metadata) && !interest.is_always() {
-            tracing::subscriber::Interest::sometimes()
-        } else {
-            interest
-        }
-    }
-
-    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        self.inner.enabled(metadata) || Self::collects(metadata)
-    }
-
-    fn new_span(&self, attributes: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        self.inner.new_span(attributes)
-    }
-
-    fn record(&self, span: &tracing::span::Id, values: &tracing::span::Record<'_>) {
-        self.inner.record(span, values);
-    }
-
-    fn record_follows_from(&self, span: &tracing::span::Id, follows: &tracing::span::Id) {
-        self.inner.record_follows_from(span, follows);
-    }
-
-    fn event(&self, event: &tracing::Event<'_>) {
-        if !Self::collects(event.metadata()) {
-            self.inner.event(event);
-            return;
-        }
-        if self.inner.enabled(event.metadata()) {
-            self.inner.event(event);
-        }
-        struct Fields(String);
-        impl tracing::field::Visit for Fields {
-            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                use std::fmt::Write;
-                let _ = match field.name() {
-                    "message" => write!(self.0, "{value:?}"),
-                    "skipped" => Ok(()),
-                    name => write!(self.0, " {name}={value:?}"),
-                };
-            }
-        }
-        let mut fields = Fields(String::new());
-        event.record(&mut fields);
-        self.skipped.lock().unwrap().push(fields.0);
-    }
-
-    fn enter(&self, span: &tracing::span::Id) {
-        self.inner.enter(span);
-    }
-
-    fn exit(&self, span: &tracing::span::Id) {
-        self.inner.exit(span);
-    }
-
-    fn clone_span(&self, span: &tracing::span::Id) -> tracing::span::Id {
-        self.inner.clone_span(span)
-    }
-
-    fn try_close(&self, span: tracing::span::Id) -> bool {
-        self.inner.try_close(span)
-    }
-}
 
 /// An error that the command printed already. `main` does not print it again.
 #[derive(Debug)]
@@ -546,19 +454,22 @@ impl FigureheadApp {
                     eprintln!("Detected diagram type: {}", diagram_type);
                 }
 
-                // A plugin marks the events that drop input with the field `skipped`.
-                let collector = std::sync::Arc::new(WarnCollector::new());
-                let result = tracing::subscriber::with_default(collector.clone(), || {
-                    self.orchestrator.process(&content)
-                });
-                let skipped = std::mem::take(&mut *collector.skipped.lock().unwrap());
-                let result = result.and_then(|output| match skipped.len() {
-                    0 => Ok(output),
-                    _ => Err(anyhow!(
+                let mut diagnostics = Diagnostics::default();
+                let result = self.orchestrator.process_with(&content, &mut diagnostics);
+                let skipped: Vec<String> =
+                    diagnostics.items().iter().map(|d| d.to_string()).collect();
+                let result = match (result, skipped.is_empty()) {
+                    (Ok(output), true) => Ok(output),
+                    (Ok(_), false) => Err(anyhow!(
                         "the parser skipped input:\n  {}",
                         skipped.join("\n  ")
                     )),
-                });
+                    (Err(e), true) => Err(e),
+                    (Err(e), false) => Err(anyhow!(
+                        "{e}\nThe parser also skipped input:\n  {}",
+                        skipped.join("\n  ")
+                    )),
+                };
 
                 match result {
                     Ok(_) => {

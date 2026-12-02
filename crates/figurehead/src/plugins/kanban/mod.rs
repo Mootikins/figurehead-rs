@@ -24,7 +24,9 @@ pub use layout::{KanbanLayout, KanbanLayoutAlgorithm};
 pub use parser::{KanbanBoard, KanbanCard, KanbanColumn, KanbanParser};
 pub use renderer::KanbanRenderer;
 
-use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig, Source};
+use crate::core::{
+    first_word, header_confidence, Diagnostics, DiagramPipeline, RenderConfig, Source,
+};
 use anyhow::Result;
 
 /// Pipeline for the `kanban` diagram type
@@ -49,7 +51,12 @@ impl DiagramPipeline for KanbanPipeline {
         header_confidence(&first_word(line).to_ascii_lowercase(), self.headers())
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let board = KanbanParser::new().parse(input)?;
         let layout = KanbanLayoutAlgorithm::new(config.style.is_ascii()).layout(&board);
         Ok(KanbanRenderer::with_config(*config).render(&layout))
@@ -74,9 +81,10 @@ mod tests {
     fn test_process_full_pipeline() {
         let pipeline = KanbanPipeline;
         let output = pipeline
-            .process(
+            .render(
                 "kanban\n  todo[Todo]\n    t1[Task one]\n",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(output.contains("Todo"));

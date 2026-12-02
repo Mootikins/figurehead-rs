@@ -22,7 +22,7 @@ pub use layout::{layout, PlacedLabel, PlacedPoint, QuadrantLayoutResult};
 pub use parser::QuadrantParser;
 pub use renderer::QuadrantRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 
 /// Pipeline for the `quadrantChart` diagram type
@@ -41,7 +41,12 @@ impl DiagramPipeline for QuadrantPipeline {
         &["quadrantChart"]
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let db = QuadrantParser::new().parse(input)?;
         let layout_result = layout::layout(&db);
         Ok(QuadrantRenderer::new(*config).render(&db, &layout_result))
@@ -65,7 +70,9 @@ mod integration_tests {
     fn test_full_pipeline() {
         let pipeline = QuadrantPipeline;
         let input = "quadrantChart\n title T\n x-axis A --> B\n P: [0.5, 0.5]";
-        let output = pipeline.process(input, &RenderConfig::default()).unwrap();
+        let output = pipeline
+            .render(input, &RenderConfig::default(), &mut Diagnostics::default())
+            .unwrap();
         assert!(output.contains('T'));
         assert!(output.contains('●'));
     }
@@ -74,7 +81,11 @@ mod integration_tests {
     fn test_invalid_input_errors() {
         let pipeline = QuadrantPipeline;
         assert!(pipeline
-            .process("quadrantChart\n garbage line", &RenderConfig::default())
+            .render(
+                "quadrantChart\n garbage line",
+                &RenderConfig::default(),
+                &mut Diagnostics::default()
+            )
             .is_err());
     }
 }

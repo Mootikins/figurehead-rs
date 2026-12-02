@@ -3,12 +3,12 @@
 //! Examples taken from mermaid docs (packages/mermaid/src/docs/syntax/block.md)
 //! and the upstream jison grammar (diagrams/block/parser/block.jison).
 
-use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
+use figurehead::core::{CharacterSet, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::block::BlockPipeline;
 
 fn render(input: &str) -> String {
     BlockPipeline
-        .process(input, &RenderConfig::default())
+        .render(input, &RenderConfig::default(), &mut Diagnostics::default())
         .expect("block diagram should render")
 }
 
@@ -18,7 +18,7 @@ fn render_ascii(input: &str) -> String {
         ..Default::default()
     };
     BlockPipeline
-        .process(input, &config)
+        .render(input, &config, &mut Diagnostics::default())
         .expect("block diagram should render in ascii")
 }
 
@@ -249,7 +249,11 @@ fn open_link_has_no_arrowhead() {
 #[test]
 fn invalid_header_is_error() {
     assert!(BlockPipeline
-        .process("graph LR\n  A-->B\n", &RenderConfig::default())
+        .render(
+            "graph LR\n  A-->B\n",
+            &RenderConfig::default(),
+            &mut Diagnostics::default()
+        )
         .is_err());
 }
 

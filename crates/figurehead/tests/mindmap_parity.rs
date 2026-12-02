@@ -2,13 +2,13 @@
 //!
 //! Examples taken from mermaid docs: packages/mermaid/src/docs/syntax/mindmap.md
 
-use figurehead::core::{CharacterSet, DiagramPipeline, RenderConfig};
+use figurehead::core::{CharacterSet, Diagnostics, DiagramPipeline, RenderConfig};
 use figurehead::plugins::mindmap::MindmapPipeline;
 
 fn render(input: &str) -> String {
     let pipeline = MindmapPipeline;
     pipeline
-        .process(input, &RenderConfig::default())
+        .render(input, &RenderConfig::default(), &mut Diagnostics::default())
         .unwrap_or_else(|e| panic!("mindmap render failed: {e}\ninput:\n{input}"))
 }
 
@@ -19,7 +19,7 @@ fn render_ascii(input: &str) -> String {
         ..Default::default()
     };
     pipeline
-        .process(input, &config)
+        .render(input, &config, &mut Diagnostics::default())
         .unwrap_or_else(|e| panic!("mindmap render failed: {e}\ninput:\n{input}"))
 }
 
@@ -263,7 +263,11 @@ fn quoted_labels_render_without_quotes() {
 #[test]
 fn two_roots_is_an_error() {
     let pipeline = MindmapPipeline;
-    let result = pipeline.process("mindmap\nRoot\nRoot2\n", &RenderConfig::default());
+    let result = pipeline.render(
+        "mindmap\nRoot\nRoot2\n",
+        &RenderConfig::default(),
+        &mut Diagnostics::default(),
+    );
     assert!(result.is_err(), "two roots must be rejected");
     let msg = result.unwrap_err().to_string();
     assert!(msg.to_lowercase().contains("root"), "{msg}");
@@ -272,7 +276,11 @@ fn two_roots_is_an_error() {
 #[test]
 fn empty_mindmap_is_an_error() {
     let pipeline = MindmapPipeline;
-    let result = pipeline.process("mindmap\n", &RenderConfig::default());
+    let result = pipeline.render(
+        "mindmap\n",
+        &RenderConfig::default(),
+        &mut Diagnostics::default(),
+    );
     assert!(result.is_err(), "empty mindmap must be rejected");
 }
 

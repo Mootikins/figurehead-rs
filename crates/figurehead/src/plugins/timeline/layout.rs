@@ -207,7 +207,9 @@ mod tests {
     use super::*;
 
     fn layout_of(input: &str) -> TimelineLayout {
-        let diagram = TimelineParser::new().parse(input).unwrap();
+        let diagram = TimelineParser::new()
+            .parse(input, &mut crate::core::Diagnostics::default())
+            .unwrap();
         TimelineLayoutAlgorithm::new().layout(&diagram)
     }
 

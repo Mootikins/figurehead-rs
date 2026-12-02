@@ -24,7 +24,7 @@ pub use layout::{SequenceLayoutAlgorithm, SequenceLayoutResult};
 pub use parser::SequenceParser;
 pub use renderer::SequenceRenderer;
 
-use crate::core::{Detector, DiagramPipeline, Parser, RenderConfig};
+use crate::core::{Detector, Diagnostics, DiagramPipeline, Parser, RenderConfig};
 use anyhow::Result;
 
 /// Pipeline for the sequence diagram type
@@ -47,9 +47,14 @@ impl DiagramPipeline for SequencePipeline {
         SequenceDetector::new().confidence(input)
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let mut database = SequenceDatabase::new();
-        SequenceParser::new().parse(input, &mut database)?;
+        SequenceParser::new().parse_with(input, &mut database, diagnostics)?;
         SequenceRenderer::with_style(config.style).render(&database)
     }
 }

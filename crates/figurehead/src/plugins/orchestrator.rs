@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use tracing::span::EnteredSpan;
 use tracing::{debug, info, info_span, span, trace, warn, Level};
 
-use crate::core::{first_word, prepend_title, preprocess, Detector, DiagramPipeline, RenderConfig};
+use crate::core::{
+    first_word, prepend_title, preprocess, Detector, Diagnostics, DiagramPipeline, RenderConfig,
+};
 use crate::plugins::flowchart::{FlowchartDatabase, FlowchartPipeline};
 
 /// Types whose own detection a registered detector of the same name replaces.
@@ -199,7 +201,18 @@ impl Orchestrator {
     /// and `%%` comments stripped), then the pipeline of the detected type
     /// runs. A frontmatter `title:` is rendered as a centered line above the
     /// diagram output.
+    ///
+    /// Only the log shows the parts of the input that the pipeline skips. To
+    /// get them, use [`process_with`](Self::process_with).
     pub fn process(&self, input: &str) -> Result<String> {
+        self.process_with(input, &mut Diagnostics::default())
+    }
+
+    /// Process input as [`process`](Self::process) does, and record each
+    /// skipped part of the input in `diagnostics`
+    ///
+    /// The skips that came before an error stay in `diagnostics`.
+    pub fn process_with(&self, input: &str, diagnostics: &mut Diagnostics) -> Result<String> {
         let process_span = span!(Level::INFO, "process_diagram", input_len = input.len());
         let _enter = process_span.enter();
 
@@ -219,9 +232,9 @@ impl Orchestrator {
         // The gitgraph plugin reads frontmatter itself (gitGraph config +
         // title), so it gets the original input and handles its own title.
         if diagram_type == "gitgraph" {
-            return self.run(&diagram_type, input);
+            return self.run(&diagram_type, input, diagnostics);
         }
-        let output = self.run(&diagram_type, clean)?;
+        let output = self.run(&diagram_type, clean, diagnostics)?;
 
         // Step 2: Render frontmatter title (if any) above the diagram
         Ok(prepend_title(&output, preprocessed.title.as_deref()))
@@ -237,9 +250,11 @@ impl Orchestrator {
     }
 
     /// Run the pipeline with this name. This does not add a title.
-    fn run(&self, name: &str, input: &str) -> Result<String> {
+    fn run(&self, name: &str, input: &str, diagnostics: &mut Diagnostics) -> Result<String> {
         let _span = run_span(name, input);
-        let output = self.pipeline(name)?.process(input, &self.render_config)?;
+        let output = self
+            .pipeline(name)?
+            .render(input, &self.render_config, diagnostics)?;
         info!(output_len = output.len(), "Pipeline completed successfully");
         Ok(output)
     }
@@ -248,7 +263,7 @@ impl Orchestrator {
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_flowchart(&self, input: &str) -> Result<String> {
-        self.run("flowchart", input)
+        self.run("flowchart", input, &mut Diagnostics::default())
     }
 
     /// Process flowchart input and return both output and the parsed database
@@ -261,35 +276,39 @@ impl Orchestrator {
     ) -> Result<(String, FlowchartDatabase)> {
         let _span = run_span("flowchart", input);
         self.pipeline("flowchart")?;
-        FlowchartPipeline::process_with_database(input, &self.render_config)
+        FlowchartPipeline::process_with_database(
+            input,
+            &self.render_config,
+            &mut Diagnostics::default(),
+        )
     }
 
     /// Process git graph input directly (skip detection)
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_gitgraph(&self, input: &str) -> Result<String> {
-        self.run("gitgraph", input)
+        self.run("gitgraph", input, &mut Diagnostics::default())
     }
 
     /// Process sequence diagram input directly (skip detection)
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_sequence(&self, input: &str) -> Result<String> {
-        self.run("sequence", input)
+        self.run("sequence", input, &mut Diagnostics::default())
     }
 
     /// Process class diagram input directly (skip detection)
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_class(&self, input: &str) -> Result<String> {
-        self.run("class", input)
+        self.run("class", input, &mut Diagnostics::default())
     }
 
     /// Process state diagram input directly (skip detection)
     ///
     /// Useful when the caller already knows the diagram type.
     pub fn process_state(&self, input: &str) -> Result<String> {
-        self.run("state", input)
+        self.run("state", input, &mut Diagnostics::default())
     }
 }
 
@@ -516,7 +535,12 @@ mod tests {
             }
         }
 
-        fn process(&self, _input: &str, _config: &RenderConfig) -> Result<String> {
+        fn render(
+            &self,
+            _input: &str,
+            _config: &RenderConfig,
+            _diagnostics: &mut Diagnostics,
+        ) -> Result<String> {
             Ok("dummy output".to_string())
         }
     }

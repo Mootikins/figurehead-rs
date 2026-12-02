@@ -484,12 +484,7 @@ fn resolve_edges(
                 index.get(edge.lhs_id.as_str()),
                 index.get(edge.rhs_id.as_str()),
             ) else {
-                warn!(
-                    skipped = true,
-                    lhs = %edge.lhs_id,
-                    rhs = %edge.rhs_id,
-                    "edge references undeclared id; skipping"
-                );
+                // `build_database` records the skip of this edge.
                 return None;
             };
             Some(PlacedEdge {

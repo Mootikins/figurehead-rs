@@ -8,7 +8,9 @@
 
 use super::database::{C4Boundary, C4Diagram, C4Element, C4Item, C4Rel, C4Type};
 use super::layout::{self, Block};
-use crate::core::{text_cells, wrap_label, AsciiCanvas, BoxChars, LineChars, Rect, RenderConfig};
+use crate::core::{
+    skip, text_cells, wrap_label, AsciiCanvas, BoxChars, Diagnostics, LineChars, Rect, RenderConfig,
+};
 use crate::plugins::class::router::{self, Dir, Pass, RectMask};
 use std::collections::HashMap;
 use tracing::{debug, info, span, warn, Level};
@@ -29,7 +31,7 @@ impl C4Renderer {
     }
 
     /// Render the diagram to a string
-    pub fn render(&self, diagram: &C4Diagram) -> String {
+    pub fn render(&self, diagram: &C4Diagram, diagnostics: &mut Diagnostics) -> String {
         let render_span = span!(
             Level::INFO,
             "render_c4",
@@ -83,6 +85,7 @@ impl C4Renderer {
                 rel,
                 i,
                 diagram.c4_type,
+                diagnostics,
             );
         }
 
@@ -139,10 +142,12 @@ impl C4Renderer {
         rel: &C4Rel,
         index: usize,
         c4_type: C4Type,
+        diagnostics: &mut Diagnostics,
     ) {
         let (Some(&a), Some(&b)) = (rects.get(rel.from.as_str()), rects.get(rel.to.as_str()))
         else {
-            warn!(skipped = true, from = %rel.from, to = %rel.to, "relationship endpoint not found");
+            let text = format!("{} -> {}", rel.from, rel.to);
+            skip!(diagnostics, None, text, "relationship endpoint not found");
             return;
         };
         if a.contains(&b) || b.contains(&a) {
@@ -994,7 +999,7 @@ mod tests {
             style: CharacterSet::Ascii,
             ..Default::default()
         })
-        .render(&diagram);
+        .render(&diagram, &mut Diagnostics::default());
         assert!(out.contains("Alice"));
         assert!(out.contains("Bob"));
         assert!(out.contains("Ctx"));
@@ -1009,7 +1014,8 @@ mod tests {
             items: vec![C4Item::Element(person("a", "Alice", None))],
             ..Default::default()
         };
-        let out = C4Renderer::new(RenderConfig::default()).render(&diagram);
+        let out =
+            C4Renderer::new(RenderConfig::default()).render(&diagram, &mut Diagnostics::default());
         assert!(out.contains('┌'));
         assert!(out.contains('│'));
     }
@@ -1026,7 +1032,8 @@ mod tests {
             })],
             ..Default::default()
         };
-        let out = C4Renderer::new(RenderConfig::default()).render(&diagram);
+        let out =
+            C4Renderer::new(RenderConfig::default()).render(&diagram, &mut Diagnostics::default());
         assert!(out.contains("Bank [enterprise]"), "caption in:\n{}", out);
         assert!(out.contains('╔'));
     }
@@ -1052,7 +1059,7 @@ mod tests {
             style: CharacterSet::Ascii,
             ..Default::default()
         })
-        .render(&diagram);
+        .render(&diagram, &mut Diagnostics::default());
         assert!(out.contains("1. calls"), "numbered label in:\n{}", out);
     }
 
@@ -1069,7 +1076,8 @@ mod tests {
             }],
             ..Default::default()
         };
-        let out = C4Renderer::new(RenderConfig::default()).render(&diagram);
+        let out =
+            C4Renderer::new(RenderConfig::default()).render(&diagram, &mut Diagnostics::default());
         assert!(out.contains("Alice"));
     }
 }

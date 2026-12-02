@@ -5,7 +5,7 @@
 
 use anyhow::Result;
 
-use super::Database;
+use super::{Database, Diagnostics};
 
 /// Core trait for diagram parsers
 ///
@@ -23,7 +23,21 @@ use super::Database;
 /// ```
 pub trait Parser<D: Database>: Send + Sync {
     /// Parse diagram markup into the provided database
-    fn parse(&self, input: &str, database: &mut D) -> Result<()>;
+    ///
+    /// The parser records each statement that it skips in `diagnostics`.
+    fn parse_with(
+        &self,
+        input: &str,
+        database: &mut D,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<()>;
+
+    /// Parse diagram markup into the provided database
+    ///
+    /// Only the log shows the skipped statements.
+    fn parse(&self, input: &str, database: &mut D) -> Result<()> {
+        self.parse_with(input, database, &mut Diagnostics::default())
+    }
 
     /// Get the name of this parser
     fn name(&self) -> &'static str;

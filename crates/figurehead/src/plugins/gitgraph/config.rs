@@ -11,7 +11,7 @@
 //! else (themes, `rotateCommitLabel`, `parallelCommits`, ...) is tolerated
 //! and ignored so real-world diagrams never fail to parse.
 
-use crate::core::{preprocess, Direction};
+use crate::core::{preprocess, skip, Diagnostics, Direction};
 use tracing::{debug, warn};
 
 /// Diagram-level configuration for a git graph
@@ -93,7 +93,7 @@ fn directive_value(payload: &str, key: &str) -> Option<String> {
 
 impl GitGraphConfig {
     /// Parse configuration from raw diagram input
-    pub fn from_input(input: &str) -> Self {
+    pub fn from_input(input: &str, diagnostics: &mut Diagnostics) -> Self {
         let preprocessed = preprocess(input);
         let mut config = Self {
             title: preprocessed.title,
@@ -112,7 +112,7 @@ impl GitGraphConfig {
             .map(str::trim)
             .find(|text| text.to_lowercase().starts_with("gitgraph"));
         if let Some(header) = header {
-            config.apply_header(header);
+            config.apply_header(header, diagnostics);
         }
 
         debug!(?config, "Extracted git graph config");
@@ -158,7 +158,7 @@ impl GitGraphConfig {
         }
     }
 
-    fn apply_header(&mut self, line: &str) {
+    fn apply_header(&mut self, line: &str, diagnostics: &mut Diagnostics) {
         // Header forms: `gitGraph`, `gitGraph:`, `gitGraph LR:`, `gitGraph TB:`, `gitGraph BT:`
         let rest = line["gitgraph".len()..].trim().trim_end_matches(':').trim();
         if rest.is_empty() {
@@ -174,13 +174,12 @@ impl GitGraphConfig {
                 warn!("gitGraph orientation 'TD' is not valid mermaid; treating as 'TB'");
                 self.direction = Some(Direction::TopDown);
             }
-            other => {
-                warn!(
-                    skipped = true,
-                    orientation = other,
-                    "Unknown gitGraph orientation; using default (LR)"
-                );
-            }
+            _ => skip!(
+                diagnostics,
+                None,
+                line,
+                "Unknown gitGraph orientation; using default (LR)"
+            ),
         }
     }
 }
@@ -191,7 +190,7 @@ mod tests {
 
     #[test]
     fn test_default_config() {
-        let config = GitGraphConfig::from_input("gitGraph\n  commit");
+        let config = GitGraphConfig::from_input("gitGraph\n  commit", &mut Diagnostics::default());
         assert_eq!(config.direction, None);
         assert_eq!(config.main_branch_name, "main");
         assert!(config.show_commit_label);
@@ -207,21 +206,22 @@ mod tests {
             ("gitGraph LR", Direction::LeftRight),
         ] {
             let input = format!("{}\n  commit", header);
-            let config = GitGraphConfig::from_input(&input);
+            let config = GitGraphConfig::from_input(&input, &mut Diagnostics::default());
             assert_eq!(config.direction, Some(expected), "header {header}");
         }
     }
 
     #[test]
     fn test_unknown_orientation_falls_back() {
-        let config = GitGraphConfig::from_input("gitGraph RL:\n  commit");
+        let config =
+            GitGraphConfig::from_input("gitGraph RL:\n  commit", &mut Diagnostics::default());
         assert_eq!(config.direction, None);
     }
 
     #[test]
     fn test_frontmatter_options() {
         let input = "---\ntitle: Example Git diagram\nconfig:\n  gitGraph:\n    mainBranchName: 'MetroLine1'\n    showCommitLabel: false\n    parallelCommits: true\n---\ngitGraph\n  commit";
-        let config = GitGraphConfig::from_input(input);
+        let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
         assert_eq!(config.title.as_deref(), Some("Example Git diagram"));
         assert_eq!(config.main_branch_name, "MetroLine1");
         assert!(!config.show_commit_label);
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn test_frontmatter_show_branches_and_order() {
         let input = "---\nconfig:\n  gitGraph:\n    showBranches: false\n    mainBranchOrder: 2\n---\ngitGraph\n  commit";
-        let config = GitGraphConfig::from_input(input);
+        let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
         assert!(!config.show_branches);
         assert_eq!(config.main_branch_order, 2.0);
     }
@@ -239,14 +239,14 @@ mod tests {
     #[test]
     fn test_init_directive() {
         let input = "%%{init: {'gitGraph': {'mainBranchName': 'trunk'}}}%%\ngitGraph\n  commit";
-        let config = GitGraphConfig::from_input(input);
+        let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
         assert_eq!(config.main_branch_name, "trunk");
     }
 
     #[test]
     fn test_directive_on_the_header_line() {
         let input = "%%{init: {'gitGraph': {'mainBranchName': 'trunk'}}}%% gitGraph TB:\n  commit";
-        let config = GitGraphConfig::from_input(input);
+        let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
         assert_eq!(config.main_branch_name, "trunk");
         assert_eq!(config.direction, Some(Direction::TopDown));
     }
@@ -254,17 +254,20 @@ mod tests {
     #[test]
     fn test_directive_lines_are_not_yaml() {
         let input = "%%{init: {\n title: 'x',\n 'theme':'base'\n}}%%\ngitGraph\n  commit";
-        assert_eq!(GitGraphConfig::from_input(input).title, None);
+        assert_eq!(
+            GitGraphConfig::from_input(input, &mut Diagnostics::default()).title,
+            None
+        );
 
         let input = "%%{init: {gitGraph: {\n mainBranchName: 'trunk',\n}}}%%\ngitGraph\n  commit";
-        let config = GitGraphConfig::from_input(input);
+        let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
         assert_eq!(config.main_branch_name, "trunk");
     }
 
     #[test]
     fn test_directive_after_the_header() {
         let input = "gitGraph\n%%{init: {'gitGraph': {'mainBranchName': 'trunk'}}}%%\n  commit";
-        let config = GitGraphConfig::from_input(input);
+        let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
         assert_eq!(config.main_branch_name, "trunk");
     }
 
@@ -280,19 +283,19 @@ mod tests {
             ("gitGraph:\n  mainBranchName: trunk", "main"),
         ] {
             let input = format!("---\n{frontmatter}\n---\ngitGraph\n  commit");
-            let config = GitGraphConfig::from_input(&input);
+            let config = GitGraphConfig::from_input(&input, &mut Diagnostics::default());
             assert_eq!(config.main_branch_name, branch, "{frontmatter:?}");
         }
 
         let input = "---\ntitle: Top\nconfig:\n  title: Nested\n---\ngitGraph\n  commit";
-        let config = GitGraphConfig::from_input(input);
+        let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
         assert_eq!(config.title.as_deref(), Some("Top"));
     }
 
     #[test]
     fn test_crlf_and_indent_tolerated() {
         let input = "---\r\ntitle: T\r\n---\r\n  gitGraph TB:\r\n  commit\r\n";
-        let config = GitGraphConfig::from_input(input);
+        let config = GitGraphConfig::from_input(input, &mut Diagnostics::default());
         assert_eq!(config.title.as_deref(), Some("T"));
         assert_eq!(config.direction, Some(Direction::TopDown));
     }

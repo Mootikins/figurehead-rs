@@ -7,9 +7,10 @@
 
 use super::database::{Edge, Group, Junction, Service, Side};
 use crate::core::chumsky_utils::inline_whitespace;
+use crate::core::{skip, Diagnostics};
 use anyhow::Result;
 use chumsky::prelude::*;
-use tracing::{trace, warn};
+use tracing::trace;
 
 /// One parsed architecture statement
 #[derive(Debug, Clone, PartialEq)]
@@ -37,7 +38,7 @@ impl ArchParser {
     /// comments, or frontmatter. Unparseable lines are skipped with a
     /// warning; an error is returned only if nothing at all could be
     /// parsed while input was non-empty.
-    pub fn parse_body(&self, body: &str) -> Result<Vec<Statement>> {
+    pub fn parse_body(&self, body: &str, diagnostics: &mut Diagnostics) -> Result<Vec<Statement>> {
         let chunks = split_chunks(body);
         let mut statements = Vec::new();
         let mut failed: Vec<String> = Vec::new();
@@ -49,7 +50,12 @@ impl ArchParser {
                     statements.push(stmt);
                 }
                 Err(err) => {
-                    warn!(skipped = true, chunk = %chunk, error = %err, "skipping unparseable architecture statement");
+                    skip!(
+                        diagnostics,
+                        None,
+                        chunk,
+                        format!("skipping unparseable architecture statement: {err}")
+                    );
                     failed.push(chunk.clone());
                 }
             }
@@ -480,14 +486,19 @@ mod tests {
     #[test]
     fn test_parse_body_skips_garbage() {
         let stmts = ArchParser::new()
-            .parse_body("service a\n???not a statement???\nservice b\n")
+            .parse_body(
+                "service a\n???not a statement???\nservice b\n",
+                &mut Diagnostics::default(),
+            )
             .unwrap();
         assert_eq!(stmts.len(), 2);
     }
 
     #[test]
     fn test_parse_body_all_garbage_fails() {
-        assert!(ArchParser::new().parse_body("???\n!!!\n").is_err());
+        assert!(ArchParser::new()
+            .parse_body("???\n!!!\n", &mut Diagnostics::default())
+            .is_err());
     }
 
     #[test]
@@ -504,7 +515,9 @@ db:L -- R:server
 disk1:T -- B:server
 disk2:T -- B:db
 ";
-        let stmts = ArchParser::new().parse_body(body).unwrap();
+        let stmts = ArchParser::new()
+            .parse_body(body, &mut Diagnostics::default())
+            .unwrap();
         assert_eq!(stmts.len(), 8);
     }
 

@@ -13,7 +13,7 @@ pub use database::{Orientation, Series, SeriesKind, XAxis, XyChartDatabase, YAxi
 pub use parser::{XyChartError, XyChartParser};
 pub use renderer::XyChartRenderer;
 
-use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig};
+use crate::core::{first_word, header_confidence, Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 
 /// Pipeline for the `xychart` diagram type
@@ -36,7 +36,12 @@ impl DiagramPipeline for XyChartPipeline {
         header_confidence(&first_word(input).to_ascii_lowercase(), self.headers())
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let database = XyChartParser::new().parse(input)?;
         Ok(XyChartRenderer::new(*config).render(&database))
     }
@@ -57,9 +62,10 @@ mod tests {
     #[test]
     fn process_full_pipeline() {
         let out = XyChartPipeline
-            .process(
+            .render(
                 "xychart\n title \"T\"\n bar [1, 2, 3]",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.contains('█'));

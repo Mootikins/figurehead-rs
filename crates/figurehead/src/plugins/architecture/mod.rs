@@ -16,9 +16,9 @@ pub use layout::{ArchLayout, ArchLayoutAlgorithm, NodeKind, PlacedEdge, PlacedGr
 pub use parser::{ArchParser, Statement};
 pub use renderer::ArchRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig, Source};
+use crate::core::{skip, Diagnostics, DiagramPipeline, RenderConfig, Source};
 use anyhow::Result;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 /// Pipeline for the `architecture` diagram type
 pub struct ArchitecturePipeline;
@@ -38,12 +38,17 @@ impl DiagramPipeline for ArchitecturePipeline {
         KEYWORDS
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let body = diagram_body(input);
         debug!(body_len = body.len(), "preprocessed architecture input");
 
-        let statements = ArchParser::new().parse_body(&body)?;
-        let db = build_database(statements);
+        let statements = ArchParser::new().parse_body(&body, diagnostics)?;
+        let db = build_database(statements, diagnostics);
         if db.services().is_empty() && db.junctions().is_empty() {
             anyhow::bail!("architecture diagram contains no services or junctions");
         }
@@ -61,7 +66,7 @@ impl DiagramPipeline for ArchitecturePipeline {
 }
 
 /// Build the database from parsed statements
-fn build_database(statements: Vec<Statement>) -> ArchDatabase {
+fn build_database(statements: Vec<Statement>, diagnostics: &mut Diagnostics) -> ArchDatabase {
     let mut db = ArchDatabase::new();
     for stmt in statements {
         match stmt {
@@ -76,8 +81,25 @@ fn build_database(statements: Vec<Statement>) -> ArchDatabase {
     for svc in db.services() {
         if let Some(parent) = &svc.parent {
             if db.group(parent).is_none() {
-                warn!(skipped = true, service = %svc.id, parent = %parent, "service references unknown group");
+                skip!(
+                    diagnostics,
+                    None,
+                    format!("{} in {}", svc.id, parent),
+                    "service references unknown group"
+                );
             }
+        }
+    }
+    // The layout drops an edge to an undeclared node.
+    for edge in db.edges() {
+        if !db.has_node(&edge.lhs_id) || !db.has_node(&edge.rhs_id) {
+            let text = format!("{} -> {}", edge.lhs_id, edge.rhs_id);
+            skip!(
+                diagnostics,
+                None,
+                text,
+                "edge references undeclared id; skipping"
+            );
         }
     }
     db
@@ -108,7 +130,7 @@ mod tests {
 
     fn process(input: &str) -> String {
         ArchitecturePipeline
-            .process(input, &RenderConfig::default())
+            .render(input, &RenderConfig::default(), &mut Diagnostics::default())
             .unwrap()
     }
 
@@ -154,9 +176,9 @@ mod tests {
             ..Default::default()
         };
         let out = ArchitecturePipeline
-            .process(
+            .render(
                 "architecture-beta\n group g[G]\n service a[A] in g\n service b[B] in g\n a:R --> L:b",
-                &config,
+                &config, &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.is_ascii(), "non-ascii output:\n{}", out);
@@ -167,7 +189,11 @@ mod tests {
     #[test]
     fn test_process_empty_fails() {
         assert!(ArchitecturePipeline
-            .process("architecture-beta\n", &RenderConfig::default())
+            .render(
+                "architecture-beta\n",
+                &RenderConfig::default(),
+                &mut Diagnostics::default()
+            )
             .is_err());
     }
 

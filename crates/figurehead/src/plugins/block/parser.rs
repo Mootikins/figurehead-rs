@@ -23,10 +23,12 @@
 //! expands to N filler cells, styling statements are parsed and ignored).
 
 use super::database::{ArrowDir, ArrowHead, Block, BlockDiagram, BlockEdge, BlockShape};
-use crate::core::{decode_entities, skip_accessibility, split_breaks, Source, SourceLine};
+use crate::core::{
+    decode_entities, skip, skip_accessibility, split_breaks, Diagnostics, Source, SourceLine,
+};
 use crate::plugins::pie::content_lines;
 use anyhow::{anyhow, bail, Result};
-use tracing::{debug, span, trace, warn, Level};
+use tracing::{debug, span, trace, Level};
 
 /// Parser for block diagram markup
 pub struct BlockParser;
@@ -68,7 +70,7 @@ impl BlockParser {
     }
 
     /// Parse block markup into a [`BlockDiagram`]
-    pub fn parse(&self, input: &str) -> Result<BlockDiagram> {
+    pub fn parse(&self, input: &str, diagnostics: &mut Diagnostics) -> Result<BlockDiagram> {
         let parse_span = span!(Level::INFO, "parse_block", input_len = input.len());
         let _enter = parse_span.enter();
         trace!("Starting block parsing");
@@ -104,12 +106,12 @@ impl BlockParser {
             if line.is_empty() || is_style_statement(line) {
                 continue;
             }
-            let line_toks = tokenize_line(line)
+            let line_toks = tokenize_line(line, diagnostics)
                 .map_err(|e| anyhow!("Line {}: {} (in '{}')", line_no, e, line))?;
             toks.extend(line_toks);
         }
 
-        let diagram = build_diagram(toks)?;
+        let diagram = build_diagram(toks, diagnostics)?;
         debug!(
             block_count = diagram.blocks.len(),
             edge_count = diagram.edges.len(),
@@ -255,7 +257,7 @@ fn clean_label(label: &str) -> String {
 }
 
 /// Tokenize one content line into block grammar tokens
-fn tokenize_line(line: &str) -> Result<Vec<Tok>> {
+fn tokenize_line(line: &str, diagnostics: &mut Diagnostics) -> Result<Vec<Tok>> {
     let mut sc = Scanner::new(line);
     let mut toks = Vec::new();
 
@@ -340,7 +342,7 @@ fn tokenize_line(line: &str) -> Result<Vec<Tok>> {
 
             // Block arrow: id<["label"]>(dir, ...)
             if sc.starts_with("<[") {
-                let (label, dirs) = parse_block_arrow(&mut sc)?;
+                let (label, dirs) = parse_block_arrow(&mut sc, diagnostics)?;
                 toks.push(Tok::Node {
                     id,
                     label: Some(label),
@@ -439,7 +441,10 @@ fn parse_shape_suffix(sc: &mut Scanner) -> Result<Option<(String, BlockShape)>> 
 }
 
 /// Parse a block arrow suffix: `<["label"]>(right, down)`
-fn parse_block_arrow(sc: &mut Scanner) -> Result<(String, Vec<ArrowDir>)> {
+fn parse_block_arrow(
+    sc: &mut Scanner,
+    diagnostics: &mut Diagnostics,
+) -> Result<(String, Vec<ArrowDir>)> {
     sc.eat_str("<[");
     sc.skip_ws();
     let label = if sc.peek() == Some('"') {
@@ -465,9 +470,10 @@ fn parse_block_arrow(sc: &mut Scanner) -> Result<(String, Vec<ArrowDir>)> {
         }
         match ArrowDir::parse(word) {
             Some(d) => dirs.push(d),
-            None => warn!(
-                skipped = true,
-                direction = word,
+            None => skip!(
+                diagnostics,
+                None,
+                word,
                 "Ignoring unknown block arrow direction"
             ),
         }
@@ -606,7 +612,7 @@ fn eat_link_label(sc: &mut Scanner) -> Result<(String, ArrowHead)> {
 }
 
 /// Assemble the token stream into a [`BlockDiagram`], mirroring `blockDB`
-fn build_diagram(toks: Vec<Tok>) -> Result<BlockDiagram> {
+fn build_diagram(toks: Vec<Tok>, diagnostics: &mut Diagnostics) -> Result<BlockDiagram> {
     let mut d = BlockDiagram::new();
     let mut stack = vec![d.root()];
     let mut space_count = 0usize;
@@ -644,7 +650,12 @@ fn build_diagram(toks: Vec<Tok>) -> Result<BlockDiagram> {
                 if stack.len() > 1 {
                     stack.pop();
                 } else {
-                    warn!(skipped = true, "Ignoring 'end' with no open block");
+                    skip!(
+                        diagnostics,
+                        None,
+                        "end",
+                        "Ignoring 'end' with no open block"
+                    );
                 }
                 i += 1;
             }
@@ -717,7 +728,12 @@ fn build_diagram(toks: Vec<Tok>) -> Result<BlockDiagram> {
                 }
             }
             Tok::Size(n) => {
-                warn!(skipped = true, span = n, "Ignoring stray column span");
+                skip!(
+                    diagnostics,
+                    None,
+                    format!(":{n}"),
+                    "Ignoring stray column span"
+                );
                 i += 1;
             }
             Tok::Edge { .. } => {
@@ -768,7 +784,9 @@ mod tests {
     use super::*;
 
     fn parse(input: &str) -> BlockDiagram {
-        BlockParser::new().parse(input).unwrap()
+        BlockParser::new()
+            .parse(input, &mut Diagnostics::default())
+            .unwrap()
     }
 
     #[test]
@@ -787,7 +805,9 @@ mod tests {
 
     #[test]
     fn rejects_wrong_header() {
-        assert!(BlockParser::new().parse("graph LR\n A-->B\n").is_err());
+        assert!(BlockParser::new()
+            .parse("graph LR\n A-->B\n", &mut Diagnostics::default())
+            .is_err());
     }
 
     #[test]

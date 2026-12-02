@@ -24,7 +24,9 @@ pub use layout::{TimelineLayout, TimelineLayoutAlgorithm};
 pub use parser::{TimelineDiagram, TimelineParser, TimelinePeriod, TimelineSection};
 pub use renderer::TimelineRenderer;
 
-use crate::core::{first_word, header_confidence, DiagramPipeline, RenderConfig, Source};
+use crate::core::{
+    first_word, header_confidence, Diagnostics, DiagramPipeline, RenderConfig, Source,
+};
 use anyhow::Result;
 
 /// Pipeline for the `timeline` diagram type
@@ -51,8 +53,13 @@ impl DiagramPipeline for TimelinePipeline {
         header_confidence(&first_word(line).to_ascii_lowercase(), self.headers())
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
-        let diagram = TimelineParser::new().parse(input)?;
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
+        let diagram = TimelineParser::new().parse(input, diagnostics)?;
         let layout = TimelineLayoutAlgorithm::new().layout(&diagram);
         Ok(TimelineRenderer::with_config(*config).render(&layout))
     }
@@ -77,9 +84,10 @@ mod tests {
     fn test_process_full_pipeline() {
         let pipeline = TimelinePipeline;
         let output = pipeline
-            .process(
+            .render(
                 "timeline\n title T\n 2002 : LinkedIn\n",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(output.contains("2002"));

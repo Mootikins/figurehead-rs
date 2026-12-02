@@ -168,3 +168,38 @@ fn validate_prints_each_failure_one_time_on_stdout() {
         assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{input}");
     }
 }
+
+#[test]
+fn validate_names_the_statement_and_the_reason_for_each_type() {
+    let cases = [
+        ("graph TD\nA-->B\n@@@ x\n", "Parse errors"),
+        (
+            "classDiagram\nclass A\n@@@ x\n",
+            "Unrecognized class diagram statement",
+        ),
+        ("erDiagram\nA ||--o{ B : has\n@@@ x\n", "parse error"),
+        (
+            "stateDiagram-v2\nA --> B\n@@@ x\n",
+            "Unrecognized statement",
+        ),
+    ];
+    for (input, reason) in cases {
+        let output = run("validate", input, &["--log-level", "error"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{input}");
+        assert!(stdout.contains("skipped input"), "{input}\n{stdout}");
+        assert!(stdout.contains("@@@ x"), "{input}\n{stdout}");
+        assert!(stdout.contains(reason), "{input}\n{stdout}");
+    }
+}
+
+#[test]
+fn validate_shows_the_skipped_input_together_with_an_error() {
+    // The parser skips the attribute, then it fails at the checkout.
+    let input = "gitGraph\n  commit foo: \"x\"\n  checkout nope\n";
+    let output = run("validate", input, &["--log-level", "error"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stdout.contains("checkout branch"), "{stdout}");
+    assert!(stdout.contains("commit foo"), "{stdout}");
+}

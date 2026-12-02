@@ -7,9 +7,10 @@
 
 use super::database::{Attribute, Cardinality, ErDirection, Relationship};
 use crate::core::chumsky_utils::{inline_whitespace, optional_whitespace};
+use crate::core::{skip, Diagnostics};
 use anyhow::Result;
 use chumsky::prelude::*;
-use tracing::{trace, warn};
+use tracing::trace;
 
 /// A parsed entity declaration
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +45,7 @@ impl ErParser {
     /// frontmatter. Unparseable chunks are skipped with a warning; an error
     /// is returned only if nothing at all could be parsed while input was
     /// non-empty.
-    pub fn parse_body(&self, body: &str) -> Result<Vec<Statement>> {
+    pub fn parse_body(&self, body: &str, diagnostics: &mut Diagnostics) -> Result<Vec<Statement>> {
         let chunks = split_chunks(body);
         let mut statements = Vec::new();
         let mut failed: Vec<String> = Vec::new();
@@ -56,7 +57,12 @@ impl ErParser {
                     statements.push(stmt);
                 }
                 Err(err) => {
-                    warn!(skipped = true, chunk = %chunk, error = %err, "skipping unparseable er statement");
+                    skip!(
+                        diagnostics,
+                        None,
+                        chunk,
+                        format!("skipping unparseable er statement: {err}")
+                    );
                     failed.push(chunk.clone());
                 }
             }
@@ -720,14 +726,18 @@ mod tests {
     #[test]
     fn test_parse_body_skips_bad_lines() {
         let body = "A ||--o{ B : has\n???not a statement???!!\nC";
-        let statements = ErParser::new().parse_body(body).unwrap();
+        let statements = ErParser::new()
+            .parse_body(body, &mut Diagnostics::default())
+            .unwrap();
         assert_eq!(statements.len(), 2);
     }
 
     #[test]
     fn test_parse_body_full_example() {
         let body = "CUSTOMER ||--o{ ORDER : places\nORDER ||--|{ LINE-ITEM : contains\nCUSTOMER }|..|{ DELIVERY-ADDRESS : uses";
-        let statements = ErParser::new().parse_body(body).unwrap();
+        let statements = ErParser::new()
+            .parse_body(body, &mut Diagnostics::default())
+            .unwrap();
         assert_eq!(statements.len(), 3);
     }
 

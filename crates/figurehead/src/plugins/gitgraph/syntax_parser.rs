@@ -17,10 +17,11 @@
 //! duplicate branches, self-merges and invalid cherry-picks produce
 //! descriptive errors instead of silently wrong output.
 
-use super::config::GitGraphConfig;
 use super::database::{CommitMeta, CommitType, EdgeKind};
 use super::errors::GitGraphError;
-use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source};
+use crate::core::{
+    skip, skip_accessibility, strip_prefix_ignore_case, Diagnostics, Source, SourceLine,
+};
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, trace, warn};
@@ -240,7 +241,12 @@ impl GitGraphSyntaxParser {
         attrs
     }
 
-    fn handle_commit(state: &mut State, rest: &str) {
+    fn handle_commit(
+        state: &mut State,
+        rest: &str,
+        line: &SourceLine,
+        diagnostics: &mut Diagnostics,
+    ) {
         let mut id = None;
         let mut commit_type = None;
         let mut tags = Vec::new();
@@ -251,19 +257,21 @@ impl GitGraphSyntaxParser {
                 Some("id") => id = Some(attr.value),
                 Some("type") => match attribute_type(&attr.value) {
                     Some(value) => commit_type = Some(value),
-                    None => {
-                        warn!(skipped = true, commit_type = %attr.value.to_uppercase(), "Unknown commit type; using NORMAL")
-                    }
+                    None => skip!(
+                        diagnostics,
+                        Some(line.number),
+                        line.text.trim(),
+                        "Unknown commit type; using NORMAL"
+                    ),
                 },
                 Some("tag") => tags.push(attr.value),
                 Some("msg") | None => message = Some(attr.value),
-                Some(other) => {
-                    warn!(
-                        skipped = true,
-                        attribute = other,
-                        "Ignoring unknown commit attribute"
-                    )
-                }
+                Some(other) => skip!(
+                    diagnostics,
+                    Some(line.number),
+                    line.text.trim(),
+                    format!("Ignoring unknown commit attribute '{other}'")
+                ),
             }
         }
 
@@ -275,7 +283,12 @@ impl GitGraphSyntaxParser {
         state.push_commit(commit_id, id, commit_type, &tags, message, None);
     }
 
-    fn handle_branch(state: &mut State, rest: &str) -> Result<(), GitGraphError> {
+    fn handle_branch(
+        state: &mut State,
+        rest: &str,
+        line: &SourceLine,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<(), GitGraphError> {
         let (name, attr_rest) = Self::read_name(rest);
         if name.is_empty() {
             return Err(GitGraphError::MissingBranchName("branch"));
@@ -287,7 +300,12 @@ impl GitGraphSyntaxParser {
                     trace!(branch = %name, order = %attr.value, "Branch order attribute");
                     order = attr.value.parse::<f64>().ok();
                 }
-                _ => warn!(skipped = true, ?attr, "Ignoring unknown branch attribute"),
+                _ => skip!(
+                    diagnostics,
+                    Some(line.number),
+                    line.text.trim(),
+                    "Ignoring unknown branch attribute"
+                ),
             }
         }
         if state.branches.contains_key(&name) {
@@ -317,7 +335,12 @@ impl GitGraphSyntaxParser {
         }
     }
 
-    fn handle_merge(state: &mut State, rest: &str) -> Result<(), GitGraphError> {
+    fn handle_merge(
+        state: &mut State,
+        rest: &str,
+        line: &SourceLine,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<(), GitGraphError> {
         let (other_branch, attr_rest) = Self::read_name(rest);
         if other_branch.is_empty() {
             return Err(GitGraphError::MissingBranchName("merge"));
@@ -331,12 +354,20 @@ impl GitGraphSyntaxParser {
                 Some("id") => custom_id = Some(attr.value),
                 Some("type") => match attribute_type(&attr.value) {
                     Some(value) => override_type = Some(value),
-                    None => {
-                        warn!(skipped = true, merge_type = %attr.value.to_uppercase(), "Unknown merge type; using MERGE")
-                    }
+                    None => skip!(
+                        diagnostics,
+                        Some(line.number),
+                        line.text.trim(),
+                        "Unknown merge type; using MERGE"
+                    ),
                 },
                 Some("tag") => tags.push(attr.value),
-                _ => warn!(skipped = true, ?attr, "Ignoring unknown merge attribute"),
+                _ => skip!(
+                    diagnostics,
+                    Some(line.number),
+                    line.text.trim(),
+                    "Ignoring unknown merge attribute"
+                ),
             }
         }
 
@@ -391,7 +422,12 @@ impl GitGraphSyntaxParser {
         Ok(())
     }
 
-    fn handle_cherry_pick(state: &mut State, rest: &str) -> Result<(), GitGraphError> {
+    fn handle_cherry_pick(
+        state: &mut State,
+        rest: &str,
+        line: &SourceLine,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<(), GitGraphError> {
         let mut source_id = None;
         let mut parent = None;
         let mut tags = Vec::new();
@@ -400,9 +436,10 @@ impl GitGraphSyntaxParser {
                 Some("id") => source_id = Some(attr.value),
                 Some("parent") => parent = Some(attr.value),
                 Some("tag") => tags.push(attr.value),
-                _ => warn!(
-                    skipped = true,
-                    ?attr,
+                _ => skip!(
+                    diagnostics,
+                    Some(line.number),
+                    line.text.trim(),
                     "Ignoring unknown cherry-pick attribute"
                 ),
             }
@@ -464,31 +501,35 @@ impl GitGraphSyntaxParser {
 }
 
 impl GitGraphSyntaxParser {
-    pub(crate) fn parse(&self, input: &str) -> Result<Vec<Statement>> {
+    pub(crate) fn parse(
+        &self,
+        input: &str,
+        main_branch: &str,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<Vec<Statement>> {
         trace!("Parsing git graph syntax");
-        let config = GitGraphConfig::from_input(input);
-        let mut state = State::new(&config.main_branch_name);
+        let mut state = State::new(main_branch);
 
         let source = Source::new(input);
-        for line in skip_accessibility(source.lines()) {
-            let line = line.text.trim();
+        for source_line in skip_accessibility(source.lines()) {
+            let line = source_line.text.trim();
 
             // Header line (with optional orientation suffix)
             if line.to_lowercase().starts_with("gitgraph") {
                 continue;
             }
             if let Some(rest) = strip_keyword(line, "cherry-pick") {
-                Self::handle_cherry_pick(&mut state, rest)?;
+                Self::handle_cherry_pick(&mut state, rest, &source_line, diagnostics)?;
             } else if let Some(rest) = strip_keyword(line, "commit") {
-                Self::handle_commit(&mut state, rest);
+                Self::handle_commit(&mut state, rest, &source_line, diagnostics);
             } else if let Some(rest) = strip_keyword(line, "branch") {
-                Self::handle_branch(&mut state, rest)?;
+                Self::handle_branch(&mut state, rest, &source_line, diagnostics)?;
             } else if let Some(rest) =
                 strip_keyword(line, "checkout").or_else(|| strip_keyword(line, "switch"))
             {
                 Self::handle_checkout(&mut state, rest)?;
             } else if let Some(rest) = strip_keyword(line, "merge") {
-                Self::handle_merge(&mut state, rest)?;
+                Self::handle_merge(&mut state, rest, &source_line, diagnostics)?;
             } else {
                 trace!(line, "Ignoring unrecognized git graph line");
             }
@@ -525,6 +566,10 @@ fn attribute_type(value: &str) -> Option<CommitType> {
 mod tests {
     use super::*;
 
+    fn parse(input: &str) -> Result<Vec<Statement>> {
+        GitGraphSyntaxParser::new().parse(input, "main", &mut Diagnostics::default())
+    }
+
     fn commits(nodes: &[Statement]) -> Vec<(&String, &CommitMeta)> {
         nodes
             .iter()
@@ -544,9 +589,8 @@ mod tests {
 
     #[test]
     fn test_parse_simple_commits() {
-        let parser = GitGraphSyntaxParser::new();
         let input = "gitGraph\n   commit\n   commit\n   commit";
-        let nodes = parser.parse(input).unwrap();
+        let nodes = parse(input).unwrap();
 
         assert_eq!(commits(&nodes).len(), 3);
         assert_eq!(edges(&nodes).len(), 2);
@@ -554,7 +598,6 @@ mod tests {
 
     #[test]
     fn test_parse_with_branches() {
-        let parser = GitGraphSyntaxParser::new();
         let input = r#"gitGraph
    commit
    commit
@@ -562,7 +605,7 @@ mod tests {
    checkout develop
    commit
    commit"#;
-        let nodes = parser.parse(input).unwrap();
+        let nodes = parse(input).unwrap();
 
         // 4 commits, no branch pseudo-nodes
         assert_eq!(commits(&nodes).len(), 4);
@@ -572,7 +615,6 @@ mod tests {
 
     #[test]
     fn test_parse_with_merge() {
-        let parser = GitGraphSyntaxParser::new();
         let input = r#"gitGraph
    commit
    branch develop
@@ -580,7 +622,7 @@ mod tests {
    commit
    checkout main
    merge develop"#;
-        let nodes = parser.parse(input).unwrap();
+        let nodes = parse(input).unwrap();
 
         // 2 commits + 1 merge commit
         assert_eq!(commits(&nodes).len(), 3);
@@ -590,7 +632,6 @@ mod tests {
 
     #[test]
     fn test_merge_with_attributes() {
-        let parser = GitGraphSyntaxParser::new();
         let input = r#"gitGraph
    commit
    branch develop
@@ -598,7 +639,7 @@ mod tests {
    checkout main
    commit
    merge develop id: "customID" tag: "customTag" type: REVERSE"#;
-        let nodes = parser.parse(input).unwrap();
+        let nodes = parse(input).unwrap();
 
         let (_, meta) = commits(&nodes)
             .into_iter()
@@ -610,38 +651,31 @@ mod tests {
 
     #[test]
     fn test_branch_order_attribute() {
-        let parser = GitGraphSyntaxParser::new();
         let input = "gitGraph\n commit\n branch test1 order: 3\n commit\n checkout test1\n commit";
-        let nodes = parser.parse(input).unwrap();
+        let nodes = parse(input).unwrap();
         assert_eq!(commits(&nodes).len(), 3);
     }
 
     #[test]
     fn test_error_checkout_unknown_branch() {
-        let parser = GitGraphSyntaxParser::new();
-        let err = parser
-            .parse("gitGraph\n commit\n checkout doesNotExist")
-            .unwrap_err();
+        let err = parse("gitGraph\n commit\n checkout doesNotExist").unwrap_err();
         assert!(err.to_string().contains("not yet created"));
     }
 
     #[test]
     fn test_error_duplicate_branch() {
-        let parser = GitGraphSyntaxParser::new();
-        let err = parser.parse("gitGraph\n commit\n branch main").unwrap_err();
+        let err = parse("gitGraph\n commit\n branch main").unwrap_err();
         assert!(err.to_string().contains("existing branch"));
     }
 
     #[test]
     fn test_error_merge_self() {
-        let parser = GitGraphSyntaxParser::new();
-        let err = parser.parse("gitGraph\n commit\n merge main").unwrap_err();
+        let err = parse("gitGraph\n commit\n merge main").unwrap_err();
         assert!(err.to_string().contains("itself"));
     }
 
     #[test]
     fn test_cherry_pick_basic() {
-        let parser = GitGraphSyntaxParser::new();
         let input = r#"gitGraph
    commit id: "A"
    branch develop
@@ -649,7 +683,7 @@ mod tests {
    checkout main
    commit id: "C"
    cherry-pick id: "B""#;
-        let nodes = parser.parse(input).unwrap();
+        let nodes = parse(input).unwrap();
         assert!(commits(&nodes)
             .iter()
             .any(|(_, meta)| meta.tags == ["cherry-pick:B"]));
@@ -657,19 +691,13 @@ mod tests {
 
     #[test]
     fn test_multiple_tags() {
-        let parser = GitGraphSyntaxParser::new();
-        let nodes = parser
-            .parse("gitGraph\n commit tag: \"v1.0\" tag: \"rc1\"")
-            .unwrap();
+        let nodes = parse("gitGraph\n commit tag: \"v1.0\" tag: \"rc1\"").unwrap();
         assert_eq!(commits(&nodes)[0].1.tags, ["v1.0", "rc1"]);
     }
 
     #[test]
     fn test_commit_msg_does_not_leak_into_attributes() {
-        let parser = GitGraphSyntaxParser::new();
-        let nodes = parser
-            .parse("gitGraph\n commit msg: \"contains tag: v9 and id: x\"")
-            .unwrap();
+        let nodes = parse("gitGraph\n commit msg: \"contains tag: v9 and id: x\"").unwrap();
         let commits = commits(&nodes);
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].0, "c1");

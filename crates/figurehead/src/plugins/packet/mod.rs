@@ -26,7 +26,7 @@ pub use layout::{layout as packet_layout, PacketRow, RowSegment, BITS_PER_ROW};
 pub use parser::PacketParser;
 pub use renderer::PacketRenderer;
 
-use crate::core::{header_confidence, DiagramPipeline, RenderConfig};
+use crate::core::{header_confidence, Diagnostics, DiagramPipeline, RenderConfig};
 use crate::plugins::pie::first_content_word;
 use anyhow::Result;
 
@@ -50,7 +50,12 @@ impl DiagramPipeline for PacketPipeline {
         header_confidence(&first_content_word(input), self.headers())
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let diagram = PacketParser::new().parse(input)?;
         Ok(PacketRenderer::new(*config).render(&diagram))
     }
@@ -75,9 +80,10 @@ mod tests {
     #[test]
     fn full_pipeline() {
         let out = PacketPipeline
-            .process(
+            .render(
                 "packet\ntitle UDP\n+16: \"Source Port\"\n+16: \"Destination Port\"\n",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.contains("UDP"));

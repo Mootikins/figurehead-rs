@@ -13,7 +13,7 @@ pub use database::{JourneyDatabase, JourneySection, JourneyTask};
 pub use parser::{parse_journey, JourneyParseError};
 pub use renderer::JourneyRenderer;
 
-use crate::core::{DiagramPipeline, RenderConfig};
+use crate::core::{Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 
 /// Pipeline for the `journey` diagram type
@@ -32,7 +32,12 @@ impl DiagramPipeline for JourneyPipeline {
         &["journey"]
     }
 
-    fn process(&self, input: &str, config: &RenderConfig) -> Result<String> {
+    fn render(
+        &self,
+        input: &str,
+        config: &RenderConfig,
+        _diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let db = parse_journey(input)?;
         JourneyRenderer::new(config.style).render(&db)
     }
@@ -50,9 +55,10 @@ mod tests {
     #[test]
     fn full_pipeline_renders() {
         let out = JourneyPipeline
-            .process(
+            .render(
                 "journey\ntitle T\nsection S\nTask: 3: Me\n",
                 &RenderConfig::default(),
+                &mut Diagnostics::default(),
             )
             .unwrap();
         assert!(out.contains("Task"));
