@@ -160,6 +160,14 @@ pub(super) fn order_units(graph: &Graph, ranked: &Ranked) -> Vec<usize> {
 ///
 /// Each rank then holds the left lanes (the outer slot first), the nodes in
 /// their order, and the right lanes.
+///
+/// Known limit: a lane always stands outside all the nodes of its rank,
+/// also where the barycenter order put it between two nodes. On 2000
+/// random graphs this added 3 to 4 % crossings and 1 % route length; some
+/// graphs get worse (one graph went from 3 to 13 crossings, and one from
+/// a width of 58 to 76).
+// shortcut: lanes stand only at the sides of a rank; give slots between
+// the nodes too if a diagram needs fewer crossings.
 fn put_lanes_in_slots(layers: &mut [Vec<usize>], ranked: &Ranked, count: usize) {
     let lane = |u: usize| u >= count;
     // The lane cells in the rank above each lane cell
