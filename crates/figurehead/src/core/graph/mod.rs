@@ -240,6 +240,15 @@ impl<T> Default for EdgeLabels<T> {
 }
 
 impl<T> EdgeLabels<T> {
+    /// The label at one place
+    pub(crate) fn at_mut(&mut self, place: labels::Place) -> &mut Option<T> {
+        match place {
+            labels::Place::Start => &mut self.start,
+            labels::Place::Middle => &mut self.middle,
+            labels::Place::End => &mut self.end,
+        }
+    }
+
     /// The three places in order. A `None` is a place without a label
     pub fn places(&self) -> [Option<&T>; 3] {
         [self.start.as_ref(), self.middle.as_ref(), self.end.as_ref()]
@@ -379,7 +388,8 @@ pub(crate) fn inside(
 /// `edges + labels` rounds. The width plus the height of the layout (with
 /// its margin) may grow to at most 4 times their first value: a round
 /// that would pass that limit takes half of its growth, or less. The retry keeps the round with the fewest
-/// failures. Each failure that stays gets a `Violation`.
+/// failures. Each failure that stays gets a `Violation`. A label without
+/// room gets a rectangle beside its route, which can cover other parts.
 pub(crate) fn layout(graph: &Graph) -> Layout {
     let edges = &graph.edges;
     let label_count: usize = edges
@@ -540,6 +550,13 @@ impl Best {
                 route.labels = labels;
             }
         }
+        let size = self.boxes.size;
+        for u in &self.unplaced {
+            if let Some(route) = routes[u.edge].as_mut() {
+                let rect = fallback_label(&route.cells, u, size);
+                *route.labels.at_mut(u.place) = Some(rect);
+            }
+        }
         Layout {
             size: self.boxes.size,
             nodes: self.boxes.nodes,
@@ -549,6 +566,20 @@ impl Best {
         }
         .trimmed()
     }
+}
+
+/// The rectangle of a label without room: beside the route cell at the
+/// place of the label, inside the layout. It can cover other parts.
+fn fallback_label(cells: &[(usize, usize)], u: &Unplaced, size: Size) -> Rect {
+    let k = match u.place {
+        labels::Place::Start => 0,
+        labels::Place::Middle => cells.len() / 2,
+        labels::Place::End => cells.len().saturating_sub(1),
+    };
+    let (x, y) = cells.get(k).copied().unwrap_or((0, 0));
+    let x = (x + 1).min(size.w.saturating_sub(u.size.w));
+    let y = y.min(size.h.saturating_sub(u.size.h));
+    Rect::new(x, y, u.size.w, u.size.h)
 }
 
 /// The place of a group in a layout

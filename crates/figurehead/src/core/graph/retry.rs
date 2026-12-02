@@ -453,6 +453,21 @@ mod tests {
                 .iter()
                 .map(|g| {
                     let out = layout(g);
+                    // A label without room has a fallback rectangle too. A
+                    // label with room hides no corner of its route.
+                    for (k, (e, route)) in g.edges.iter().zip(&out.edges).enumerate() {
+                        let route = route.as_ref().expect("a route");
+                        assert_eq!(route.labels.middle.is_some(), e.labels.middle.is_some());
+                        let item = Item::Edge(EdgeId(k));
+                        if out.violations.iter().any(|v| v.item == item) {
+                            continue;
+                        }
+                        let rect = route.labels.middle.expect("a label");
+                        let corner = (1..route.cells.len() - 1)
+                            .filter(|&c| super::super::straight_at(&route.cells, c).is_none())
+                            .any(|c| rect.contains_point(route.cells[c].0, route.cells[c].1));
+                        assert!(!corner, "edge {k}: {rect:?}");
+                    }
                     let misses = out.violations.iter().filter(|v| v.rule == Rule::Label);
                     let misses = misses.count();
                     eprintln!("ER-like {:?}: {misses} labels without room", out.size);

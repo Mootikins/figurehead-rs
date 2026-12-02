@@ -2,7 +2,8 @@
 //!
 //! A label stands on free cells (see `Occupied`): no box, border, title,
 //! other route or other label. It can cover its own route, as an inline
-//! flowchart label does, but not its own end cells, which hold the marks.
+//! flowchart label does, but not its own end cells, which hold the marks,
+//! and not its corners, which show where the line turns.
 //!
 //! - A middle label stands on its route or beside it, as near to the
 //!   middle cell of the route as possible.
@@ -51,6 +52,11 @@ pub(crate) fn place_labels(
     let mut out = vec![EdgeLabels::default(); edges.len()];
     for (e, (edge, route)) in edges.iter().zip(routes).enumerate() {
         let Some(route) = route else { continue };
+        // The corners of the route: a label does not hide them
+        let corners: Vec<(usize, usize)> = (1..route.cells.len().saturating_sub(1))
+            .filter(|&k| straight_at(&route.cells, k).is_none())
+            .map(|k| route.cells[k])
+            .collect();
         let wanted = [
             (Place::Middle, edge.labels.middle),
             (Place::Start, edge.labels.start),
@@ -65,6 +71,7 @@ pub(crate) fn place_labels(
                     && cells_of(r).all(|c| {
                         c != route.cells[0]
                             && c != route.cells[route.cells.len() - 1]
+                            && !corners.contains(&c)
                             && occupied.is_free_for(c, e)
                     })
             };
