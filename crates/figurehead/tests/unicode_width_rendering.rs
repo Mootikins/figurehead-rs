@@ -11,25 +11,29 @@ use figurehead::{Diagnostics, DiagramPipeline};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// The text in groups with their cells (decision D2). A group is a character
-/// with the skin tones, joiners, VS16 and joined characters after it. A group
-/// with a joiner or VS16 uses `str::width`. Other groups use the sum of the
-/// character widths.
+/// with the joiners, VS16, skin tones, keycap marks, tags and joined
+/// characters after it, or a flag of two letters. A group of more than one
+/// character uses `str::width`. A group of one character uses its width.
 fn groups(text: &str) -> Vec<(String, usize)> {
     let chars: Vec<char> = text.chars().collect();
-    let joins = |c: char| matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}');
+    let joins = |c: char| matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{20e3}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}');
+    let flag = |c: char| matches!(c, '\u{1f1e6}'..='\u{1f1ff}');
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let start = i;
         i += 1;
+        if flag(chars[start]) && chars.get(i).copied().is_some_and(flag) {
+            i += 1;
+        }
         while i < chars.len() && (joins(chars[i]) || chars[i - 1] == '\u{200d}') {
             i += 1;
         }
         let group: String = chars[start..i].iter().collect();
-        let width = if group.contains(['\u{200d}', '\u{fe0f}']) {
+        let width = if i - start > 1 {
             UnicodeWidthStr::width(group.as_str())
         } else {
-            group.chars().filter_map(UnicodeWidthChar::width).sum()
+            UnicodeWidthChar::width(chars[start]).unwrap_or(0)
         };
         out.push((group, width));
     }
@@ -743,7 +747,8 @@ fn each_diagram_type_uses_the_cell_rule() {
     }
 }
 
-/// Decision D2: a joined emoji, a VS16 emoji and a flag each use 2 cells, as
+/// Decision D2: a joined emoji, a VS16 emoji, a flag, a skin tone, a keycap
+/// and a tag sequence each use 2 cells, as
 /// `UnicodeWidthStr::width` gives for the full unit. Thus each line of a box
 /// has the same width as the lines of a box with one wide letter.
 #[test]
@@ -756,7 +761,15 @@ fn emoji_sequences_use_the_width_of_the_full_unit() {
             .collect()
     };
     let expected = lines("日");
-    for label in ["❤\u{fe0f}", "👨\u{200d}👩\u{200d}👧", "🇫🇷"] {
+    let england = "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+    for label in [
+        "❤\u{fe0f}",
+        "👨\u{200d}👩\u{200d}👧",
+        "🇫🇷",
+        "👍\u{1f3fd}",
+        "1\u{fe0f}\u{20e3}",
+        england,
+    ] {
         assert_eq!(lines(label), expected, "{label}");
     }
 }

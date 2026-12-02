@@ -41,9 +41,6 @@ const SPACING_MARKS: &[(char, char)] = &[
 
 const ZERO_WIDTH_JOINER: char = '\u{200d}';
 
-/// Variation selector 16: show the character before it as an emoji
-const VS16: char = '\u{fe0f}';
-
 /// The base of a mark at the start of a text or after a space. Renderers see a
 /// normal space as an empty cell, and can draw a line through it.
 const EMPTY_BASE: char = '\u{a0}';
@@ -135,12 +132,12 @@ pub fn is_mark(c: char) -> bool {
 /// take marks. A tab becomes a space. A mark that has no base gets one when
 /// [`push_unit`] writes it.
 ///
-/// The width of a unit is the sum of its character widths. A unit with a
-/// zero-width joiner or VS16, such as a joined emoji or `❤️`, uses the width
-/// that `UnicodeWidthStr::width` gives for the full unit: 2 for an emoji
-/// sequence (decision D2). Terminals do not agree on these widths. The width
-/// of a unit does not depend on the text around it, thus lines that are joined
-/// later keep their width.
+/// A unit of one character uses the width of the character. A unit of more
+/// characters uses the width that `UnicodeWidthStr::width` gives for the full
+/// unit, for example 2 for an emoji sequence (decision D2). Terminals do not
+/// agree on the width of emoji sequences. A mark with no base gets one more
+/// cell for its base. The width of a unit does not depend on the text around
+/// it, thus lines that are joined later keep their width.
 pub(crate) fn text_units(text: &str) -> impl Iterator<Item = (&str, usize)> {
     let is_flag = |c| matches!(c, '\u{1f1e6}'..='\u{1f1ff}');
     let mut rest = text;
@@ -163,8 +160,6 @@ pub(crate) fn text_units(text: &str) -> impl Iterator<Item = (&str, usize)> {
             rest = &rest[len..];
             continue;
         }
-        // A mark with no base gets a base of one cell.
-        let mut cells = char_cells(first) + usize::from(is_mark(first));
         let mut last = first;
         for c in rest[len..].chars() {
             if first == ' ' || is_plain(c) || is_ignored(c) {
@@ -174,16 +169,18 @@ pub(crate) fn text_units(text: &str) -> impl Iterator<Item = (&str, usize)> {
             if !(is_mark(c) || last == ZERO_WIDTH_JOINER || second_flag_letter) {
                 break;
             }
-            cells += char_cells(c);
             len += c.len_utf8();
             last = c;
         }
         let (unit, after) = rest.split_at(len);
         rest = after;
-        if unit.contains([ZERO_WIDTH_JOINER, VS16]) {
-            cells = unit.width() + usize::from(is_mark(first));
-        }
-        return Some((unit, cells));
+        let width = if len == first.len_utf8() {
+            char_cells(first)
+        } else {
+            unit.width()
+        };
+        // A mark with no base gets a base of one cell.
+        return Some((unit, width + usize::from(is_mark(first))));
     })
 }
 
@@ -555,7 +552,14 @@ mod tests {
             units("👨\u{200d}👩\u{200d}👧x"),
             [("👨\u{200d}👩\u{200d}👧", 2), ("x", 1)]
         );
-        assert_eq!(units("❤️👋🏽"), [("❤️", 2), ("👋🏽", 4)]);
+        // A unit of more than one character uses `str::width` (decision D2)
+        assert_eq!(units("❤️👋🏽"), [("❤️", 2), ("👋🏽", 2)]);
+        assert_eq!(
+            units("1\u{fe0f}\u{20e3}x"),
+            [("1\u{fe0f}\u{20e3}", 2), ("x", 1)]
+        );
+        let england = "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+        assert_eq!(units(england), [(england, 2)]);
         assert_eq!(units("🇫🇷🇯🇵🇫"), [("🇫🇷", 2), ("🇯🇵", 2), ("🇫", 1)]);
         // Each letter of a ligature uses its own cell
         assert_eq!(units("لا"), [("ل", 1), ("ا", 1)]);
@@ -601,10 +605,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn emoji_units_cut_overwrite_and_pad_as_one_unit() {
+        let england = "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+        for emoji in [
+            "日",
+            "❤️",
+            "👨\u{200d}👩\u{200d}👧",
+            "🇫🇷",
+            "👍🏽",
+            "1\u{fe0f}\u{20e3}",
+            england,
+        ] {
+            let text = format!("{emoji}{emoji}x");
+            assert_eq!(text_cells(&text), 5, "{emoji}");
+            assert_eq!(truncate_to_width(&text, 3, ""), emoji, "{emoji}");
+            assert_eq!(pad_text(emoji, 4), format!("{emoji}  "), "{emoji}");
+            let mut canvas = crate::core::AsciiCanvas::new(4, 1);
+            canvas.draw_text(0, 0, &format!("{emoji}ab"));
+            assert_eq!(canvas.to_string(), format!("{emoji}ab"), "{emoji}");
+            // An overwrite of the second cell removes the full unit, as for 日.
+            canvas.set_char(1, 0, '#');
+            assert_eq!(canvas.to_string(), "#ab", "{emoji}");
+        }
+    }
+
     proptest::proptest! {
         #[test]
         fn cuts_wraps_and_drawing_use_the_same_cells(
-            text in "[ab \t\u{1b}─日é\u{301}\u{e33}\u{e35}नि\u{94d}ल\u{93f}ا👨👩❤\u{fe0f}\u{200d}\u{200b}\u{202e}🏽🇫🇷]{0,24}",
+            text in "[ab1 \t\u{1b}─日é\u{301}\u{e33}\u{e35}नि\u{94d}ल\u{93f}ا👨👩👍🏴❤\u{fe0f}\u{200d}\u{200b}\u{202e}\u{20e3}\u{e0067}\u{e007f}🏽🇫🇷]{0,24}",
             max in 0usize..12,
         ) {
             let drawn = pad_text(&text, 0);
