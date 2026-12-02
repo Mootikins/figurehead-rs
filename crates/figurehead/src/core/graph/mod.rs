@@ -498,6 +498,9 @@ pub(crate) struct Route {
     pub labels: EdgeLabels<Rect>,
     /// True if the placement turned the edge to break a cycle
     pub reversed: bool,
+    /// True for the direct route of an edge without a legal route (it has
+    /// a `Violation`); the drawing can show it in a different way
+    pub fallback: bool,
 }
 
 /// The output of the core

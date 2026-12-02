@@ -591,6 +591,7 @@ mod tests {
             cells: cells.to_vec(),
             labels: EdgeLabels::default(),
             reversed: false,
+            fallback: false,
         })
     }
 

@@ -297,5 +297,6 @@ mod tests {
         assert_eq!(out.violations.len(), 1);
         assert_eq!(out.violations[0].rule, Rule::Path);
         assert_eq!(out.violations[0].item, Item::Edge(EdgeId(0)));
+        assert!(out.edges[0].as_ref().unwrap().fallback);
     }
 }

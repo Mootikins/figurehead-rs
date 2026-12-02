@@ -270,18 +270,22 @@ pub(crate) fn route_with(
             grid: &grid,
             edge: e,
         };
-        let cells = search.edge_cells(&runs[e]).unwrap_or_else(|segment| {
-            stuck.push(Stuck {
-                edge: EdgeId(e),
-                segment,
-            });
-            search.direct()
-        });
+        let (cells, fallback) = match search.edge_cells(&runs[e]) {
+            Ok(cells) => (cells, false),
+            Err(segment) => {
+                stuck.push(Stuck {
+                    edge: EdgeId(e),
+                    segment,
+                });
+                (search.direct(), true)
+            }
+        };
         grid.add_route(edges, e, &cells, &runs[e]);
         routes[e] = Some(Route {
             cells,
             labels: EdgeLabels::default(),
             reversed: boxes.reversed[e],
+            fallback,
         });
     }
     stuck.sort_unstable_by_key(|s: &Stuck| s.edge);
