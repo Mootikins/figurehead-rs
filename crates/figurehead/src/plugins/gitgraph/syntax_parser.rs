@@ -104,13 +104,13 @@ impl State {
         &mut self,
         id: String,
         label: Option<String>,
-        commit_type: &str,
+        commit_type: CommitType,
         tags: &[String],
         message: Option<String>,
         extra_parent: Option<(String, EdgeKind)>,
     ) {
         let meta = CommitMeta {
-            commit_type: CommitType::from_metadata(commit_type),
+            commit_type,
             tags: tags.to_vec(),
             message,
             branch: Some(self.current_branch.clone()),
@@ -155,7 +155,7 @@ impl State {
             id.clone(),
             CommitRecord {
                 branch: self.current_branch.clone(),
-                is_merge: commit_type == "MERGE",
+                is_merge: commit_type == CommitType::Merge,
                 parents,
             },
         );
@@ -249,15 +249,12 @@ impl GitGraphSyntaxParser {
         for attr in Self::scan_attributes(rest) {
             match attr.key.as_deref() {
                 Some("id") => id = Some(attr.value),
-                Some("type") => {
-                    let value = attr.value.to_uppercase();
-                    match value.as_str() {
-                        "NORMAL" | "REVERSE" | "HIGHLIGHT" => commit_type = Some(value),
-                        other => {
-                            warn!(commit_type = other, "Unknown commit type; using NORMAL")
-                        }
+                Some("type") => match attribute_type(&attr.value) {
+                    Some(value) => commit_type = Some(value),
+                    None => {
+                        warn!(commit_type = %attr.value.to_uppercase(), "Unknown commit type; using NORMAL")
                     }
-                }
+                },
                 Some("tag") => tags.push(attr.value),
                 Some("msg") | None => message = Some(attr.value),
                 Some(other) => {
@@ -270,8 +267,8 @@ impl GitGraphSyntaxParser {
             Some(id) if !id.is_empty() => id,
             _ => state.next_auto_id(),
         };
-        let commit_type = commit_type.unwrap_or_else(|| "NORMAL".to_string());
-        state.push_commit(commit_id, id, &commit_type, &tags, message, None);
+        let commit_type = commit_type.unwrap_or_default();
+        state.push_commit(commit_id, id, commit_type, &tags, message, None);
     }
 
     fn handle_branch(state: &mut State, rest: &str) -> Result<(), GitGraphError> {
@@ -328,13 +325,12 @@ impl GitGraphSyntaxParser {
         for attr in Self::scan_attributes(attr_rest) {
             match attr.key.as_deref() {
                 Some("id") => custom_id = Some(attr.value),
-                Some("type") => {
-                    let value = attr.value.to_uppercase();
-                    match value.as_str() {
-                        "NORMAL" | "REVERSE" | "HIGHLIGHT" => override_type = Some(value),
-                        other => warn!(merge_type = other, "Unknown merge type; using MERGE"),
+                Some("type") => match attribute_type(&attr.value) {
+                    Some(value) => override_type = Some(value),
+                    None => {
+                        warn!(merge_type = %attr.value.to_uppercase(), "Unknown merge type; using MERGE")
                     }
-                }
+                },
                 Some("tag") => tags.push(attr.value),
                 _ => warn!(?attr, "Ignoring unknown merge attribute"),
             }
@@ -369,18 +365,13 @@ impl GitGraphSyntaxParser {
             Some(id) if !id.is_empty() => id,
             _ => state.next_auto_id(),
         };
-        let commit_type = override_type.unwrap_or_else(|| "MERGE".to_string());
-        let commit_type = if commit_type == "MERGE" {
-            "MERGE".to_string()
-        } else {
-            commit_type
-        };
+        let commit_type = override_type.unwrap_or(CommitType::Merge);
         // Mermaid stores type MERGE with an optional customType override; the
         // override wins visually, so we record the override when present.
         state.push_commit(
             merge_id,
             custom_id,
-            &commit_type,
+            commit_type,
             &tags,
             Some(format!(
                 "merged branch {} into {}",
@@ -452,7 +443,7 @@ impl GitGraphSyntaxParser {
         state.push_commit(
             id,
             None,
-            "CHERRY_PICK",
+            CommitType::CherryPick,
             &tags,
             Some(format!(
                 "cherry-picked {} into {}",
@@ -509,6 +500,17 @@ impl GitGraphSyntaxParser {
 fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
     strip_prefix_ignore_case(line, keyword)
         .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// The commit type that a `type:` attribute gives. A diagram can give only
+/// `NORMAL`, `REVERSE` and `HIGHLIGHT`, in any letter case.
+fn attribute_type(value: &str) -> Option<CommitType> {
+    match value.to_uppercase().as_str() {
+        "NORMAL" => Some(CommitType::Normal),
+        "REVERSE" => Some(CommitType::Reverse),
+        "HIGHLIGHT" => Some(CommitType::Highlight),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

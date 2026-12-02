@@ -18,19 +18,6 @@ pub enum CommitType {
     CherryPick,
 }
 
-impl CommitType {
-    /// Parse from the uppercase string form used in syntax metadata
-    pub fn from_metadata(value: &str) -> Self {
-        match value {
-            "REVERSE" => CommitType::Reverse,
-            "HIGHLIGHT" => CommitType::Highlight,
-            "MERGE" => CommitType::Merge,
-            "CHERRY_PICK" => CommitType::CherryPick,
-            _ => CommitType::Normal,
-        }
-    }
-}
-
 /// Per-commit metadata beyond the core NodeData
 #[derive(Debug, Clone, Default)]
 pub struct CommitMeta {

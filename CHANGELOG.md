@@ -185,7 +185,8 @@ examples from the official mermaid syntax docs render successfully.
   `DiagramError`, `SyntaxParser`, `SyntaxNode` and `SyntaxMetadata`. Also
   removed are the trait methods `Parser::version`, `Parser::can_parse`,
   `Renderer::version`, `Renderer::format`, `LayoutAlgorithm::version`,
-  `Detector::diagram_type` and `Detector::patterns`. `GitGraphSyntaxParser` is
+  `Detector::diagram_type`, `Detector::patterns` and
+  `CommitType::from_metadata`. `GitGraphSyntaxParser` is
   private. To add a diagram type, implement `DiagramPipeline`.
 - A gitGraph tag that contains the character U+001F stays one tag. Before, the
   parser divided it into two tags.
