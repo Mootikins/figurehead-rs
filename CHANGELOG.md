@@ -69,6 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gitGraph `title` statement (the diagram title).
 - State diagrams show a note on a state inside a composite state, also if
   the `note` line is outside the composite block.
+- gitGraph: a repeated commit ID replaces the first commit, as in Mermaid.
+  The commit takes the new parent, the new branch and the last position.
+  Its children keep their link to it. A repeat directly after the first
+  copy gets no edge to itself. The new `GitGraphDatabase::replace_commit`
+  does this.
 
 ## [0.5.0] - 2026-12-02
 
@@ -304,8 +309,6 @@ because it is an external Mermaid plugin.
   such as `class Box~List~T~~`.
 - If copies of one state transition have different labels, only the last
   label shows.
-- For a repeated gitGraph commit ID, Figurehead warns as Mermaid does, but it
-  draws the commit at a different place.
 - A terminal that shows a joined emoji or a VS16 emoji (such as ❤️) in 2
   cells can show the border after it in a different column.
 

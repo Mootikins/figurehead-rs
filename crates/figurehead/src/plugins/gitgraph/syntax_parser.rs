@@ -136,8 +136,9 @@ impl State {
             meta,
         });
 
-        // Edge from previous HEAD (first parent)
-        if let Some(head) = self.head.clone() {
+        // Edge from previous HEAD (first parent). A commit that repeats the
+        // ID of the HEAD has itself as parent in Mermaid; it gets no edge.
+        if let Some(head) = self.head.clone().filter(|head| *head != id) {
             self.nodes.push(Statement::Edge {
                 from: head,
                 to: id.clone(),

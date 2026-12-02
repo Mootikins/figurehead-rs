@@ -65,7 +65,12 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
             match statement {
                 Statement::Commit { id, label, meta } => {
                     let label = label.as_deref().unwrap_or(&id);
-                    database.add_node(NodeData::with_shape(&id, label, NodeShape::Circle))?;
+                    let node = NodeData::with_shape(&id, label, NodeShape::Circle);
+                    if database.has_node(&id) {
+                        database.replace_commit(node);
+                    } else {
+                        database.add_node(node)?;
+                    }
                     database.set_commit_meta(&id, meta);
                     node_count += 1;
                 }

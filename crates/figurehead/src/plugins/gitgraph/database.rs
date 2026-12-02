@@ -132,6 +132,19 @@ impl GitGraphDatabase {
         Ok(())
     }
 
+    /// Replace a commit that has the same ID, as Mermaid does for a repeated
+    /// commit ID: the commit moves to the last position, and it loses its
+    /// parent edges. The edges to its children stay.
+    pub fn replace_commit(&mut self, node: NodeData) {
+        let id = node.id.clone();
+        self.insertion_order.retain(|other| *other != id);
+        self.insertion_order.push(id.clone());
+        self.edges.retain(|edge| edge.to != id);
+        self.edge_kinds.retain(|(_, to), _| *to != id);
+        self.commit_meta.remove(&id);
+        self.nodes.insert(id, node);
+    }
+
     /// Attach commit metadata (type, tags, message, branch) to a commit
     pub fn set_commit_meta(&mut self, id: impl Into<String>, meta: CommitMeta) {
         self.commit_meta.insert(id.into(), meta);

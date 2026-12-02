@@ -601,3 +601,40 @@ fn accessibility_block_text_is_not_a_statement() {
         figurehead::render(without_block).unwrap()
     );
 }
+
+// =============================================================================
+// A repeated commit ID (gitGraphAst.ts `commit`): Mermaid replaces the record
+// under the ID and gives it a new `seq`. Thus the commit takes the new parent,
+// the new branch and the last position. Its children keep the link to the ID.
+// =============================================================================
+
+#[test]
+fn test_repeated_commit_id_later_on_another_branch() {
+    let input =
+        "gitGraph\n  commit id: \"A\"\n  commit id: \"B\"\n  branch x\n  commit id: \"A\"\n";
+    let db = parse(input).unwrap();
+    assert_eq!(db.commit_sequence(), ["B", "A"]);
+    assert_eq!(db.branch_of("A"), "x");
+    assert_eq!(db.predecessors("A"), ["B"]);
+    assert_eq!(db.predecessors("B"), ["A"]);
+
+    let output = render(input).unwrap();
+    assert_eq!(output.matches('A').count(), 1, "{output}");
+    let (b, a) = (output.find('B').unwrap(), output.find('A').unwrap());
+    assert!(b < a, "A is after B:\n{output}");
+}
+
+#[test]
+fn test_repeated_commit_id_directly_after_the_first_copy() {
+    let input =
+        "gitGraph\n  commit id: \"A\"\n  commit id: \"A\" tag: \"v2\"\n  commit id: \"C\"\n";
+    let db = parse(input).unwrap();
+    assert_eq!(db.commit_sequence(), ["A", "C"]);
+    assert!(db.predecessors("A").is_empty(), "no edge A -> A");
+    assert_eq!(db.edge_count(), 1);
+    assert_eq!(db.commit_meta("A").unwrap().tags, ["v2"]);
+
+    let output = render(input).unwrap();
+    assert_eq!(output.matches('A').count(), 1, "{output}");
+    assert!(output.contains("v2"), "{output}");
+}
