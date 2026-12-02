@@ -142,6 +142,10 @@ examples from the official mermaid syntax docs render successfully.
   direction controls, are not drawn. The library error messages can still
   contain them. The CLI shows each of them in an error message as an escape,
   such as `\u{1b}`. The new function `core::escape_controls` does this.
+- The compact and pretty log formats show these characters as escapes. The
+  pretty format has no colors now. The JSON format escapes only the control
+  characters, and keeps direction controls. tracing-subscriber 0.3.22 escapes
+  only the message field. In WASM, the logs go to the browser console.
 - Composite states keep the wide text of their titles, labels and notes. Before,
   each wide character could erase the one before it.
 - Flowchart shapes center labels that are not ASCII by cells, not by bytes.

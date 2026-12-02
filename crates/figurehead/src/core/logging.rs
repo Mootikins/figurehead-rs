@@ -87,8 +87,14 @@ use std::str::FromStr;
 
 #[cfg(not(target_arch = "wasm32"))]
 use tracing_subscriber::{
-    fmt::{self, format::FmtSpan},
+    field::RecordFields,
+    fmt::{
+        self,
+        format::{DefaultFields, FmtSpan, Writer},
+        FmtContext, FormatEvent, FormatFields,
+    },
     layer::SubscriberExt,
+    registry::LookupSpan,
     util::SubscriberInitExt,
     EnvFilter, Registry,
 };
@@ -212,7 +218,8 @@ pub fn init_logging(
                             .with_level(true)
                             .with_file(false)
                             .with_line_number(false)
-                            .with_span_events(FmtSpan::NONE),
+                            .with_span_events(FmtSpan::NONE)
+                            .fmt_fields(EscapedFields(DefaultFields::new())),
                     )
                     .try_init()?;
             }
@@ -227,7 +234,8 @@ pub fn init_logging(
                             .with_file(true)
                             .with_line_number(true)
                             .with_span_events(FmtSpan::ACTIVE)
-                            .pretty(),
+                            .pretty()
+                            .map_event_format(EscapedEvents),
                     )
                     .try_init()?;
             }
@@ -249,6 +257,49 @@ pub fn init_logging(
         }
 
         Ok(())
+    }
+}
+
+/// Field text with each character that `escape_controls` escapes as an
+/// escape. Fields can contain input text, and the logs go to a terminal.
+#[cfg(not(target_arch = "wasm32"))]
+struct EscapedFields<F>(F);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'writer, F: for<'a> FormatFields<'a> + 'static> FormatFields<'writer> for EscapedFields<F> {
+    fn format_fields<R: RecordFields>(
+        &self,
+        mut writer: Writer<'writer>,
+        fields: R,
+    ) -> std::fmt::Result {
+        let mut text = String::new();
+        self.0.format_fields(Writer::new(&mut text), fields)?;
+        std::fmt::Write::write_str(&mut writer, &super::escape_controls(&text))
+    }
+}
+
+/// Event text with each character that `escape_controls` escapes as an
+/// escape. The pretty format writes the event fields itself, so it needs this
+/// wrapper. The text has no colors.
+#[cfg(not(target_arch = "wasm32"))]
+struct EscapedEvents<E>(E);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<S, N, E> FormatEvent<S, N> for EscapedEvents<E>
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+    E: FormatEvent<S, N>,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut writer: Writer<'_>,
+        event: &tracing::Event<'_>,
+    ) -> std::fmt::Result {
+        let mut text = String::new();
+        self.0.format_event(ctx, Writer::new(&mut text), event)?;
+        std::fmt::Write::write_str(&mut writer, &super::escape_controls(&text))
     }
 }
 

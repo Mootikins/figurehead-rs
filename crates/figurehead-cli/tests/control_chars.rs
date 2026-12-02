@@ -96,3 +96,31 @@ fn errors_show_control_characters_as_escapes() {
         "Error: Line 2: invalid pie statement: '\\u{1b}[31mbad'\n"
     );
 }
+
+#[test]
+fn logs_show_control_characters_as_escapes() {
+    let input = format!("flowchart LR\nA\u{1b}[31m{FORMAT} --\nB --> C\n");
+    for format in ["compact", "pretty", "json"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_figurehead"))
+            .args(["convert", "--color", "never", "--log-format", format])
+            .env_remove("FIGUREHEAD_LOG_LEVEL")
+            .env_remove("RUST_LOG")
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let stderr = String::from_utf8(child.wait_with_output().unwrap().stderr).unwrap();
+        assert!(stderr.contains("WARN"), "{format}: {stderr}");
+        // JSON escapes control characters, and it keeps the other characters.
+        let bad = |c| unsafe_char(c) && (format != "json" || c.is_control());
+        assert!(!stderr.chars().any(bad), "{format}: {stderr:?}");
+    }
+}
