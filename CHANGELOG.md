@@ -57,7 +57,7 @@ examples from the official mermaid syntax docs render successfully.
   - **Interactive Editor** (`index.html`): Full-featured editor with examples and controls
   - Rust-based HTTP server for serving web examples
   - Justfile commands: `just wasm-build`, `just web-server`, `just web`
-  - Conditional compilation for WASM logging (uses `tracing-wasm` for browser console)
+  - Conditional compilation for WASM logging (WARN and ERROR events go to the browser console)
   - Comprehensive documentation
   - A CI job that checks the WASM build
 - **Structured Logging**: Comprehensive logging infrastructure using the `tracing` crate
@@ -75,6 +75,10 @@ examples from the official mermaid syntax docs render successfully.
   - Component filtering: Ability to filter logs by specific components using RUST_LOG syntax
 
 ### Changed
+- The WASM build does not use `tracing-wasm` now. That crate brought in
+  `tracing-subscriber` 0.2.25, which has a known vulnerability. The browser
+  console shows only WARN and ERROR events, and the editor makes no
+  performance marks.
 - `figurehead validate` fails if a parser skips a statement. It shows the
   warnings of the parser. `convert` continues to skip a bad statement. The
   sequence, gitGraph, timeline, journey, kanban and info parsers do not report

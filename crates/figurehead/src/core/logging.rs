@@ -39,7 +39,8 @@
 //! # WASM Compatibility
 //!
 //! The logging infrastructure is designed to work in WASM environments.
-//! For WASM builds, use `tracing-wasm` instead of `tracing-subscriber`.
+//! In WASM, `init_logging` sends only WARN and ERROR events to the browser
+//! console, with `console.warn`.
 //!
 //! # Adding Tracing to Custom Plugins
 //!
@@ -100,7 +101,40 @@ use tracing_subscriber::{
 };
 
 #[cfg(target_arch = "wasm32")]
-use tracing_wasm::WASMLayerConfig;
+use tracing_subscriber::{
+    filter::LevelFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt, Registry,
+};
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = console, js_name = warn)]
+    fn console_warn(text: &str);
+}
+
+/// Collects the text of one event, and writes it with `console.warn` when it
+/// is dropped.
+#[cfg(target_arch = "wasm32")]
+struct ConsoleWriter(Vec<u8>);
+
+#[cfg(target_arch = "wasm32")]
+impl std::io::Write for ConsoleWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for ConsoleWriter {
+    fn drop(&mut self) {
+        console_warn(String::from_utf8_lossy(&self.0).trim_end());
+    }
+}
 
 /// Log format options
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,14 +200,19 @@ pub fn init_logging(
 ) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_arch = "wasm32")]
     {
-        // WASM builds use tracing-wasm which logs to browser console
-        // tracing-wasm v0.1.0 doesn't support level filtering in config,
-        // but we can use EnvFilter if needed. For now, use default config.
-        // Log level filtering can be done via RUST_LOG env var in browser console.
-        // Format parameter is ignored in WASM (always logs to console)
-        let _ = format; // Suppress unused warning
-        tracing_wasm::set_as_global_default_with_config(WASMLayerConfig::default());
-
+        // The browser console shows only WARN and ERROR events. More events
+        // make the editor slow. The level and the format have no effect.
+        let _ = format;
+        Registry::default()
+            .with(LevelFilter::WARN)
+            .with(
+                fmt::Layer::default()
+                    .with_writer(|| ConsoleWriter(Vec::new()))
+                    .with_ansi(false)
+                    // The default timer reads the system clock, which panics in WASM.
+                    .without_time(),
+            )
+            .try_init()?;
         Ok(())
     }
 

@@ -86,8 +86,9 @@ console.log(`Nodes: ${data.node_count}, Edges: ${data.edge_count}`);
 
 ## Logging in WASM
 
-Logging in WASM builds uses `tracing-wasm`, which outputs to the browser console.
-All tracing spans and events from the native build are available in WASM.
+The WASM build writes only WARN and ERROR events to the browser console, with
+`console.warn`. It does not write spans or events at lower levels, because
+these make the editor slow.
 
 To see logs, open your browser's developer console (F12).
 
