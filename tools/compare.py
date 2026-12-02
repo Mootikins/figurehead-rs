@@ -20,10 +20,12 @@ compares the exit code, stdout and stderr. Some flowcharts give a different
 drawing on each run. For a difference, the script thus runs each binary 12
 more times, and it counts the job as equal if the two sets of results overlap.
 
-The report gives, for each diagram type: the number of changed drawings, the
-total canvas area (rows x columns) before and after, and each drawing that
-grew more than 25 %. Then it shows diffs: all of them if there are fewer than
-30, else the largest 10 and 20 random ones (fixed seed).
+The report counts two kinds of difference: a different stdout or exit code,
+and a difference only in stderr (for example a log line). For each diagram
+type it gives the number of changed drawings, the total canvas area
+(rows x columns) before and after, and each drawing that grew more than 25 %.
+Then it shows diffs: all of them if there are fewer than 30, else the largest
+10 and 20 random ones (fixed seed).
 
 Options:
   --show N        Show at most N diffs (default: 30).
@@ -33,7 +35,8 @@ Options:
                   list each job that gives more than one result.
   --mermaid DIR   Use DIR as the Mermaid repository (default: mermaid/).
 
-The exit code is 0 if the binaries give equal output, else 1.
+The exit code is 0 if the binaries give equal output, else 1. It is 2 if an
+argument is not correct or the Mermaid docs are missing.
 """
 
 import argparse
@@ -67,8 +70,6 @@ def collect_cases(mermaid, variants):
     for f in sorted(glob.glob(os.path.join(mermaid, "demos/*.html"))):
         for i, m in enumerate(pre.finditer(open(f, encoding="utf8").read())):
             cases.append((f"demo/{os.path.basename(f)}#{i}", html.unescape(m.group(1))))
-    if not docs:
-        print(f"note: no Mermaid docs in {mermaid}; only samples/ is used", file=sys.stderr)
     for f in sorted(glob.glob(os.path.join(ROOT, "samples/*.mmd"))):
         t = open(f, encoding="utf8").read()
         n = os.path.basename(f)
@@ -151,19 +152,28 @@ def unified(a, b):
     )
 
 
-def report(new, cases, diffs, show):
+def stderr_only(diff):
+    _, a, b = diff
+    return a[:2] == b[:2]
+
+
+def report(new, diffs, show):
     """Print the area and growth report for each type, then the chosen diffs."""
-    types = {}
+    texts = {job[0]: job[1] for job, _, _ in diffs}
     with ThreadPoolExecutor(os.cpu_count()) as ex:
-        for (name, _), kind in zip(cases, ex.map(lambda c: diagram_type(new, c[1]), cases)):
-            types[name] = kind
+        types = dict(zip(texts, ex.map(lambda text: diagram_type(new, text), texts.values())))
     by_type = collections.defaultdict(list)
     for d in diffs:
         by_type[types[d[0][0]]].append(d)
     for kind, group in sorted(by_type.items()):
+        logs = sum(map(stderr_only, group))
+        group = [d for d in group if not stderr_only(d)]
         before = sum(area(a) for _, a, _ in group)
         after = sum(area(b) for _, _, b in group)
-        print(f"type {kind}: changed {len(group)}, area before {before}, after {after}")
+        print(
+            f"type {kind}: changed {len(group)}, area before {before}, after {after},"
+            f" stderr only {logs}"
+        )
         for (name, _, style), a, b in group:
             if area(a) and area(b) > GROWTH * area(a):
                 print(f"  grew {100 * area(b) // area(a) - 100} %: {name} {style}")
@@ -204,13 +214,20 @@ def main():
     for binary in (args.old, args.new):
         if not os.access(binary, os.X_OK):
             parser.error(f"not an executable file: {binary}")
+    if not os.path.isdir(os.path.join(args.mermaid, "packages/mermaid/src/docs/syntax")):
+        parser.error(
+            f"no Mermaid docs in {args.mermaid}. To get them, run in the repository:"
+            " git clone --depth 1 https://github.com/mermaid-js/mermaid mermaid"
+        )
 
     cases = collect_cases(args.mermaid, args.variants or args.stable)
     jobs = [(name, text, style) for name, text in cases for style in STYLES]
     same, unstable, diffs = compare(args.old, args.new, jobs)
-    print(f"inputs {len(cases)}, jobs {len(jobs)}, equal {same}, different {len(diffs)}")
+    logs = sum(map(stderr_only, diffs))
+    print(f"inputs {len(cases)}, jobs {len(jobs)}, equal {same}")
+    print(f"different stdout or exit code {len(diffs) - logs}, different stderr only {logs}")
     print(f"unstable jobs with an equal result: {len(unstable)}")
-    report(args.new, cases, diffs, args.show)
+    report(args.new, diffs, args.show)
     bad = stability(args.new, jobs, args.stable) if args.stable else []
     sys.exit(1 if diffs or bad else 0)
 
