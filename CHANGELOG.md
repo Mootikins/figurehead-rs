@@ -197,8 +197,9 @@ examples from the official mermaid syntax docs render successfully.
 - The CLI matches color labels only against the text of the diagram. Before, a
   label such as `38` could match inside a color code and break it. A label does
   not match inside a longer label that has a color. A label matches only if no
-  letter or digit comes directly before or after it. Thus `Star` does not color
-  a part of `Starter`.
+  letter, digit or mark (`core::is_mark`) comes directly before or after it.
+  Thus `Star` does not color a part of `Starter`, and `e` does not color the
+  base of `é` that has a separate accent.
 - `nodes`, `source_nodes` and `sink_nodes` of `GitGraphDatabase` give the
   commits in the order in which you add them.
 - The web editor server ignores the query string. Thus `/?diagram=...` opens

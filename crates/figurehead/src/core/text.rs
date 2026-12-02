@@ -102,8 +102,14 @@ pub fn escape_controls(text: &str) -> String {
     result
 }
 
-/// True if `c` belongs to the character before it.
-pub(crate) fn is_mark(c: char) -> bool {
+/// True if `c` belongs to the character before it, such as an accent or a
+/// vowel sign.
+///
+/// ```
+/// assert!(figurehead::core::is_mark('\u{301}'));
+/// assert!(!figurehead::core::is_mark('e'));
+/// ```
+pub fn is_mark(c: char) -> bool {
     char_cells(c) == 0
         || SPACING_MARKS
             .binary_search_by(|&(first, last)| {

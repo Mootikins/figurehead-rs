@@ -4,6 +4,7 @@
 //! Only colorizes when explicit styles (classDef, style, :::) are present.
 
 use crossterm::style::{Color, Stylize};
+use figurehead::core::is_mark;
 use figurehead::plugins::flowchart::FlowchartDatabase;
 use figurehead::plugins::state::StateDatabase;
 use figurehead::Database as DatabaseTrait;
@@ -476,10 +477,10 @@ fn colorize_by_labels(output: &str, label_colors: &HashMap<String, Color>) -> St
 
 /// Color the first free match of each label in `line`.
 ///
-/// A match is free if it does not overlap a colored match, and if no letter
-/// or digit comes directly before or after it.
+/// A match is free if it does not overlap a colored match, and if no letter,
+/// digit or mark comes directly before or after it.
 fn colorize_line(line: &str, labels: &[(&String, &Color)]) -> String {
-    let is_word = |c: char| c.is_alphanumeric();
+    let is_word = |c: char| c.is_alphanumeric() || is_mark(c);
     let mut colored: Vec<(usize, usize, Color)> = Vec::new();
     for &(label, &color) in labels {
         let found = line
@@ -650,6 +651,11 @@ mod tests {
         assert_eq!(
             colorize_two("漢", "B", "漢字 漢"),
             format!("漢字 {RED}漢{END}")
+        );
+        // A mark belongs to the letter before it
+        assert_eq!(
+            colorize_two("e", "B", "ce\u{301} e\u{301}e e"),
+            format!("ce\u{301} e\u{301}e {RED}e{END}")
         );
     }
 
