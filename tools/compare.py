@@ -66,7 +66,7 @@ def collect_cases(mermaid, variants):
     for f in docs:
         for i, m in enumerate(fence.finditer(open(f, encoding="utf8").read())):
             cases.append((f"docs/{os.path.basename(f)}#{i}", m.group(2)))
-    pre = re.compile(r'<pre[^>]*class="mermaid[^"]*"[^>]*>(.*?)</pre>', re.S)
+    pre = re.compile(r'<pre[^>]*class="mermaid[^"]*"[^>]*>(.*?)</pre\s*>', re.S)
     for f in sorted(glob.glob(os.path.join(mermaid, "demos/*.html"))):
         for i, m in enumerate(pre.finditer(open(f, encoding="utf8").read())):
             cases.append((f"demo/{os.path.basename(f)}#{i}", html.unescape(m.group(1))))
