@@ -12,13 +12,10 @@ use tracing::{debug, info, span, trace, Level};
 use super::database::CommitType;
 use super::layout::{GitGraphLayoutAlgorithm, GitGraphLayoutResult};
 use super::GitGraphDatabase;
-use crate::core::{pad_text, text_cells, AsciiCanvas, CharacterSet, LayoutAlgorithm, Renderer};
-
-/// Direction bits for line cells
-const UP: u8 = 1;
-const DOWN: u8 = 2;
-const LEFT: u8 = 4;
-const RIGHT: u8 = 8;
+use crate::core::{
+    line_glyph, pad_text, text_cells, AsciiCanvas, CharacterSet, LayoutAlgorithm, LineWeight,
+    Renderer, LINE_DOWN as DOWN, LINE_LEFT as LEFT, LINE_RIGHT as RIGHT, LINE_UP as UP,
+};
 
 /// Git graph ASCII renderer
 pub struct GitGraphRenderer {
@@ -81,35 +78,13 @@ impl GitGraphRenderer {
 
     /// Character for a cell's accumulated line-direction bits
     fn line_char(&self, bits: u8) -> char {
-        let has_v = bits & (UP | DOWN) != 0;
-        let has_h = bits & (LEFT | RIGHT) != 0;
-        if self.style.is_ascii() {
-            return match (has_v, has_h) {
-                (true, true) => '+',
-                (true, false) => '|',
-                _ => '-',
-            };
-        }
-        match (
-            bits & UP != 0,
-            bits & DOWN != 0,
-            bits & LEFT != 0,
-            bits & RIGHT != 0,
-        ) {
-            (true, true, true, true) => '┼',
-            (true, true, true, false) => '┤',
-            (true, true, false, true) => '├',
-            (true, false, true, true) => '┴',
-            (false, true, true, true) => '┬',
-            (true, false, true, false) => '┘',
-            (true, false, false, true) => '└',
-            (false, true, true, false) => '┐',
-            (false, true, false, true) => '┌',
-            (true, true, false, false)
-            | (true, false, false, false)
-            | (false, true, false, false) => '│',
-            _ => '─',
-        }
+        // The compact style draws Unicode lines in a git graph.
+        let style = if self.style.is_ascii() {
+            CharacterSet::Ascii
+        } else {
+            CharacterSet::Unicode
+        };
+        line_glyph(style, LineWeight::Light, bits)
     }
 
     /// Accumulate an axis-aligned polyline into the direction-bit grid

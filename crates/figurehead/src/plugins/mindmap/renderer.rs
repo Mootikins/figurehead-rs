@@ -8,7 +8,10 @@
 
 use super::database::{MindmapDatabase, MindmapNode};
 use super::parser::NodeShape;
-use crate::core::{pad_text, text_cells, BoxChars, CharacterSet, RenderConfig};
+use crate::core::{
+    line_glyph, pad_text, text_cells, BoxChars, CharacterSet, LineWeight, RenderConfig, LINE_DOWN,
+    LINE_LEFT, LINE_RIGHT, LINE_UP,
+};
 use tracing::{debug, span, Level};
 
 /// Renderer for mindmap trees
@@ -308,26 +311,10 @@ impl MindmapRenderer {
 
     /// Junction character for the vertical branch column
     fn junction_char(&self, up: bool, down: bool, left: bool, right: bool) -> char {
-        if matches!(self.style, CharacterSet::Ascii | CharacterSet::Compact) {
-            return match (up, down, left, right) {
-                (true, true, false, false) => '|',
-                (false, false, true, true) => '-',
-                _ => '+',
-            };
-        }
-        match (up, down, left, right) {
-            (true, true, true, true) => '┼',
-            (true, true, false, true) => '├',
-            (true, true, true, false) => '┤',
-            (true, true, false, false) => '│',
-            (false, true, true, true) => '┬',
-            (true, false, true, true) => '┴',
-            (false, true, false, true) => '┌',
-            (true, false, false, true) => '└',
-            (false, true, true, false) => '┐',
-            (true, false, true, false) => '┘',
-            _ => '─',
-        }
+        let bit = |on: bool, b: u8| if on { b } else { 0 };
+        let bits =
+            bit(up, LINE_UP) | bit(down, LINE_DOWN) | bit(left, LINE_LEFT) | bit(right, LINE_RIGHT);
+        line_glyph(self.style, LineWeight::Light, bits)
     }
 }
 

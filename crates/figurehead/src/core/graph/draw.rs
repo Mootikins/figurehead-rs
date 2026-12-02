@@ -1,30 +1,25 @@
 //! The drawing of routes on a canvas: lines, corners, junctions where
-//! routes share cells, and the marks at the ends.
+//! routes share cells or cross a border, and the marks at the ends.
 //!
 //! The plugin draws its boxes first, then calls [`draw_routes`]. Each
-//! route cell gets one glyph: the stage collects the directions of all
-//! routes in a cell (up, right, down, left), so a shared trunk, a fork and
-//! a crossing get the right junction. A mark wins over a line. An end
-//! without a mark puts a junction on the border of its box, if the border
-//! there is a straight line.
+//! route cell gets one glyph from the directions of all routes in the
+//! cell (up, right, down, left), so a shared trunk, a fork and a crossing
+//! get the right junction. The rules are in the doc of `draw_routes`.
 
 use std::collections::BTreeMap;
 
 use super::{Route, Side};
-use crate::core::{AsciiCanvas, CharacterSet};
-
-/// The direction bits of a cell: the neighbours that a line joins
-const UP: u8 = 1;
-const RIGHT: u8 = 2;
-const DOWN: u8 = 4;
-const LEFT: u8 = 8;
+use crate::core::{
+    line_bits, line_glyph, AsciiCanvas, CharacterSet, LineChars, LineWeight, LINE_DOWN, LINE_LEFT,
+    LINE_RIGHT, LINE_UP,
+};
 
 fn bit(side: Side) -> u8 {
     match side {
-        Side::Top => UP,
-        Side::Right => RIGHT,
-        Side::Bottom => DOWN,
-        Side::Left => LEFT,
+        Side::Top => LINE_UP,
+        Side::Right => LINE_RIGHT,
+        Side::Bottom => LINE_DOWN,
+        Side::Left => LINE_LEFT,
     }
 }
 
@@ -41,71 +36,37 @@ fn side_to(a: (usize, usize), b: (usize, usize)) -> Side {
     }
 }
 
-/// The line glyphs of one style: one glyph for each set of directions
+/// The line style of an edge: a character set and a weight. The glyphs
+/// come from `line_glyph` in `core/box_drawing.rs`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Lines {
-    /// Indexed by the direction bits (`UP | RIGHT | DOWN | LEFT`)
-    glyphs: [char; 16],
+    style: CharacterSet,
+    weight: LineWeight,
 }
 
 impl Lines {
-    /// The glyphs from the straight lines and the light corners and
-    /// junctions `[┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼]`
-    fn of(across: char, down: char, joins: [char; 9]) -> Self {
-        let [ul, ur, ll, lr, tr, tl, td, tu, cross] = joins;
-        let mut glyphs = [' '; 16];
-        for (mask, glyph) in glyphs.iter_mut().enumerate().skip(1) {
-            *glyph = match mask as u8 {
-                UP | DOWN | 5 => down,
-                RIGHT | LEFT | 10 => across,
-                6 => ul,  // right + down
-                12 => ur, // down + left
-                3 => ll,  // up + right
-                9 => lr,  // up + left
-                7 => tr,  // up + right + down
-                13 => tl, // up + down + left
-                14 => td, // right + down + left
-                11 => tu, // up + right + left
-                _ => cross,
-            };
-        }
-        Self { glyphs }
-    }
-
-    fn ascii(across: char, down: char) -> Self {
-        Self::of(across, down, ['+'; 9])
-    }
-
-    fn light(across: char, down: char) -> Self {
-        Self::of(across, down, ['┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼'])
-    }
-
     /// A solid line
     pub fn solid(style: CharacterSet) -> Self {
-        match style {
-            CharacterSet::Ascii | CharacterSet::Compact => Self::ascii('-', '|'),
-            _ => Self::light('─', '│'),
+        Self {
+            style,
+            weight: LineWeight::Light,
         }
     }
 
     /// A dotted line, with light corners
     pub fn dotted(style: CharacterSet) -> Self {
-        match style {
-            CharacterSet::Ascii | CharacterSet::Compact => Self::ascii('.', ':'),
-            _ => Self::light('┄', '┆'),
+        Self {
+            style,
+            weight: LineWeight::Dotted,
         }
     }
 
     /// A thick line
     pub fn thick(style: CharacterSet) -> Self {
-        match style {
-            CharacterSet::Ascii | CharacterSet::Compact => Self::ascii('=', '|'),
-            _ => Self::of('━', '┃', ['┏', '┓', '┗', '┛', '┣', '┫', '┳', '┻', '╋']),
+        Self {
+            style,
+            weight: LineWeight::Heavy,
         }
-    }
-
-    fn glyph(&self, mask: u8) -> char {
-        self.glyphs[usize::from(mask & 15)]
     }
 }
 
@@ -117,12 +78,10 @@ pub(crate) struct Mark {
 }
 
 impl Mark {
-    /// An arrow head
+    /// An arrow head (the arrows of `LineChars`)
     pub fn arrow(style: CharacterSet) -> Self {
-        match style {
-            CharacterSet::Ascii | CharacterSet::Compact => Self::of(['^', '>', 'v', '<']),
-            _ => Self::of(['▲', '▶', '▼', '◀']),
-        }
+        let c = LineChars::new(style);
+        Self::of([c.arrow_up, c.arrow_right, c.arrow_down, c.arrow_left])
     }
 
     /// A hollow arrow head
@@ -166,23 +125,36 @@ pub(crate) struct EdgeGlyphs {
 #[derive(Debug, Clone, Copy)]
 struct Cell {
     mask: u8,
-    /// The first edge in the cell: its lines give the glyph
-    edge: usize,
+    lines: Lines,
+    /// False if routes of different weights meet in the cell
+    one_weight: bool,
     mark: Option<char>,
 }
 
 /// Draw each route on the canvas, with the glyphs of its edge.
 ///
-/// A cell that many routes share gets one glyph, from all their
-/// directions. The routes of edges with many shared lane cells list those
-/// cells again; the map draws each cell one time.
+/// The rules of a cell:
+///
+/// - The glyph joins the directions of all routes in the cell, and of the
+///   border line that the canvas has there (a route crosses a group border
+///   straight: `──┼──`).
+/// - A cell on a border has the weight of the border. A cell where routes
+///   of different weights meet (a thick and a dotted line cross) has the
+///   light weight of its character set. Thus the order of the edges does
+///   not change a glyph.
+/// - A mark wins over a line.
+/// - An end without a mark joins the border of its box, with the weight of
+///   the border.
+///
+/// The routes of edges with many shared lane cells list those cells again;
+/// the map draws each cell one time.
 pub(crate) fn draw_routes(
     canvas: &mut AsciiCanvas,
     routes: &[Option<Route>],
     glyphs: impl Fn(usize) -> EdgeGlyphs,
 ) {
     let mut cells: BTreeMap<(usize, usize), Cell> = BTreeMap::new();
-    let mut borders: Vec<((usize, usize), Side)> = Vec::new();
+    let mut borders: Vec<((usize, usize), Side, CharacterSet)> = Vec::new();
     for (e, route) in routes.iter().enumerate() {
         let Some(route) = route else { continue };
         let g = glyphs(e);
@@ -205,26 +177,33 @@ pub(crate) fn draw_routes(
                 mask |= bit(side);
                 match end {
                     Some(m) => mark = Some(m.glyph(side)),
-                    None => borders.push((cell, side)),
+                    None => borders.push((cell, side, g.lines.style)),
                 }
             }
             let entry = cells.entry(cell).or_insert(Cell {
                 mask: 0,
-                edge: e,
+                lines: g.lines,
+                one_weight: true,
                 mark: None,
             });
             entry.mask |= mask;
+            entry.one_weight &= entry.lines.weight == g.lines.weight;
             entry.mark = entry.mark.or(mark);
         }
     }
     for (&(x, y), cell) in &cells {
-        let c = cell
-            .mark
-            .unwrap_or_else(|| glyphs(cell.edge).lines.glyph(cell.mask));
+        let c = cell.mark.unwrap_or_else(|| {
+            let style = cell.lines.style;
+            match line_bits(canvas.get_char(x, y)) {
+                Some((bits, weight)) => line_glyph(style, weight, cell.mask | bits),
+                None if cell.one_weight => line_glyph(style, cell.lines.weight, cell.mask),
+                None => line_glyph(style, LineWeight::Light, cell.mask),
+            }
+        });
         canvas.set_char(x, y, c);
     }
     // An end without a mark joins the border of its box.
-    for ((x, y), side) in borders {
+    for ((x, y), side, style) in borders {
         let at = match side {
             Side::Top => y.checked_sub(1).map(|y| (x, y)),
             Side::Right => Some((x + 1, y)),
@@ -235,27 +214,11 @@ pub(crate) fn draw_routes(
         if bx >= canvas.width() || by >= canvas.height() {
             continue;
         }
-        if let Some(j) = border_junction(canvas.get_char(bx, by), side.opposite()) {
-            canvas.set_char(bx, by, j);
+        if let Some((bits, weight)) = line_bits(canvas.get_char(bx, by)) {
+            let joined = line_glyph(style, weight, bits | bit(side.opposite()));
+            canvas.set_char(bx, by, joined);
         }
     }
-}
-
-/// The junction of a straight border line with a line from side `from`
-fn border_junction(border: char, from: Side) -> Option<char> {
-    let j = match (border, from) {
-        ('─', Side::Bottom) => '┬',
-        ('─', Side::Top) => '┴',
-        ('│', Side::Right) => '├',
-        ('│', Side::Left) => '┤',
-        ('═', Side::Bottom) => '╤',
-        ('═', Side::Top) => '╧',
-        ('║', Side::Right) => '╟',
-        ('║', Side::Left) => '╢',
-        ('-' | '|', _) => '+',
-        _ => return None,
-    };
-    Some(j)
 }
 
 #[cfg(test)]
@@ -395,5 +358,64 @@ mod tests {
         assert_eq!(rows[1], "────┼────");
         assert_eq!(rows[2], "  ┌─┴─┐");
         assert_eq!(rows[3], "  │   │");
+    }
+
+    fn plain(lines: Lines) -> EdgeGlyphs {
+        EdgeGlyphs {
+            lines,
+            start: None,
+            end: None,
+        }
+    }
+
+    #[test]
+    fn a_route_across_a_group_border_joins_the_border() {
+        let style = CharacterSet::Unicode;
+        let mut canvas = AsciiCanvas::new(9, 5);
+        canvas.draw_frame(Rect::new(0, 1, 9, 3), &BoxChars::rectangle(style));
+        let r = route(
+            &[(4, 0), (4, 1), (4, 2), (4, 3), (4, 4)],
+            (Side::Top, Side::Bottom),
+        );
+        draw_routes(&mut canvas, &[r], |_| plain(Lines::solid(style)));
+        let got = canvas.to_string();
+        let rows: Vec<&str> = got.lines().map(str::trim_end).collect();
+        assert_eq!(rows[1], "┌───┼───┐");
+        assert_eq!(rows[3], "└───┼───┘");
+    }
+
+    #[test]
+    fn a_crossing_of_two_weights_is_light_in_each_order() {
+        let style = CharacterSet::Unicode;
+        let down = route(
+            &[(2, 0), (2, 1), (2, 2), (2, 3), (2, 4)],
+            (Side::Top, Side::Bottom),
+        );
+        let across = route(
+            &[(0, 2), (1, 2), (2, 2), (3, 2), (4, 2)],
+            (Side::Left, Side::Right),
+        );
+        for order in [[0, 1], [1, 0]] {
+            let mut canvas = AsciiCanvas::new(5, 5);
+            let routes = [down.clone(), across.clone()];
+            let routes = [routes[order[0]].clone(), routes[order[1]].clone()];
+            let weights = [Lines::thick(style), Lines::dotted(style)];
+            draw_routes(&mut canvas, &routes, |e| plain(weights[order[e]]));
+            assert_eq!(canvas.get_char(2, 2), '┼', "{order:?}");
+            assert_eq!(canvas.get_char(2, 0), '┃');
+            assert_eq!(canvas.get_char(0, 2), '┄');
+        }
+    }
+
+    #[test]
+    fn an_end_joins_a_heavy_border_with_its_weight() {
+        let style = CharacterSet::Unicode;
+        let mut canvas = AsciiCanvas::new(5, 5);
+        for x in 0..5 {
+            canvas.set_char(x, 2, '━');
+        }
+        let r = route(&[(2, 3), (2, 4)], (Side::Top, Side::Bottom));
+        draw_routes(&mut canvas, &[r], |_| plain(Lines::solid(style)));
+        assert_eq!(canvas.get_char(2, 2), '┳');
     }
 }

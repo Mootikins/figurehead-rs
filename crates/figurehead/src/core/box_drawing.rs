@@ -107,6 +107,92 @@ impl Default for BoxChars {
     }
 }
 
+/// The direction bits of a line cell: the neighbours that the line joins
+pub(crate) const LINE_UP: u8 = 1;
+pub(crate) const LINE_RIGHT: u8 = 2;
+pub(crate) const LINE_DOWN: u8 = 4;
+pub(crate) const LINE_LEFT: u8 = 8;
+
+/// The weight of a line
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineWeight {
+    Light,
+    Heavy,
+    Double,
+    Dotted,
+}
+
+/// The straight lines and the joins `[┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼]` of each weight
+fn line_set(style: CharacterSet, weight: LineWeight) -> (char, char, [char; 9]) {
+    let ascii = matches!(style, CharacterSet::Ascii | CharacterSet::Compact);
+    let light = ['┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼'];
+    match (ascii, weight) {
+        (true, LineWeight::Light) => ('-', '|', ['+'; 9]),
+        (true, LineWeight::Heavy) => ('=', '|', ['+'; 9]),
+        (true, LineWeight::Double) => ('=', '#', ['#'; 9]),
+        (true, LineWeight::Dotted) => ('.', ':', ['+'; 9]),
+        (false, LineWeight::Light) => ('─', '│', light),
+        (false, LineWeight::Heavy) => ('━', '┃', ['┏', '┓', '┗', '┛', '┣', '┫', '┳', '┻', '╋']),
+        (false, LineWeight::Double) => ('═', '║', ['╔', '╗', '╚', '╝', '╠', '╣', '╦', '╩', '╬']),
+        (false, LineWeight::Dotted) => ('┄', '┆', light),
+    }
+}
+
+/// The glyph of a line cell that joins the neighbours of `bits`
+/// (`LINE_UP | LINE_RIGHT | LINE_DOWN | LINE_LEFT`).
+///
+/// A cell with one direction gets the straight line of its axis. A cell
+/// with no direction gets a space.
+pub(crate) fn line_glyph(style: CharacterSet, weight: LineWeight, bits: u8) -> char {
+    let (across, down, [ul, ur, ll, lr, tr, tl, td, tu, cross]) = line_set(style, weight);
+    let (u, r, d, l) = (LINE_UP, LINE_RIGHT, LINE_DOWN, LINE_LEFT);
+    match bits & 15 {
+        0 => ' ',
+        b if b == u || b == d || b == u | d => down,
+        b if b == r || b == l || b == r | l => across,
+        b if b == r | d => ul,
+        b if b == d | l => ur,
+        b if b == u | r => ll,
+        b if b == u | l => lr,
+        b if b == u | r | d => tr,
+        b if b == u | d | l => tl,
+        b if b == r | d | l => td,
+        b if b == u | r | l => tu,
+        _ => cross,
+    }
+}
+
+/// The direction bits and the weight of a line glyph, such as a box
+/// border: the reverse of `line_glyph`. `None` for a glyph that is not a
+/// line, and for the ASCII joins (`+`, `#`), which do not tell their
+/// directions.
+pub(crate) fn line_bits(c: char) -> Option<(u8, LineWeight)> {
+    let weights = [
+        LineWeight::Light,
+        LineWeight::Heavy,
+        LineWeight::Double,
+        LineWeight::Dotted,
+    ];
+    for style in [CharacterSet::Unicode, CharacterSet::Ascii] {
+        for weight in weights {
+            for bits in 1..16u8 {
+                let g = line_glyph(style, weight, bits);
+                if g == c && !matches!(g, '+' | '#') {
+                    // The first match is the full set of directions of the
+                    // straight line (both neighbours).
+                    let full = match bits {
+                        b if b == LINE_UP || b == LINE_DOWN => LINE_UP | LINE_DOWN,
+                        b if b == LINE_RIGHT || b == LINE_LEFT => LINE_RIGHT | LINE_LEFT,
+                        b => b,
+                    };
+                    return Some((full, weight));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Line drawing characters for edges and connections
 #[derive(Debug, Clone, Copy)]
 pub struct LineChars {
@@ -155,6 +241,33 @@ impl LineChars {
 impl Default for LineChars {
     fn default() -> Self {
         Self::unicode()
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    #[test]
+    fn line_bits_reverse_line_glyph() {
+        assert_eq!(
+            line_bits('┬'),
+            Some((LINE_RIGHT | LINE_DOWN | LINE_LEFT, LineWeight::Light))
+        );
+        assert_eq!(
+            line_bits('║'),
+            Some((LINE_UP | LINE_DOWN, LineWeight::Double))
+        );
+        assert_eq!(
+            line_bits('-'),
+            Some((LINE_RIGHT | LINE_LEFT, LineWeight::Light))
+        );
+        assert_eq!(
+            line_bits('┃'),
+            Some((LINE_UP | LINE_DOWN, LineWeight::Heavy))
+        );
+        assert_eq!(line_bits('+'), None);
+        assert_eq!(line_bits('A'), None);
     }
 }
 
