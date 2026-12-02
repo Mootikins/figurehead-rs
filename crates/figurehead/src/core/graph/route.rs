@@ -503,13 +503,17 @@ impl Statics {
             paint(x0, x1, y, y + 1, Fixed::CrossDown);
         }
         if window.w > 0 && window.h > 0 {
+            // A block in more tiles of the window is drawn one time.
+            let mut found: Vec<usize> = Vec::new();
             for ty in window.y / TILE..=(window.bottom() - 1) / TILE {
                 for tx in window.x / TILE..=(window.right() - 1) / TILE {
-                    for &i in self.tiles.get(&(tx, ty)).into_iter().flatten() {
-                        let r = self.blocks[i];
-                        paint(r.x, r.right(), r.y, r.bottom(), Fixed::Blocked);
-                    }
+                    found.extend(self.tiles.get(&(tx, ty)).into_iter().flatten());
                 }
+            }
+            found.sort_unstable();
+            found.dedup();
+            for r in found.into_iter().map(|i| self.blocks[i]) {
+                paint(r.x, r.right(), r.y, r.bottom(), Fixed::Blocked);
             }
         }
         out
