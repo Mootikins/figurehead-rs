@@ -47,12 +47,11 @@ pub(super) fn compare_keys(
 /// 1. Alignment: each node joins the block of a median node in the rank
 ///    above, if it is also a median neighbour of that node in the rank
 ///    below, and if the blocks do not cross. Thus a node with three
-///    children stands over the middle child. A group that spans more ranks
-///    is a block of its own, and no block crosses it. A lane cell joins no
-///    block: lanes of long edges that overlap in their ranks would make a
-///    chain of blocks, and the layout would grow as a staircase. Each lane
-///    cell thus takes the free column next to the nodes of its rank, and
-///    the route stage searches the gap when a lane changes its column.
+///    children stands over the middle child. A lane cell joins the block of
+///    the lane cell of its edge in the rank above, so a lane keeps one
+///    column (the order stage puts the lanes in slots beside the nodes). A
+///    group that spans more ranks is a block of its own, and no block
+///    crosses it.
 /// 2. Compaction: each block takes the leftmost center that keeps the gaps.
 ///    The members of a block share one center line.
 /// 3. The method runs two times: with the left median and a pack to the
@@ -211,14 +210,22 @@ pub(super) fn align_and_compact(
             if anchor(u) {
                 floor = Some(place_in(r - 1, u));
             }
-            let node = |e: usize| matches!(entries[e].item, Item::Node(_));
-            if multi(u) || !node(u) {
+            // A node aligns with a node, and a lane cell with the lane cell
+            // of its edge in the rank above (the inner segment of
+            // Brandes-Köpf). The lanes stand outside the nodes in each rank,
+            // so the two kinds of links do not cross.
+            let kind = |e: usize| match entries[e].item {
+                Item::Node(_) => Some(false),
+                Item::Lane(_) => Some(true),
+                _ => None,
+            };
+            if multi(u) || kind(u).is_none() {
                 continue;
             }
             let up = medians(near.above[u].iter().map(|&m| place_in(r - 1, m)).collect());
             for p in up {
                 let m = order[r - 1][p];
-                if !node(m) {
+                if kind(m) != kind(u) {
                     continue;
                 }
                 let down = medians(near.below[m].iter().map(|&c| place_in(r, c)).collect());

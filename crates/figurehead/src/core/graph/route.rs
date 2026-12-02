@@ -1103,6 +1103,35 @@ mod tests {
         }
     }
 
+    /// A chain with an edge from each node to the node five ranks below:
+    /// each lane keeps one column, so the width stays small and each edge
+    /// has a route (found by a review of item B4). The rank gap is 2.
+    #[test]
+    fn a_chain_with_long_edges_keeps_each_lane_in_one_column() {
+        let count = 300;
+        let mut list: Vec<Edge> = (1..count).map(|i| edge(n(i - 1), n(i))).collect();
+        list.extend((0..count - 5).map(|i| edge(n(i), n(i + 5))));
+        let g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, None); count],
+            vec![],
+            list,
+        );
+        let placed = super::super::place(&g);
+        for lane in &placed.lanes {
+            assert!(lane.iter().all(|r| r.x == lane[0].x), "{lane:?}");
+        }
+        assert!(placed.size.w < 40, "width {}", placed.size.w);
+        assert_eq!(layout(&g).violations, []);
+        // With an arrow at the end of each edge, the arrows of the chain and
+        // of the lanes need one more row in each gap: the retry of item B5
+        // grows the gap to that size.
+        let mut g = g;
+        g.edges.iter_mut().for_each(|e| e.marks.end = true);
+        g.spacing.rank_gap = 3;
+        assert_eq!(layout(&g).violations, []);
+    }
+
     #[test]
     fn an_invisible_edge_has_no_route() {
         let mut g = graph(
@@ -1160,7 +1189,7 @@ mod tests {
     /// style, an arrow at the end of each edge, and gaps of two cells
     /// The count that `few_plain_graphs_have_an_edge_without_a_route`
     /// measured when item B4 was done
-    const FAILED_PLAIN_GRAPHS: usize = 2;
+    const FAILED_PLAIN_GRAPHS: usize = 1;
 
     const PLAIN: Shape = Shape {
         min_side: 5,

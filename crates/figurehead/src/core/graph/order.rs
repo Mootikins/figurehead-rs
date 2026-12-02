@@ -138,6 +138,7 @@ pub(super) fn order_units(graph: &Graph, ranked: &Ranked) -> Vec<usize> {
         layers[ranked.rank[u]].push(u);
     }
     order(&mut layers, &ranked.pairs, &ranked.rank);
+    put_lanes_in_slots(&mut layers, ranked, count);
     let mut pos = vec![0; ranked.rank.len()];
     for layer in &layers {
         for (p, &u) in layer.iter().enumerate() {
@@ -145,6 +146,71 @@ pub(super) fn order_units(graph: &Graph, ranked: &Ranked) -> Vec<usize> {
         }
     }
     pos
+}
+
+/// Move the lane cells of each rank to the sides of the nodes, in slots.
+///
+/// A lane keeps the slot of its cell in the rank above, so it keeps one
+/// column. A new lane takes the lowest free slot on its side: the side with
+/// fewer nodes before it in the barycenter order. A lane that ends frees
+/// its slot for a later lane. Without slots, the lanes of overlapping long
+/// edges keep one order in each rank, a new lane enters next to the nodes,
+/// and the layout grows as a staircase. With slots, the width grows only
+/// with the number of lanes in one rank.
+///
+/// Each rank then holds the left lanes (the outer slot first), the nodes in
+/// their order, and the right lanes.
+fn put_lanes_in_slots(layers: &mut [Vec<usize>], ranked: &Ranked, count: usize) {
+    let lane = |u: usize| u >= count;
+    // The lane cells in the rank above each lane cell
+    let mut above: Vec<Vec<usize>> = vec![Vec::new(); ranked.rank.len()];
+    for &(a, b) in &ranked.pairs {
+        if lane(a) && lane(b) && ranked.rank[b] == ranked.rank[a] + 1 {
+            above[b].push(a);
+        }
+    }
+    // (right side, slot) of each lane cell
+    let mut slot: Vec<Option<(bool, usize)>> = vec![None; ranked.rank.len()];
+    for layer in layers.iter_mut() {
+        let mut used: Vec<(bool, usize)> = Vec::new();
+        // Lanes that go on from the rank above keep their slot.
+        for &u in layer.iter().filter(|&&u| lane(u)) {
+            let kept = above[u].iter().filter_map(|&a| slot[a]).min();
+            if let Some(s) = kept.filter(|s| !used.contains(s)) {
+                slot[u] = Some(s);
+                used.push(s);
+            }
+        }
+        // New lanes take the lowest free slot of their side.
+        let total = layer.iter().filter(|&&u| !lane(u)).count();
+        let mut before = 0;
+        for &u in layer.iter() {
+            if !lane(u) {
+                before += 1;
+                continue;
+            }
+            if slot[u].is_none() {
+                let right = before * 2 >= total;
+                let free = (0..).find(|&k| !used.contains(&(right, k))).unwrap_or(0);
+                slot[u] = Some((right, free));
+                used.push((right, free));
+            }
+        }
+        let mut left: Vec<usize> = layer
+            .iter()
+            .copied()
+            .filter(|&u| slot[u].is_some_and(|s| !s.0))
+            .collect();
+        let mut right: Vec<usize> = layer
+            .iter()
+            .copied()
+            .filter(|&u| slot[u].is_some_and(|s| s.0))
+            .collect();
+        left.sort_by_key(|&u| std::cmp::Reverse(slot[u]));
+        right.sort_by_key(|&u| slot[u]);
+        let nodes = layer.iter().copied().filter(|&u| !lane(u));
+        *layer = left.into_iter().chain(nodes).chain(right).collect();
+    }
 }
 
 #[cfg(test)]
