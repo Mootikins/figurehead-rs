@@ -224,7 +224,9 @@ pub(super) fn rank_units(graph: &Graph, tree: &Tree) -> Ranked {
             .map(|r| {
                 let home = home_for(r);
                 let cells = shared.entry((edge.to, edge.style.0, r, home)).or_default();
-                match cells.iter_mut().find(|c| !c.1.contains(&edge.from)) {
+                // The edges go in the order of their sources, so an edge
+                // from the same source is the last one of a cell.
+                match cells.iter_mut().find(|c| c.1.last() != Some(&edge.from)) {
                     Some((unit, sources)) => {
                         sources.push(edge.from);
                         *unit
@@ -256,6 +258,9 @@ pub(super) fn rank_units(graph: &Graph, tree: &Tree) -> Ranked {
         };
     }
 
+    // Edges that share a lane give the same pairs between their cells.
+    pairs.sort_unstable();
+    pairs.dedup();
     let mut rank = rank;
     rank.extend(lane_rank);
     Ranked {

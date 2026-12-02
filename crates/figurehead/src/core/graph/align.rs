@@ -44,11 +44,15 @@ pub(super) fn compare_keys(
 ///
 /// The method is a short form of the Brandes-Köpf method:
 ///
-/// 1. Alignment: each node or lane cell joins the block of a median
-///    neighbour in the rank above, if it is also a median neighbour of that
-///    neighbour in the rank below, and if the blocks do not cross. Thus a
-///    node with three children stands over the middle child. A group that
-///    spans more ranks is a block of its own, and no block crosses it.
+/// 1. Alignment: each node joins the block of a median node in the rank
+///    above, if it is also a median neighbour of that node in the rank
+///    below, and if the blocks do not cross. Thus a node with three
+///    children stands over the middle child. A group that spans more ranks
+///    is a block of its own, and no block crosses it. A lane cell joins no
+///    block: lanes of long edges that overlap in their ranks would make a
+///    chain of blocks, and the layout would grow as a staircase. Each lane
+///    cell thus takes the free column next to the nodes of its rank, and
+///    the route stage searches the gap when a lane changes its column.
 /// 2. Compaction: each block takes the leftmost center that keeps the gaps.
 ///    The members of a block share one center line.
 /// 3. The method runs two times: with the left median and a pack to the
@@ -207,12 +211,16 @@ pub(super) fn align_and_compact(
             if anchor(u) {
                 floor = Some(place_in(r - 1, u));
             }
-            if multi(u) {
+            let node = |e: usize| matches!(entries[e].item, Item::Node(_));
+            if multi(u) || !node(u) {
                 continue;
             }
             let up = medians(near.above[u].iter().map(|&m| place_in(r - 1, m)).collect());
             for p in up {
                 let m = order[r - 1][p];
+                if !node(m) {
+                    continue;
+                }
                 let down = medians(near.below[m].iter().map(|&c| place_in(r, c)).collect());
                 let mutual = down.contains(&i);
                 if mutual && !taken[m] && floor.is_none_or(|f| p > f) && p < ceiling[i] {
