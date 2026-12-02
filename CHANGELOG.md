@@ -97,6 +97,9 @@ examples from the official mermaid syntax docs render successfully.
 - A state transition that the diagram gives two times draws one straight
   line. Before, the renderer drew it as a split or a merge with a broken
   corner.
+  Known limit: if the copies have different labels, only the last label shows.
+- Known limit: for a repeated gitGraph commit ID, Figurehead warns as Mermaid
+  does, but it draws the commit at another place than Mermaid.
 - A byte order mark at the start of the input has no effect. Before, it could
   stop the detection of some types, such as pie, and a flowchart ignored `LR`.
 - All parsers read frontmatter, directives and comment lines with the same
