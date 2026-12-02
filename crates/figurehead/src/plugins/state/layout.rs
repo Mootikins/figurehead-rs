@@ -533,10 +533,6 @@ impl LayoutAlgorithm<StateDatabase> for StateLayoutAlgorithm {
         "state"
     }
 
-    fn version(&self) -> &'static str {
-        "0.1.0"
-    }
-
     fn direction(&self) -> &'static str {
         "TB"
     }

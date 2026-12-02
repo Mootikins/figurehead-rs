@@ -1,6 +1,6 @@
 //! Git graph syntax parser
 //!
-//! Parses Mermaid.js git graph syntax into syntax nodes.
+//! Parses Mermaid.js git graph syntax into a list of statements.
 //!
 //! Supported syntax (mirrors mermaid's gitGraph.langium grammar):
 //! - `gitGraph` header (bare, `gitGraph:`, or with `LR:`/`TB:`/`BT:` suffix)
@@ -18,19 +18,34 @@
 //! descriptive errors instead of silently wrong output.
 
 use super::config::GitGraphConfig;
+use super::database::{CommitMeta, CommitType, EdgeKind};
 use super::errors::GitGraphError;
-use crate::core::{
-    skip_accessibility, strip_prefix_ignore_case, Source, SyntaxMetadata, SyntaxNode, SyntaxParser,
-};
+use crate::core::{skip_accessibility, strip_prefix_ignore_case, Source};
 use anyhow::Result;
 use std::collections::HashMap;
 use tracing::{debug, trace, warn};
 
-/// Separator used to join multiple tags into a single metadata attribute
-pub const TAG_SEPARATOR: char = '\u{1F}';
-
 /// Git graph syntax parser
-pub struct GitGraphSyntaxParser;
+pub(crate) struct GitGraphSyntaxParser;
+
+/// One item that the syntax parser finds, in statement order
+#[derive(Debug)]
+pub(crate) enum Statement {
+    /// A commit. `label` is the custom `id:` text, if the source gives one.
+    Commit {
+        id: String,
+        label: Option<String>,
+        meta: CommitMeta,
+    },
+    /// An edge from a parent commit to a child commit
+    Edge {
+        from: String,
+        to: String,
+        kind: EdgeKind,
+    },
+    /// A `branch` statement
+    Branch { name: String, order: Option<f64> },
+}
 
 /// A `key: value` or bare-value token scanned from a statement tail
 #[derive(Debug, PartialEq)]
@@ -48,7 +63,7 @@ struct CommitRecord {
 
 /// Mutable interpreter state threaded through statement handling
 struct State {
-    nodes: Vec<SyntaxNode>,
+    nodes: Vec<Statement>,
     /// branch name -> id of its head commit (None until first commit)
     branches: HashMap<String, Option<String>>,
     current_branch: String,
@@ -92,24 +107,14 @@ impl State {
         commit_type: &str,
         tags: &[String],
         message: Option<String>,
-        extra_parent: Option<(String, &str)>,
+        extra_parent: Option<(String, EdgeKind)>,
     ) {
-        let mut metadata = SyntaxMetadata::new()
-            .with_attr("type", "commit")
-            .with_attr("commit_type", commit_type)
-            .with_attr("branch", &self.current_branch);
-        if !tags.is_empty() {
-            metadata = metadata.with_attr(
-                "tags",
-                tags.iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(&TAG_SEPARATOR.to_string()),
-            );
-        }
-        if let Some(msg) = &message {
-            metadata = metadata.with_attr("message", msg);
-        }
+        let meta = CommitMeta {
+            commit_type: CommitType::from_metadata(commit_type),
+            tags: tags.to_vec(),
+            message,
+            branch: Some(self.current_branch.clone()),
+        };
 
         if self.commits.contains_key(&id) {
             warn!(commit_id = %id, "Commit ID already exists");
@@ -123,28 +128,26 @@ impl State {
             parents.push(parent_id.clone());
         }
 
-        self.nodes.push(SyntaxNode::Node {
+        self.nodes.push(Statement::Commit {
             id: id.clone(),
             label,
-            metadata,
+            meta,
         });
 
         // Edge from previous HEAD (first parent)
         if let Some(head) = self.head.clone() {
-            self.nodes.push(SyntaxNode::Edge {
+            self.nodes.push(Statement::Edge {
                 from: head,
                 to: id.clone(),
-                label: None,
-                metadata: SyntaxMetadata::new().with_attr("type", "parent"),
+                kind: EdgeKind::Parent,
             });
         }
         // Edge from the second parent (merge source / cherry-pick source)
-        if let Some((parent_id, edge_type)) = extra_parent {
-            self.nodes.push(SyntaxNode::Edge {
+        if let Some((parent_id, kind)) = extra_parent {
+            self.nodes.push(Statement::Edge {
                 from: parent_id,
                 to: id.clone(),
-                label: None,
-                metadata: SyntaxMetadata::new().with_attr("type", edge_type),
+                kind,
             });
         }
 
@@ -281,7 +284,7 @@ impl GitGraphSyntaxParser {
             match attr.key.as_deref() {
                 Some("order") => {
                     trace!(branch = %name, order = %attr.value, "Branch order attribute");
-                    order = Some(attr.value);
+                    order = attr.value.parse::<f64>().ok();
                 }
                 _ => warn!(?attr, "Ignoring unknown branch attribute"),
             }
@@ -294,16 +297,7 @@ impl GitGraphSyntaxParser {
 
         // Emit the branch declaration so lane layout can honor creation
         // order and the `order:` attribute
-        let mut metadata = SyntaxMetadata::new().with_attr("type", "branch");
-        if let Some(order) = order {
-            metadata = metadata.with_attr("order", order);
-        }
-        state.nodes.push(SyntaxNode::Group {
-            id: name,
-            label: None,
-            children: Vec::new(),
-            metadata,
-        });
+        state.nodes.push(Statement::Branch { name, order });
         Ok(())
     }
 
@@ -392,7 +386,7 @@ impl GitGraphSyntaxParser {
                 "merged branch {} into {}",
                 other_branch, state.current_branch
             )),
-            Some((other_head, "merge")),
+            Some((other_head, EdgeKind::Merge)),
         );
         // A merge commit is always a merge topologically, even with a custom
         // visual type
@@ -464,14 +458,14 @@ impl GitGraphSyntaxParser {
                 "cherry-picked {} into {}",
                 source_id, state.current_branch
             )),
-            Some((source_id, "cherry-pick")),
+            Some((source_id, EdgeKind::CherryPick)),
         );
         Ok(())
     }
 }
 
-impl SyntaxParser for GitGraphSyntaxParser {
-    fn parse(&self, input: &str) -> Result<Vec<SyntaxNode>> {
+impl GitGraphSyntaxParser {
+    pub(crate) fn parse(&self, input: &str) -> Result<Vec<Statement>> {
         trace!("Parsing git graph syntax");
         let config = GitGraphConfig::from_input(input);
         let mut state = State::new(&config.main_branch_name);
@@ -508,21 +502,6 @@ impl SyntaxParser for GitGraphSyntaxParser {
         );
         Ok(state.nodes)
     }
-
-    fn name(&self) -> &'static str {
-        "gitgraph"
-    }
-
-    fn version(&self) -> &'static str {
-        "0.2.0"
-    }
-
-    fn can_parse(&self, input: &str) -> bool {
-        let input_lower = input.to_lowercase();
-        input_lower.contains("gitgraph")
-            || (input_lower.contains("commit")
-                && (input_lower.contains("branch") || input_lower.contains("merge")))
-    }
 }
 
 /// Strip a statement keyword from a line (case-insensitive), requiring the
@@ -532,27 +511,24 @@ fn strip_keyword<'a>(line: &'a str, keyword: &str) -> Option<&'a str> {
         .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 
-impl Default for GitGraphSyntaxParser {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn commits(nodes: &[SyntaxNode]) -> Vec<&SyntaxNode> {
+    fn commits(nodes: &[Statement]) -> Vec<(&String, &CommitMeta)> {
         nodes
             .iter()
-            .filter(|n| matches!(n, SyntaxNode::Node { .. }))
+            .filter_map(|n| match n {
+                Statement::Commit { id, meta, .. } => Some((id, meta)),
+                _ => None,
+            })
             .collect()
     }
 
-    fn edges(nodes: &[SyntaxNode]) -> Vec<&SyntaxNode> {
+    fn edges(nodes: &[Statement]) -> Vec<&Statement> {
         nodes
             .iter()
-            .filter(|n| matches!(n, SyntaxNode::Edge { .. }))
+            .filter(|n| matches!(n, Statement::Edge { .. }))
             .collect()
     }
 
@@ -614,16 +590,12 @@ mod tests {
    merge develop id: "customID" tag: "customTag" type: REVERSE"#;
         let nodes = parser.parse(input).unwrap();
 
-        let merge = nodes.iter().find_map(|n| match n {
-            SyntaxNode::Node { id, metadata, .. } if id == "customID" => Some(metadata),
-            _ => None,
-        });
-        let metadata = merge.expect("merge commit with custom id should exist");
-        assert_eq!(
-            metadata.get("commit_type").map(String::as_str),
-            Some("REVERSE")
-        );
-        assert_eq!(metadata.get("tags").map(String::as_str), Some("customTag"));
+        let (_, meta) = commits(&nodes)
+            .into_iter()
+            .find(|(id, _)| *id == "customID")
+            .expect("merge commit with custom id should exist");
+        assert_eq!(meta.commit_type, CommitType::Reverse);
+        assert_eq!(meta.tags, ["customTag"]);
     }
 
     #[test]
@@ -668,14 +640,9 @@ mod tests {
    commit id: "C"
    cherry-pick id: "B""#;
         let nodes = parser.parse(input).unwrap();
-        let tags: Vec<_> = nodes
+        assert!(commits(&nodes)
             .iter()
-            .filter_map(|n| match n {
-                SyntaxNode::Node { metadata, .. } => metadata.get("tags").cloned(),
-                _ => None,
-            })
-            .collect();
-        assert!(tags.iter().any(|t| t == "cherry-pick:B"));
+            .any(|(_, meta)| meta.tags == ["cherry-pick:B"]));
     }
 
     #[test]
@@ -684,14 +651,7 @@ mod tests {
         let nodes = parser
             .parse("gitGraph\n commit tag: \"v1.0\" tag: \"rc1\"")
             .unwrap();
-        let tags = nodes
-            .iter()
-            .find_map(|n| match n {
-                SyntaxNode::Node { metadata, .. } => metadata.get("tags").cloned(),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(tags, format!("v1.0{}rc1", TAG_SEPARATOR));
+        assert_eq!(commits(&nodes)[0].1.tags, ["v1.0", "rc1"]);
     }
 
     #[test]
@@ -700,27 +660,13 @@ mod tests {
         let nodes = parser
             .parse("gitGraph\n commit msg: \"contains tag: v9 and id: x\"")
             .unwrap();
-        let node_ids: Vec<_> = nodes
-            .iter()
-            .filter_map(|n| match n {
-                SyntaxNode::Node { id, metadata, .. } => Some((id.clone(), metadata.clone())),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(node_ids.len(), 1);
-        assert_eq!(node_ids[0].0, "c1");
-        assert_eq!(node_ids[0].1.get("tags"), None);
+        let commits = commits(&nodes);
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].0, "c1");
+        assert!(commits[0].1.tags.is_empty());
         assert_eq!(
-            node_ids[0].1.get("message").map(String::as_str),
+            commits[0].1.message.as_deref(),
             Some("contains tag: v9 and id: x")
         );
-    }
-
-    #[test]
-    fn test_can_parse() {
-        let parser = GitGraphSyntaxParser::new();
-        assert!(parser.can_parse("gitGraph\n   commit"));
-        assert!(parser.can_parse("commit\n   branch develop"));
-        assert!(!parser.can_parse("A --> B"));
     }
 }

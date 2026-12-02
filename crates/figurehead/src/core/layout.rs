@@ -32,9 +32,6 @@ pub trait LayoutAlgorithm<D: Database>: Send + Sync {
     /// Get the name of this layout algorithm
     fn name(&self) -> &'static str;
 
-    /// Get the version of this layout algorithm
-    fn version(&self) -> &'static str;
-
     /// Get the layout direction (LR, TB, etc.)
     fn direction(&self) -> &'static str;
 }
@@ -49,7 +46,6 @@ mod tests {
         // This test ensures we have the LayoutAlgorithm trait
         let layout = FlowchartLayoutAlgorithm::new();
         assert_eq!(layout.name(), "sugiyama");
-        assert_eq!(layout.version(), "0.2.0");
         assert_eq!(layout.direction(), "configurable");
     }
 

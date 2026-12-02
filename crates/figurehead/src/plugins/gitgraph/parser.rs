@@ -1,12 +1,11 @@
 //! Git graph parser implementation
 //!
-//! Parses git graph syntax using the syntax parser abstraction.
+//! Parses git graph syntax with the git graph syntax parser.
 
 use super::config::GitGraphConfig;
-use super::database::{CommitMeta, CommitType, EdgeKind};
-use super::syntax_parser::{GitGraphSyntaxParser, TAG_SEPARATOR};
+use super::syntax_parser::{GitGraphSyntaxParser, Statement};
 use super::GitGraphDatabase;
-use crate::core::{Database, EdgeData, NodeData, NodeShape, Parser, SyntaxParser};
+use crate::core::{Database, EdgeData, NodeData, NodeShape, Parser};
 use anyhow::Result;
 use tracing::{debug, info, span, trace, Level};
 
@@ -49,80 +48,30 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
         database.set_main_branch(&config.main_branch_name);
         database.set_main_branch_order(config.main_branch_order);
 
-        // Parse syntax into AST
-        let syntax_nodes = self.syntax_parser.parse(input)?;
-        debug!(
-            syntax_node_count = syntax_nodes.len(),
-            "Parsed syntax nodes"
-        );
+        let statements = self.syntax_parser.parse(input)?;
+        debug!(statement_count = statements.len(), "Parsed statements");
 
         let mut node_count = 0;
         let mut edge_count = 0;
 
-        // Convert syntax nodes to database operations
-        for syntax_node in syntax_nodes {
-            match syntax_node {
-                crate::core::SyntaxNode::Node {
-                    id,
-                    label,
-                    metadata,
-                } => {
-                    // Create commit node
-                    let shape = NodeShape::Circle; // Commits are circles
-
-                    let node = NodeData::with_shape(&id, label.as_deref().unwrap_or(&id), shape);
-                    database.add_node(node)?;
-
-                    // Plumb commit metadata (type, tags, message, branch)
-                    // through to the database for layout and rendering
-                    let meta = CommitMeta {
-                        commit_type: metadata
-                            .get("commit_type")
-                            .map(|t| CommitType::from_metadata(t))
-                            .unwrap_or_default(),
-                        tags: metadata
-                            .get("tags")
-                            .map(|tags| tags.split(TAG_SEPARATOR).map(str::to_string).collect())
-                            .unwrap_or_default(),
-                        message: metadata.get("message").cloned(),
-                        branch: metadata.get("branch").cloned(),
-                    };
+        for statement in statements {
+            match statement {
+                Statement::Commit { id, label, meta } => {
+                    let label = label.as_deref().unwrap_or(&id);
+                    database.add_node(NodeData::with_shape(&id, label, NodeShape::Circle))?;
                     database.set_commit_meta(&id, meta);
                     node_count += 1;
                 }
-                crate::core::SyntaxNode::Edge {
-                    from,
-                    to,
-                    label,
-                    metadata,
-                } => {
-                    // Create parent edge (edges point parent -> child in
-                    // statement order)
-                    let edge = if let Some(label) = label {
-                        EdgeData::with_label(&from, &to, crate::core::EdgeType::Arrow, label)
-                    } else {
-                        EdgeData::new(&from, &to)
-                    };
-                    database.add_edge(edge)?;
-                    // Record the edge's topological role so layout can route
-                    // fork elbows differently from merge/cherry-pick joins
-                    let kind = match metadata.get("type").map(String::as_str) {
-                        Some("merge") => EdgeKind::Merge,
-                        Some("cherry-pick") => EdgeKind::CherryPick,
-                        _ => EdgeKind::Parent,
-                    };
+                Statement::Edge { from, to, kind } => {
+                    // Edges point from parent to child in statement order
+                    database.add_edge(EdgeData::new(&from, &to))?;
+                    // Layout routes a fork elbow differently from a merge or cherry-pick join
                     database.set_edge_kind(&from, &to, kind);
                     edge_count += 1;
                 }
-                crate::core::SyntaxNode::Group { id, metadata, .. } => {
-                    // Branch declarations arrive as groups: register the lane
-                    if metadata.get("type").map(String::as_str) == Some("branch") {
-                        let order = metadata.get("order").and_then(|o| o.parse::<f64>().ok());
-                        database.register_branch(&id, order);
-                        debug!(branch = %id, ?order, "Registered branch lane");
-                    } else {
-                        debug!("Skipping unknown group node");
-                    }
+                Statement::Branch { name, order } => {
+                    database.register_branch(&name, order);
+                    debug!(branch = %name, ?order, "Registered branch lane");
                 }
             }
         }
@@ -138,20 +87,13 @@ impl Parser<GitGraphDatabase> for GitGraphParser {
     fn name(&self) -> &'static str {
         "gitgraph"
     }
-
-    fn version(&self) -> &'static str {
-        "0.2.0"
-    }
-
-    fn can_parse(&self, input: &str) -> bool {
-        self.syntax_parser.can_parse(input)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::Direction;
+    use crate::plugins::gitgraph::CommitType;
 
     #[test]
     fn test_parse_linear_graph() {

@@ -69,14 +69,6 @@ impl Detector for ClassDetector {
 
         0.0
     }
-
-    fn diagram_type(&self) -> &'static str {
-        "class"
-    }
-
-    fn patterns(&self) -> Vec<&'static str> {
-        vec!["classDiagram"]
-    }
 }
 
 #[cfg(test)]

@@ -579,15 +579,6 @@ impl Parser<SequenceDatabase> for SequenceParser {
     fn name(&self) -> &'static str {
         "sequence"
     }
-
-    fn version(&self) -> &'static str {
-        "0.2.0"
-    }
-
-    fn can_parse(&self, input: &str) -> bool {
-        let lower = input.to_lowercase();
-        lower.contains("sequencediagram") || lower.contains("->>")
-    }
 }
 
 #[cfg(test)]

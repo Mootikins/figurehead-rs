@@ -1,8 +1,6 @@
 //! Comprehensive tests for git graph plugin to improve coverage
 
-use figurehead::core::{
-    Database, Detector, Direction, LayoutAlgorithm, Parser, Renderer, SyntaxParser,
-};
+use figurehead::core::{Database, Detector, Direction, LayoutAlgorithm, Parser, Renderer};
 use figurehead::plugins::gitgraph::*;
 use figurehead::CharacterSet;
 
@@ -235,21 +233,23 @@ fn test_gitgraph_renderer_empty() {
 }
 
 #[test]
-fn test_gitgraph_syntax_parser_commit_with_all_attributes() {
-    let parser = GitGraphSyntaxParser::new();
+fn test_gitgraph_parser_commit_with_all_attributes() {
+    let parser = GitGraphParser::new();
+    let mut db = GitGraphDatabase::new();
 
     let input = r#"gitGraph
    commit id: "Alpha" type: HIGHLIGHT tag: "v1.0"
    commit id: "Beta" type: REVERSE tag: "v2.0"
    commit id: "Gamma" type: NORMAL"#;
 
-    let nodes = parser.parse(input).unwrap();
-    assert!(!nodes.is_empty());
+    parser.parse(input, &mut db).unwrap();
+    assert!(db.node_count() > 0);
 }
 
 #[test]
-fn test_gitgraph_syntax_parser_complex_branching() {
-    let parser = GitGraphSyntaxParser::new();
+fn test_gitgraph_parser_complex_branching() {
+    let parser = GitGraphParser::new();
+    let mut db = GitGraphDatabase::new();
 
     let input = r#"gitGraph
    commit
@@ -261,14 +261,15 @@ fn test_gitgraph_syntax_parser_complex_branching() {
    commit
    merge feature"#;
 
-    let nodes = parser.parse(input).unwrap();
+    parser.parse(input, &mut db).unwrap();
     // Should have commits and edges
-    assert!(!nodes.is_empty());
+    assert!(db.node_count() > 0);
 }
 
 #[test]
-fn test_gitgraph_syntax_parser_switch_keyword() {
-    let parser = GitGraphSyntaxParser::new();
+fn test_gitgraph_parser_switch_keyword() {
+    let parser = GitGraphParser::new();
+    let mut db = GitGraphDatabase::new();
 
     let input = r#"gitGraph
    commit
@@ -276,13 +277,14 @@ fn test_gitgraph_syntax_parser_switch_keyword() {
    switch develop
    commit"#;
 
-    let nodes = parser.parse(input).unwrap();
-    assert!(!nodes.is_empty());
+    parser.parse(input, &mut db).unwrap();
+    assert!(db.node_count() > 0);
 }
 
 #[test]
-fn test_gitgraph_syntax_parser_comments() {
-    let parser = GitGraphSyntaxParser::new();
+fn test_gitgraph_parser_comments() {
+    let parser = GitGraphParser::new();
+    let mut db = GitGraphDatabase::new();
 
     let input = r#"gitGraph
    // This is a comment
@@ -290,29 +292,24 @@ fn test_gitgraph_syntax_parser_comments() {
    # Another comment
    commit"#;
 
-    let nodes = parser.parse(input).unwrap();
+    parser.parse(input, &mut db).unwrap();
     // Should parse commits, ignoring comments
-    assert!(!nodes.is_empty());
+    assert!(db.node_count() > 0);
 }
 
 #[test]
-fn test_gitgraph_syntax_parser_empty_input() {
-    let parser = GitGraphSyntaxParser::new();
-    let nodes = parser.parse("").unwrap();
-    assert!(nodes.is_empty());
+fn test_gitgraph_parser_empty_input() {
+    let parser = GitGraphParser::new();
+    let mut db = GitGraphDatabase::new();
+    parser.parse("", &mut db).unwrap();
+    assert_eq!(db.node_count(), 0);
 }
 
 #[test]
-fn test_gitgraph_syntax_parser_just_gitgraph_keyword() {
-    let parser = GitGraphSyntaxParser::new();
-    let nodes = parser.parse("gitGraph").unwrap();
+fn test_gitgraph_parser_just_gitgraph_keyword() {
+    let parser = GitGraphParser::new();
+    let mut db = GitGraphDatabase::new();
+    parser.parse("gitGraph", &mut db).unwrap();
     // Should return empty (no commits)
-    assert!(nodes.is_empty());
-}
-
-#[test]
-fn test_gitgraph_syntax_parser_can_parse() {
-    let parser = GitGraphSyntaxParser::new();
-    assert!(parser.can_parse("gitGraph\n   commit"));
-    assert!(!parser.can_parse("graph TD"));
+    assert_eq!(db.node_count(), 0);
 }

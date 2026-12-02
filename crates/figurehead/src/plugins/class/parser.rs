@@ -133,15 +133,6 @@ impl Parser<ClassDatabase> for ClassParser {
     fn name(&self) -> &'static str {
         "class"
     }
-
-    fn version(&self) -> &'static str {
-        "0.3.0" // Bumped for mermaid parity work
-    }
-
-    fn can_parse(&self, input: &str) -> bool {
-        let lower = input.to_lowercase();
-        lower.contains("classdiagram") || lower.contains("class ")
-    }
 }
 
 #[cfg(test)]

@@ -23,54 +23,12 @@ pub trait Detector: Send + Sync {
 
     /// Get the confidence level of the detection (0.0 to 1.0)
     fn confidence(&self, input: &str) -> f64;
-
-    /// Get the diagram type name
-    fn diagram_type(&self) -> &'static str;
-
-    /// Get key patterns that this detector looks for
-    fn patterns(&self) -> Vec<&'static str>;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::plugins::flowchart::*;
-
-    #[test]
-    fn test_diagram_detector_trait_exists() {
-        // This test ensures we have the DiagramDetector trait
-        let detector = FlowchartDetector::new();
-        assert_eq!(detector.diagram_type(), "flowchart");
-        let patterns = detector.patterns();
-        let required = [
-            "graph",
-            "flowchart",
-            "-->",
-            "---",
-            "subgraph",
-            "end",
-            "[",
-            "]",
-            "(",
-            ")",
-            "{",
-            "}",
-            "-.->",
-            "==>",
-            "===",
-            "-.-",
-            "--o",
-            "--x",
-            "~~~",
-        ];
-        for pat in required {
-            assert!(
-                patterns.contains(&pat),
-                "expected pattern {} to be advertised",
-                pat
-            );
-        }
-    }
 
     #[test]
     fn test_detector_patterns() {

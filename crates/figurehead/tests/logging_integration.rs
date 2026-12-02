@@ -91,7 +91,6 @@ fn test_detector_with_tracing() {
 
     assert!(detector.detect(input));
     assert!(detector.confidence(input) > 0.0);
-    assert_eq!(detector.diagram_type(), "flowchart");
 }
 
 #[test]

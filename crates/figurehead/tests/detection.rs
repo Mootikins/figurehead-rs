@@ -185,14 +185,6 @@ impl Detector for Fixed {
     fn confidence(&self, _input: &str) -> f64 {
         self.0
     }
-
-    fn diagram_type(&self) -> &'static str {
-        "custom"
-    }
-
-    fn patterns(&self) -> Vec<&'static str> {
-        Vec::new()
-    }
 }
 
 struct CustomPipeline;

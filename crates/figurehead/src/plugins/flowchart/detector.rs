@@ -154,27 +154,6 @@ impl Detector for FlowchartDetector {
         // Normalize to 0-1 range
         score.min(1.0)
     }
-
-    fn diagram_type(&self) -> &'static str {
-        "flowchart"
-    }
-
-    fn patterns(&self) -> Vec<&'static str> {
-        let mut patterns = vec![
-            "graph",
-            "flowchart",
-            "subgraph",
-            "end",
-            "[",
-            "]",
-            "(",
-            ")",
-            "{",
-            "}",
-        ];
-        patterns.extend(CONNECTORS);
-        patterns
-    }
 }
 
 #[cfg(test)]

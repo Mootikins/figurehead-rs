@@ -24,44 +24,9 @@ pub use errors::GitGraphError;
 pub use layout::{GitGraphLayoutAlgorithm, GitGraphLayoutResult};
 pub use parser::GitGraphParser;
 pub use renderer::GitGraphRenderer;
-pub use syntax_parser::GitGraphSyntaxParser;
 
-use crate::core::{Detector, Diagram, DiagramPipeline, Parser, RenderConfig, Renderer};
+use crate::core::{Detector, DiagramPipeline, Parser, RenderConfig, Renderer};
 use anyhow::Result;
-use std::sync::Arc;
-
-/// Git graph diagram implementation
-pub struct GitGraphDiagram;
-
-impl Diagram for GitGraphDiagram {
-    type Database = GitGraphDatabase;
-    type Parser = GitGraphParser;
-    type Renderer = GitGraphRenderer;
-
-    fn detector() -> Arc<dyn Detector> {
-        Arc::new(GitGraphDetector::new())
-    }
-
-    fn create_parser() -> Self::Parser {
-        GitGraphParser::new()
-    }
-
-    fn create_database() -> Self::Database {
-        GitGraphDatabase::new()
-    }
-
-    fn create_renderer() -> Self::Renderer {
-        GitGraphRenderer::new()
-    }
-
-    fn name() -> &'static str {
-        "gitgraph"
-    }
-
-    fn version() -> &'static str {
-        "0.1.0"
-    }
-}
 
 /// Pipeline for the git graph type
 pub struct GitGraphPipeline;
@@ -97,10 +62,10 @@ mod integration_tests {
 
     #[test]
     fn test_full_pipeline() {
-        let detector = GitGraphDiagram::detector();
-        let parser = GitGraphDiagram::create_parser();
-        let mut database = GitGraphDiagram::create_database();
-        let renderer = GitGraphDiagram::create_renderer();
+        let detector = GitGraphDetector::new();
+        let parser = GitGraphParser::new();
+        let mut database = GitGraphDatabase::new();
+        let renderer = GitGraphRenderer::new();
 
         let input = "gitGraph\n   commit\n   commit\n   commit";
         assert!(detector.detect(input));

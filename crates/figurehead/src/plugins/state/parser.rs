@@ -711,15 +711,6 @@ impl CoreParser<StateDatabase> for StateParser {
     fn name(&self) -> &'static str {
         "state"
     }
-
-    fn version(&self) -> &'static str {
-        "0.1.0"
-    }
-
-    fn can_parse(&self, input: &str) -> bool {
-        let trimmed = input.trim().to_lowercase();
-        trimmed.starts_with("statediagram") || input.contains("[*]")
-    }
 }
 
 #[cfg(test)]
@@ -1132,13 +1123,5 @@ stateDiagram-v2
         let input = "stateDiagram-v2\r\n\t[*] --> Idle\r\n    Idle --> [*]\r\n";
         parser.parse(input, &mut db).unwrap();
         assert_eq!(db.transition_count(), 2);
-    }
-
-    #[test]
-    fn test_can_parse() {
-        let parser = StateParser::new();
-        assert!(parser.can_parse("stateDiagram-v2\n[*] --> Idle"));
-        assert!(parser.can_parse("[*] --> Idle"));
-        assert!(!parser.can_parse("graph TD\nA --> B"));
     }
 }

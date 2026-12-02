@@ -1478,10 +1478,6 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         "sugiyama"
     }
 
-    fn version(&self) -> &'static str {
-        "0.2.0"
-    }
-
     fn direction(&self) -> &'static str {
         "configurable"
     }

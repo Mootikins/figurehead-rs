@@ -30,12 +30,6 @@ pub trait Renderer<D: Database>: Send + Sync {
 
     /// Get the name of this renderer
     fn name(&self) -> &'static str;
-
-    /// Get the version of this renderer
-    fn version(&self) -> &'static str;
-
-    /// Get the supported output format
-    fn format(&self) -> &'static str;
 }
 
 #[cfg(test)]
@@ -48,8 +42,6 @@ mod tests {
         // This test ensures we have the DiagramRenderer trait
         let renderer = FlowchartRenderer::new();
         assert_eq!(renderer.name(), "ascii");
-        assert_eq!(renderer.version(), "0.2.0");
-        assert_eq!(renderer.format(), "ascii");
     }
 
     #[test]

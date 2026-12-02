@@ -24,42 +24,8 @@ pub use layout::{SequenceLayoutAlgorithm, SequenceLayoutResult};
 pub use parser::SequenceParser;
 pub use renderer::SequenceRenderer;
 
-use crate::core::{Detector, Diagram, DiagramPipeline, Parser, RenderConfig};
+use crate::core::{Detector, DiagramPipeline, Parser, RenderConfig};
 use anyhow::Result;
-use std::sync::Arc;
-
-/// Sequence diagram implementation
-pub struct SequenceDiagram;
-
-impl Diagram for SequenceDiagram {
-    type Database = SequenceDatabase;
-    type Parser = SequenceParser;
-    type Renderer = SequenceRenderer;
-
-    fn detector() -> Arc<dyn Detector> {
-        Arc::new(SequenceDetector::new())
-    }
-
-    fn create_parser() -> Self::Parser {
-        SequenceParser::new()
-    }
-
-    fn create_database() -> Self::Database {
-        SequenceDatabase::new()
-    }
-
-    fn create_renderer() -> Self::Renderer {
-        SequenceRenderer::new()
-    }
-
-    fn name() -> &'static str {
-        "sequence"
-    }
-
-    fn version() -> &'static str {
-        "0.1.0"
-    }
-}
 
 /// Pipeline for the sequence diagram type
 pub struct SequencePipeline;

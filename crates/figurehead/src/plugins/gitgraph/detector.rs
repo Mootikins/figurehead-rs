@@ -60,22 +60,6 @@ impl Detector for GitGraphDetector {
             0.0
         }
     }
-
-    fn diagram_type(&self) -> &'static str {
-        "gitgraph"
-    }
-
-    fn patterns(&self) -> Vec<&'static str> {
-        vec![
-            "gitGraph",
-            "git graph",
-            "commit",
-            "branch",
-            "merge",
-            "checkout",
-            "switch",
-        ]
-    }
 }
 
 /// True when the first content line starts with the `gitGraph` keyword.

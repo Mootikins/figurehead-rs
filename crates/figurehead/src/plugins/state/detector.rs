@@ -52,14 +52,6 @@ impl Detector for StateDetector {
 
         0.0
     }
-
-    fn diagram_type(&self) -> &'static str {
-        "state"
-    }
-
-    fn patterns(&self) -> Vec<&'static str> {
-        vec!["stateDiagram", "stateDiagram-v2", "[*]", "-->", "state "]
-    }
 }
 
 #[cfg(test)]

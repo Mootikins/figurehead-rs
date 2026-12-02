@@ -54,24 +54,6 @@ impl Detector for SequenceDetector {
 
         0.0
     }
-
-    fn diagram_type(&self) -> &'static str {
-        "sequence"
-    }
-
-    fn patterns(&self) -> Vec<&'static str> {
-        vec![
-            "sequenceDiagram",
-            "->>",
-            "-->>",
-            "->",
-            "-->",
-            "-)",
-            "--)",
-            "participant",
-            "actor",
-        ]
-    }
 }
 
 #[cfg(test)]

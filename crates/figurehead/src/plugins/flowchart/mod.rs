@@ -3,9 +3,8 @@
 //! This module contains the flowchart diagram implementation for Mermaid.js
 //! flowchart syntax support.
 
-use crate::core::{Detector, Diagram, DiagramPipeline, Parser, RenderConfig, Renderer};
+use crate::core::{Detector, DiagramPipeline, Parser, RenderConfig, Renderer};
 use anyhow::Result;
-use std::sync::Arc;
 
 mod chumsky_parser;
 mod database;
@@ -21,39 +20,6 @@ pub use detector::*;
 pub use layout::*;
 pub use parser::*;
 pub use renderer::*;
-
-/// Flowchart diagram implementation
-pub struct FlowchartDiagram;
-
-impl Diagram for FlowchartDiagram {
-    type Database = FlowchartDatabase;
-    type Parser = FlowchartParser;
-    type Renderer = FlowchartRenderer;
-
-    fn detector() -> Arc<dyn Detector> {
-        Arc::new(FlowchartDetector::new())
-    }
-
-    fn create_parser() -> Self::Parser {
-        FlowchartParser::new()
-    }
-
-    fn create_database() -> Self::Database {
-        FlowchartDatabase::new()
-    }
-
-    fn create_renderer() -> Self::Renderer {
-        FlowchartRenderer::new()
-    }
-
-    fn name() -> &'static str {
-        "flowchart"
-    }
-
-    fn version() -> &'static str {
-        "0.1.0"
-    }
-}
 
 /// Pipeline for the flowchart type
 pub struct FlowchartPipeline;
@@ -103,15 +69,14 @@ mod integration_tests {
         // Integration test for the full flowchart pipeline
 
         // Test that we can create all components
-        let detector = FlowchartDiagram::detector();
-        let parser = FlowchartDiagram::create_parser();
-        let mut database = FlowchartDiagram::create_database();
-        let renderer = FlowchartDiagram::create_renderer();
+        let detector = FlowchartDetector::new();
+        let parser = FlowchartParser::new();
+        let mut database = FlowchartDatabase::new();
+        let renderer = FlowchartRenderer::new();
 
         // Test detection
         let input = "graph TD\n    A --> B\n    B --> C";
         assert!(detector.detect(input));
-        assert_eq!(detector.diagram_type(), "flowchart");
 
         // Test parsing
         parser.parse(input, &mut database).unwrap();

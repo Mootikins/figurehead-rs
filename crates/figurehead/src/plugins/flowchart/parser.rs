@@ -138,14 +138,6 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
     fn name(&self) -> &'static str {
         "flowchart"
     }
-
-    fn version(&self) -> &'static str {
-        "0.1.0"
-    }
-
-    fn can_parse(&self, input: &str) -> bool {
-        CONNECTORS.iter().any(|connector| input.contains(connector))
-    }
 }
 
 /// Split input into lines, treating unquoted `;` as a statement separator.

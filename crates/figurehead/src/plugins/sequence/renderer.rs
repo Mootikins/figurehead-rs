@@ -455,14 +455,6 @@ impl crate::core::Renderer<SequenceDatabase> for SequenceRenderer {
     fn name(&self) -> &'static str {
         "ascii"
     }
-
-    fn version(&self) -> &'static str {
-        "0.2.0"
-    }
-
-    fn format(&self) -> &'static str {
-        "ascii"
-    }
 }
 
 #[cfg(test)]

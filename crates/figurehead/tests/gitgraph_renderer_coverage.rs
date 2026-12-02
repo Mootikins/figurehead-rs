@@ -57,8 +57,6 @@ fn test_gitgraph_renderer_multiple_commits() {
 fn test_gitgraph_renderer_renderer_properties() {
     let renderer = GitGraphRenderer::new();
     assert_eq!(renderer.name(), "ascii");
-    assert_eq!(renderer.version(), "0.1.0");
-    assert_eq!(renderer.format(), "ascii");
 }
 
 #[test]

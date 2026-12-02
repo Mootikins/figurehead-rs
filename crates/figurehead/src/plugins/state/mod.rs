@@ -25,42 +25,8 @@ pub use layout::{Orientation, StateLayoutAlgorithm, StateLayoutResult};
 pub use parser::StateParser;
 pub use renderer::StateRenderer;
 
-use crate::core::{Detector, Diagram, DiagramPipeline, Parser, RenderConfig};
+use crate::core::{Detector, DiagramPipeline, Parser, RenderConfig};
 use anyhow::Result;
-use std::sync::Arc;
-
-/// State diagram implementation
-pub struct StateDiagram;
-
-impl Diagram for StateDiagram {
-    type Database = StateDatabase;
-    type Parser = StateParser;
-    type Renderer = StateRenderer;
-
-    fn detector() -> Arc<dyn Detector> {
-        Arc::new(StateDetector::new())
-    }
-
-    fn create_parser() -> Self::Parser {
-        StateParser::new()
-    }
-
-    fn create_database() -> Self::Database {
-        StateDatabase::new()
-    }
-
-    fn create_renderer() -> Self::Renderer {
-        StateRenderer::new()
-    }
-
-    fn name() -> &'static str {
-        "state"
-    }
-
-    fn version() -> &'static str {
-        "0.1.0"
-    }
-}
 
 /// Pipeline for the state diagram type
 pub struct StatePipeline;

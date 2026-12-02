@@ -27,12 +27,6 @@ pub trait Parser<D: Database>: Send + Sync {
 
     /// Get the name of this parser
     fn name(&self) -> &'static str;
-
-    /// Get the version of this parser
-    fn version(&self) -> &'static str;
-
-    /// Check if the input can be parsed by this parser
-    fn can_parse(&self, input: &str) -> bool;
 }
 
 #[cfg(test)]
@@ -45,14 +39,6 @@ mod tests {
         // This test ensures we have the DiagramParser trait
         let parser = FlowchartParser::new();
         assert_eq!(parser.name(), "flowchart");
-        assert_eq!(parser.version(), "0.1.0");
-    }
-
-    #[test]
-    fn test_parser_can_parse() {
-        let parser = FlowchartParser::new();
-        assert!(parser.can_parse("A --> B"));
-        assert!(!parser.can_parse("some other text"));
     }
 
     #[test]

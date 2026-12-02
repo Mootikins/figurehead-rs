@@ -224,14 +224,6 @@ impl Renderer<GitGraphDatabase> for GitGraphRenderer {
     fn name(&self) -> &'static str {
         "ascii"
     }
-
-    fn version(&self) -> &'static str {
-        "0.1.0"
-    }
-
-    fn format(&self) -> &'static str {
-        "ascii"
-    }
 }
 
 #[cfg(test)]

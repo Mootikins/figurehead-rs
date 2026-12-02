@@ -2182,14 +2182,6 @@ impl Renderer<FlowchartDatabase> for FlowchartRenderer {
     fn name(&self) -> &'static str {
         "ascii"
     }
-
-    fn version(&self) -> &'static str {
-        "0.2.0"
-    }
-
-    fn format(&self) -> &'static str {
-        "ascii"
-    }
 }
 
 #[cfg(test)]
@@ -2243,7 +2235,6 @@ mod tests {
     fn test_renderer_properties() {
         let renderer = FlowchartRenderer::new();
         assert_eq!(renderer.name(), "ascii");
-        assert_eq!(renderer.format(), "ascii");
     }
 
     #[test]
