@@ -91,8 +91,9 @@ examples from the official mermaid syntax docs render successfully.
   Mermaid. Each line of the string is a line of the label. Figurehead removes
   the indentation and the blank lines in a Markdown string.
 - A kanban `@{ ... }` block can continue on more lines. A line end separates
-  two keys, as a comma does. Before, each line of the block became a card or
-  a column.
+  two keys, as a comma does. A line with more indentation, or a line that
+  starts with `}`, continues the block. Before, each line of the block became
+  a card or a column. An `@{` in a label is text, not a block.
 - A state transition that the diagram gives two times draws one straight
   line. Before, the renderer drew it as a split or a merge with a broken
   corner.

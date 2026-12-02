@@ -153,6 +153,24 @@ fn find_metadata_end(s: &str) -> Option<usize> {
     None
 }
 
+/// Find the `@{` that opens a metadata block. An `@{` in a label or in double
+/// quotes is text. A single quote can be an apostrophe in a label.
+fn find_metadata_start(s: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut in_quotes = false;
+    for (i, c) in s.char_indices() {
+        match c {
+            '"' => in_quotes = !in_quotes,
+            _ if in_quotes => {}
+            '@' if depth == 0 && s[i + 1..].starts_with('{') => return Some(i),
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Parse one node line into id, text and metadata.
 ///
 /// Handles `id[Text]`, `[Text]`, bare text, alternate bracket shapes
@@ -163,7 +181,7 @@ fn parse_node_line(line: &str) -> NodeLine {
     let mut node = NodeLine::default();
 
     // Extract @{ ... } metadata
-    if let Some(at) = rest.find("@{") {
+    if let Some(at) = find_metadata_start(rest) {
         let after = &rest[at + 2..];
         if let Some(end) = find_metadata_end(after) {
             node.metadata = parse_metadata(&after[..end]);
@@ -260,16 +278,17 @@ impl KanbanParser {
                 );
             }
 
-            // A `@{ ... }` block can continue on more lines. A line with less
-            // indentation ends a block that has no `}`.
+            // A `@{ ... }` block can continue on more lines. A line with more
+            // indentation, or a line that starts with `}`, continues it.
             let joined;
-            if let Some(at) = trimmed
-                .find("@{")
+            if let Some(at) = find_metadata_start(trimmed)
                 .filter(|&at| find_metadata_end(&trimmed[at + 2..]).is_none())
             {
                 let mut text = trimmed.to_string();
                 let indent = indent_of(line);
-                while let Some(next) = lines.next_if(|next| indent_of(next.text) >= indent) {
+                while let Some(next) = lines.next_if(|next| {
+                    indent_of(next.text) > indent || next.text.trim_start().starts_with('}')
+                }) {
                     text.push('\n');
                     text.push_str(next.text.trim());
                     if find_metadata_end(&text[at + 2..]).is_some() {
@@ -398,6 +417,24 @@ mod tests {
         let b = parse("kanban\n  t[T]\n    c[C]@{ ticket: 1\n  d[D]\n");
         assert_eq!(b.columns.len(), 2);
         assert_eq!(b.columns[0].cards[0].ticket.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn test_unclosed_metadata_keeps_the_next_card() {
+        let b = parse("kanban\n  todo[Todo]\n    t1[Task]@{ ticket: 1\n    t2[Two]\n");
+        let cards: Vec<_> = b.columns[0].cards.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(cards, ["Task", "Two"]);
+        assert_eq!(b.columns[0].cards[0].ticket.as_deref(), Some("1"));
+
+        // `@{` in a label is text
+        let b = parse(
+            "kanban\n  todo[Todo]\n    t1[a @{ b]\n    t2[Two]\n    t3(\"x @{\")@{ ticket: 3 }\n",
+        );
+        let cards: Vec<_> = b.columns[0].cards.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(cards, ["a @{ b", "Two", "x @{"]);
+        assert_eq!(b.columns[0].cards[2].ticket.as_deref(), Some("3"));
+        let b = parse("kanban\n  todo[Todo]\n    t1[it's]@{ ticket: 4 }\n");
+        assert_eq!(b.columns[0].cards[0].ticket.as_deref(), Some("4"));
     }
 
     #[test]
