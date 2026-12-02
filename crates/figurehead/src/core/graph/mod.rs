@@ -12,10 +12,12 @@
 
 mod align;
 mod check;
+mod labels;
 mod notes;
 mod order;
 mod place;
 mod rank;
+mod retry;
 mod route;
 pub(crate) mod router;
 #[cfg(test)]
@@ -23,8 +25,9 @@ mod testing;
 mod tree;
 
 pub(crate) use check::{check, Rule};
-pub(crate) use place::{place, Placement};
-pub(crate) use route::{route, Boxes, Occupied, Routed, Stuck};
+pub(crate) use labels::{place_labels, Unplaced};
+pub(crate) use place::{place, place_with, Placement, Ranks};
+pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};
 
 use super::{Direction, Rect};
 
@@ -343,23 +346,100 @@ pub(crate) fn inside(
     false
 }
 
-/// Place and route `graph`.
+/// Place, route and label `graph`.
 ///
 /// The stages: the placement, a margin of `route::MARGIN` cells for the
-/// routes that go around the outside, the routes, and a trim of the margin
-/// that no route uses.
+/// routes that go around the outside, the routes, the labels, and a trim
+/// of the margin that no route uses.
 ///
-/// Note for item B5: the retry goes here. It must route again only the
-/// edges whose gaps grew, and it must stop when a round grows no gap.
+/// The retry (plan section 1.2): each edge without a route and each label
+/// without room grows its rank gap, or the margin (see `retry::growth`). The next round
+/// places the graph again, keeps each route that has no cell in a grown
+/// gap (moved with its ranks), and routes the other edges again. The
+/// retry stops when a round grows nothing, when two rounds leave the same
+/// failures as the round before them, or after `edges + labels` rounds.
+/// Each failure that stays gets a `Violation`.
 pub(crate) fn layout(graph: &Graph) -> Layout {
-    let boxes = Boxes::new(graph, place(graph)).grown(route::MARGIN);
-    let routed = route(&boxes, &graph.edges);
+    let edges = &graph.edges;
+    let label_count: usize = edges
+        .iter()
+        .map(|e| e.labels.places().iter().flatten().count())
+        .sum();
+    let mut grow: Vec<usize> = Vec::new();
+    let placed = place_with(graph, &grow);
+    let mut ranks = placed.ranks.clone();
+    let mut margin = route::MARGIN;
+    let mut boxes = Boxes::new(graph, placed).grown(margin);
+    let mut routed = route(&boxes, edges);
+    let (mut labels, mut unplaced) =
+        place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
+    let mut before: (Vec<Stuck>, Vec<Unplaced>) = (Vec::new(), Vec::new());
+    let mut same = 0;
+    for _ in 0..edges.len() + label_count {
+        let add = retry::growth(&ranks, edges, &routed.stuck, &before.0, &unplaced);
+        // Rounds that leave the same failures (after the margin grew too)
+        // show that growth does not help them: an end without ports, for
+        // example.
+        let now = (routed.stuck.clone(), unplaced.clone());
+        same = if now == before { same + 1 } else { 0 };
+        if add.is_empty() || same >= 2 {
+            break;
+        }
+        let previous = std::mem::replace(&mut before, now).0;
+        grow.resize(add.gaps.len(), 0);
+        grow.iter_mut().zip(&add.gaps).for_each(|(g, a)| *g += a);
+        let old_margin = margin;
+        margin += add.margin;
+        let placed = place_with(graph, &grow);
+        // The failed edges, and the edges with a failed label, route again.
+        let mut again = vec![false; edges.len()];
+        for s in &routed.stuck {
+            again[s.edge.0] = true;
+        }
+        for u in &unplaced {
+            again[u.edge] = true;
+        }
+        // So do the edges that cross a gap that changed. An edge that is
+        // stuck again at the same place shows that kept routes block it:
+        // then all edges route again. The failed edges go first.
+        let changed = retry::changed_gaps(&ranks, &placed.ranks);
+        let repeat = routed.stuck.iter().any(|s| previous.contains(s));
+        let kept: Vec<Option<Route>> = routed
+            .routes
+            .iter()
+            .enumerate()
+            .map(|(e, r)| {
+                let stays =
+                    !repeat && !again[e] && !retry::crosses_change(&ranks, &edges[e], &changed);
+                let r = r.as_ref().filter(|_| stays)?;
+                retry::moved(r, &ranks, &placed.ranks, (old_margin, margin))
+            })
+            .collect();
+        let first: Vec<usize> = routed.stuck.iter().map(|s| s.edge.0).collect();
+        ranks = placed.ranks.clone();
+        boxes = Boxes::new(graph, placed).grown(margin);
+        routed = route_with(&boxes, edges, kept, &first);
+        (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
+    }
+
+    let mut violations = routed.violations;
+    violations.extend(unplaced.iter().map(|u| Violation {
+        rule: Rule::Label,
+        item: Item::Edge(EdgeId(u.edge)),
+        other: None,
+    }));
+    let mut routes = routed.routes;
+    for (route, labels) in routes.iter_mut().zip(labels) {
+        if let Some(route) = route {
+            route.labels = labels;
+        }
+    }
     Layout {
         size: boxes.size,
         nodes: boxes.nodes,
         groups: boxes.groups,
-        edges: routed.routes,
-        violations: routed.violations,
+        edges: routes,
+        violations,
     }
     .trimmed()
 }
@@ -435,10 +515,16 @@ pub(crate) fn mark_at(edge: &Edge, k: usize, len: usize) -> Option<End> {
 impl Layout {
     /// The layout without the empty rows and columns at its sides
     fn trimmed(mut self) -> Self {
+        let labels = self
+            .edges
+            .iter()
+            .flatten()
+            .flat_map(|r| r.labels.places().into_iter().flatten());
         let boxes = self
             .nodes
             .iter()
             .chain(self.groups.iter().map(|b| &b.rect))
+            .chain(labels)
             .filter(|r| r.w > 0 && r.h > 0)
             .map(|r| (r.x, r.y, r.right(), r.bottom()));
         let cells = self
@@ -468,6 +554,11 @@ impl Layout {
             for c in &mut route.cells {
                 *c = (c.0 - x0, c.1 - y0);
             }
+            let labels = &mut route.labels;
+            [&mut labels.start, &mut labels.middle, &mut labels.end]
+                .into_iter()
+                .flatten()
+                .for_each(shift);
         }
         self.size = Size::new(x1 - x0, y1 - y0);
         self

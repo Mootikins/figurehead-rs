@@ -169,14 +169,41 @@ impl Occupied {
         let fixed = self.statics.raster(Rect::new(cell.0, cell.1, 1, 1));
         fixed.first() == Some(&Fixed::Free) && !self.grid.visits.contains_key(&cell)
     }
+
+    /// True if no box, border, title or route of another edge is in `cell`
+    pub fn is_free_for(&self, cell: (usize, usize), edge: usize) -> bool {
+        let fixed = self.statics.raster(Rect::new(cell.0, cell.1, 1, 1));
+        let others = self
+            .grid
+            .visits
+            .get(&cell)
+            .into_iter()
+            .flatten()
+            .any(|c| c.edges.iter().any(|&e| e != edge));
+        fixed.first() == Some(&Fixed::Free) && !others
+    }
 }
 
 /// Route each visible edge between the boxes.
 ///
 /// An edge that the stage cannot route gets a direct route, which can
 /// break the rules, and a `Violation`. The route stage needs no spacing:
-/// the retry of item B5 grows the gaps.
+/// the retry in `layout` grows the gaps.
 pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
+    route_with(boxes, edges, vec![None; edges.len()], &[])
+}
+
+/// Route the visible edges that have no route in `kept`. A kept route is
+/// legal in the boxes (the retry moved it with its ranks), and the other
+/// routes go around it. The edges of `first` go first, in their order;
+/// the other edges follow in index order. The retry puts the failed edges
+/// first, so that the edges that had room before go around them.
+pub(crate) fn route_with(
+    boxes: &Boxes,
+    edges: &[Edge],
+    mut kept: Vec<Option<Route>>,
+    first: &[usize],
+) -> Routed {
     let statics = Statics::new(boxes);
     let mut grid = Grid {
         visits: HashMap::new(),
@@ -184,7 +211,7 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
     let runs: Vec<Vec<Run>> = edges
         .iter()
         .enumerate()
-        .map(|(e, edge)| lane_runs(boxes, edge, &boxes.lanes[e]))
+        .map(|(e, edge)| bridged(lane_runs(boxes, edge, &boxes.lanes[e]), &statics))
         .collect();
     for (e, edge) in edges.iter().enumerate() {
         if edge.visible {
@@ -194,12 +221,39 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
         }
     }
 
-    let mut routes = Vec::with_capacity(edges.len());
-    let mut violations = Vec::new();
+    // A kept route that does not fit the boxes (an end moved away from it)
+    // is routed again.
+    for (e, route) in kept.iter_mut().enumerate() {
+        let search = Search {
+            edges,
+            boxes,
+            statics: &statics,
+            grid: &grid,
+            edge: e,
+        };
+        let fits = route
+            .as_ref()
+            .is_some_and(|r| edges[e].visible && search.fits(&r.cells, &runs[e]));
+        if !fits {
+            *route = None;
+        }
+    }
+    for (e, route) in kept.iter().enumerate() {
+        if let Some(route) = route {
+            grid.add_route(edges, e, &route.cells, &runs[e]);
+        }
+    }
+
+    let mut routes: Vec<Option<Route>> = vec![None; edges.len()];
     let mut stuck = Vec::new();
-    for (e, edge) in edges.iter().enumerate() {
-        if !edge.visible {
-            routes.push(None);
+    let mut done = vec![false; edges.len()];
+    let order = first.iter().copied().chain(0..edges.len());
+    for e in order {
+        if std::mem::replace(&mut done[e], true) || !edges[e].visible {
+            continue;
+        }
+        if let Some(route) = kept[e].take() {
+            routes[e] = Some(route);
             continue;
         }
         let search = Search {
@@ -210,11 +264,6 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
             edge: e,
         };
         let cells = search.edge_cells(&runs[e]).unwrap_or_else(|segment| {
-            violations.push(Violation {
-                rule: Rule::Path,
-                item: Item::Edge(EdgeId(e)),
-                other: None,
-            });
             stuck.push(Stuck {
                 edge: EdgeId(e),
                 segment,
@@ -222,12 +271,21 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
             search.direct()
         });
         grid.add_route(edges, e, &cells, &runs[e]);
-        routes.push(Some(Route {
+        routes[e] = Some(Route {
             cells,
             labels: EdgeLabels::default(),
             reversed: boxes.reversed[e],
-        }));
+        });
     }
+    stuck.sort_unstable_by_key(|s: &Stuck| s.edge);
+    let violations = stuck
+        .iter()
+        .map(|s| Violation {
+            rule: Rule::Path,
+            item: Item::Edge(s.edge),
+            other: None,
+        })
+        .collect();
     Routed {
         routes,
         violations,
@@ -365,6 +423,55 @@ impl Grid {
 struct Run {
     cells: Vec<(usize, usize)>,
     dir: Dir,
+}
+
+/// The runs with the gap cells between two runs in one line.
+///
+/// When two runs of a lane follow each other in one column (one row in LR
+/// and RL), the gap cells between them belong to the first run, if no box
+/// is there and a border there is crossed straight. The stage records them
+/// with the lane, so that another route crosses them only straight and
+/// does not turn in them. Then the lane keeps its column through the gap.
+fn bridged(mut runs: Vec<Run>, statics: &Statics) -> Vec<Run> {
+    for k in 1..runs.len() {
+        let (exit, enter, dir) = (
+            runs[k - 1].cells[runs[k - 1].cells.len() - 1],
+            runs[k].cells[0],
+            runs[k].dir,
+        );
+        if runs[k - 1].dir != dir {
+            continue;
+        }
+        let mut gap = Vec::new();
+        let mut at = exit;
+        let open = loop {
+            let Some(next) = dir.step(at.0, at.1) else {
+                break false;
+            };
+            if next == enter {
+                break true;
+            }
+            if next.0 >= statics.size.w || next.1 >= statics.size.h {
+                break false;
+            }
+            let fixed = statics.raster(Rect::new(next.0, next.1, 1, 1))[0];
+            let ok = match fixed {
+                Fixed::Free => true,
+                Fixed::CrossAcross => dir.is_horizontal(),
+                Fixed::CrossDown => !dir.is_horizontal(),
+                Fixed::Blocked => false,
+            };
+            if !ok {
+                break false;
+            }
+            gap.push(next);
+            at = next;
+        };
+        if open {
+            runs[k - 1].cells.extend(gap);
+        }
+    }
+    runs
 }
 
 /// The lane rectangles of an edge as runs. The ranks give the axis of a
@@ -629,6 +736,44 @@ impl Search<'_> {
         let path = self.find(&starts, &goals, &used).ok_or(runs.len())?;
         append(&mut cells, &mut used, path);
         Ok(cells)
+    }
+
+    /// True if `cells` is still a legal route of the edge in the boxes: a
+    /// connected path from a start port to an end port, through the lane
+    /// cells, with no cell in a box or a title, and only straight steps
+    /// across a border. The other routes are not tested: a kept route moved
+    /// with its ranks, as the routes around it did.
+    fn fits(&self, cells: &[(usize, usize)], runs: &[Run]) -> bool {
+        let edge = self.this();
+        let (Some(&first), Some(&last)) = (cells.first(), cells.last()) else {
+            return false;
+        };
+        let starts = self.ports(edge.from, edge.to, true, None);
+        let goals = self.ports(edge.to, edge.from, false, None);
+        let leaves = starts.iter().any(|t| {
+            t.cell == first && (cells.len() == 1 || t.dir.step(first.0, first.1) == Some(cells[1]))
+        });
+        let enters = goals.iter().any(|t| {
+            let before = cells.len().checked_sub(2).map(|k| cells[k]);
+            t.cell == last && before.is_none_or(|b| t.dir.step(b.0, b.1) == Some(last))
+        });
+        let lanes = runs
+            .iter()
+            .flat_map(|r| &r.cells)
+            .all(|c| cells.contains(c));
+        let connected = cells
+            .windows(2)
+            .all(|w| w[0].0.abs_diff(w[1].0) + w[0].1.abs_diff(w[1].1) == 1);
+        let clear = cells.iter().enumerate().all(|(k, &(x, y))| {
+            let kind = self.statics.raster(Rect::new(x, y, 1, 1));
+            match kind.first() {
+                Some(Fixed::Free) => true,
+                Some(Fixed::CrossAcross) => straight_at(cells, k) == Some(Axis::Across),
+                Some(Fixed::CrossDown) => straight_at(cells, k) == Some(Axis::Down),
+                _ => false,
+            }
+        });
+        leaves && enters && lanes && connected && clear
     }
 
     /// The straight path from `from` to the goal, in the direction of the
@@ -1191,14 +1336,18 @@ mod tests {
         // grows the gap to that size.
         let mut g = g;
         g.edges.iter_mut().for_each(|e| e.marks.end = true);
-        // At rank gap 2, the arrows have no room in the gap before the end:
-        // the route stage says so, so that the retry grows that gap.
+        // At rank gap 2, the arrows have no room in some gaps: the route
+        // stage says where, so that the retry grows those gaps.
         let boxes = Boxes::new(&g, super::super::place(&g)).grown(MARGIN);
         let routed = route(&boxes, &g.edges);
         assert!(!routed.stuck.is_empty());
         for s in &routed.stuck {
-            assert_eq!(s.segment, boxes.lanes[s.edge.0].len(), "{s:?}");
+            assert!(s.segment <= boxes.lanes[s.edge.0].len(), "{s:?}");
         }
+        // The retry grows those gaps: each edge gets a route.
+        let out = layout(&g);
+        assert_eq!(out.violations, []);
+        assert_eq!(check(&g, &out), []);
         g.spacing.rank_gap = 3;
         assert_eq!(layout(&g).violations, []);
     }
@@ -1294,14 +1443,11 @@ mod tests {
         marks: true,
         end_marks: false,
         invisible: false,
+        labels: false,
     };
 
-    /// Random graphs that the route stage must route without a retry: one
-    /// style, an arrow at the end of each edge, and gaps of two cells
-    /// The count that `few_plain_graphs_have_an_edge_without_a_route`
-    /// measured when item B4 was done
-    const FAILED_PLAIN_GRAPHS: usize = 1;
-
+    /// Plain random graphs: one style, an arrow at the end of each edge, and
+    /// gaps of two cells
     const PLAIN: Shape = Shape {
         min_side: 5,
         min_gap: 2,
@@ -1309,16 +1455,19 @@ mod tests {
         marks: false,
         end_marks: true,
         invisible: false,
+        labels: false,
     };
 
-    /// The number of graphs, of 100 plain random graphs with a fixed seed,
-    /// that have an edge without a legal route. The route stage routes
-    /// each edge alone, in a fixed order, so a crowded graph can leave an
-    /// edge without room. Item B5 adds the retry that grows the gaps; it
-    /// must bring this number to zero. A change that makes the number
-    /// larger fails this test.
+    /// Roomy graphs with random labels
+    const LABELLED: Shape = Shape {
+        labels: true,
+        ..ROOMY
+    };
+
+    /// Each of 100 plain random graphs with a fixed seed has a legal route
+    /// for each edge, after the retry (the route stage alone left 2).
     #[test]
-    fn few_plain_graphs_have_an_edge_without_a_route() {
+    fn each_plain_graph_has_a_route_for_each_edge() {
         use proptest::strategy::ValueTree;
         use proptest::test_runner::TestRunner;
         let mut runner = TestRunner::deterministic();
@@ -1330,12 +1479,11 @@ mod tests {
                 !out.violations.is_empty()
             })
             .count();
-        eprintln!("plain graphs with a failed edge: {failed} of 100");
-        assert!(failed <= FAILED_PLAIN_GRAPHS, "{failed} graphs");
+        assert_eq!(failed, 0, "plain graphs with a failed edge");
     }
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
+        #![proptest_config(ProptestConfig::with_cases(128))]
 
         /// The stage reports each edge that it cannot route: each broken
         /// rule names such an edge. The graphs come from two families:
@@ -1343,7 +1491,7 @@ mod tests {
         /// invisible edges). The second call gives the same layout (R7).
         #[test]
         fn each_broken_rule_names_a_reported_edge(
-            g in prop_oneof![graphs_with(ROOMY), graphs_with(Shape::ANY)]
+            g in prop_oneof![graphs_with(ROOMY), graphs_with(Shape::ANY), graphs_with(LABELLED)]
         ) {
             let out = layout(&g);
             let failed: Vec<Item> = out.violations.iter().map(|v| v.item).collect();

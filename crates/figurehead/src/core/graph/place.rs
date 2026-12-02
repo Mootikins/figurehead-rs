@@ -58,6 +58,28 @@ pub(crate) struct Placement {
     /// group and a member goes from the member to the inner side of the
     /// group border (see `Graph::inside`).
     pub lanes: Vec<Vec<Rect>>,
+    pub ranks: Ranks,
+}
+
+/// The ranks of a placement, for the retry of `layout`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ranks {
+    /// The first and the last rank of each node. A note has the ranks of
+    /// its target. `None` for a note beside an empty group.
+    pub node: Vec<Option<(usize, usize)>>,
+    /// The first and the last rank of each group; `None` for an empty group
+    pub group: Vec<Option<(usize, usize)>>,
+    /// The rank of each lane rectangle of each edge (see `Placement::lanes`)
+    pub lane: Vec<Vec<usize>>,
+    /// The first row and the height of each rank, in the frame where the
+    /// ranks go down. Gap `r` is the room between rank `r` and rank `r + 1`.
+    pub bands: Vec<(usize, usize)>,
+    /// The length of the frame along the ranks
+    pub length: usize,
+    /// The ranks go across (LR, RL)
+    pub across: bool,
+    /// The ranks go up or left (BT, RL)
+    pub back: bool,
 }
 
 /// The map from the placement frame to the direction of the graph
@@ -339,7 +361,7 @@ struct Rows {
 }
 
 /// Step 5: the y position of each rank
-fn rows(parts: &Parts, widths: &Widths) -> Rows {
+fn rows(parts: &Parts, widths: &Widths, grow: &[usize]) -> Rows {
     let Parts {
         graph,
         tree,
@@ -384,7 +406,7 @@ fn rows(parts: &Parts, widths: &Widths) -> Rows {
             y.push(at);
             at += thick[r] + end[r];
             if let Some(next) = start.get(r + 1) {
-                at += graph.spacing.rank_gap + next;
+                at += graph.spacing.rank_gap + grow.get(r).copied().unwrap_or(0) + next;
             }
         }
         y.push(at);
@@ -501,6 +523,12 @@ fn position(parts: &Parts, widths: &Widths, rows: &Rows) -> Rects {
 /// Find a rectangle for each node and group of `graph`, and a lane for
 /// each long edge.
 pub(crate) fn place(graph: &Graph) -> Placement {
+    place_with(graph, &[])
+}
+
+/// Find the rectangles and lanes of `graph`, with `grow[r]` more cells in
+/// the gap after rank `r` (for the retry of `layout`).
+pub(crate) fn place_with(graph: &Graph, grow: &[usize]) -> Placement {
     let _span = span!(
         Level::DEBUG,
         "place",
@@ -541,7 +569,7 @@ pub(crate) fn place(graph: &Graph) -> Placement {
     };
 
     let widths = measure(&parts, &pos);
-    let rows = rows(&parts, &widths);
+    let rows = rows(&parts, &widths, grow);
     let rects = position(&parts, &widths, &rows);
 
     // Back to the direction of the graph
@@ -578,12 +606,34 @@ pub(crate) fn place(graph: &Graph) -> Placement {
         lane_cells = rects.lanes.len(),
         "placed"
     );
+    let ranks = Ranks {
+        node: (0..count)
+            .map(|v| match graph.note(NodeId(v)) {
+                None => Some((ranked.rank[v], ranked.rank[v])),
+                Some((End::Node(t), _)) => Some((ranked.rank[t.0], ranked.rank[t.0])),
+                Some((End::Group(g), _)) => ranked.spans[g.0],
+            })
+            .collect(),
+        group: ranked.spans.clone(),
+        lane: ranked
+            .lanes
+            .iter()
+            .map(|units| units.iter().map(|&u| ranked.rank[u]).collect())
+            .collect(),
+        bands: (0..ranked.rank_count)
+            .map(|r| (rows.y[r], rows.thick[r]))
+            .collect(),
+        length: total.h,
+        across: frame.across,
+        back: frame.back,
+    };
     Placement {
         size,
         nodes: rects.nodes.into_iter().map(turn).collect(),
         groups,
         reversed: ranked.reversed,
         lanes,
+        ranks,
     }
 }
 

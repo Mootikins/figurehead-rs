@@ -97,6 +97,8 @@ pub(super) struct Shape {
     pub end_marks: bool,
     /// Random invisible edges
     pub invisible: bool,
+    /// Random labels at the start, the middle and the end of the edges
+    pub labels: bool,
 }
 
 impl Shape {
@@ -107,11 +109,43 @@ impl Shape {
         marks: false,
         end_marks: false,
         invisible: true,
+        labels: false,
     };
 }
 
 /// A random graph with the limits of `shape`
-pub(super) fn graphs_with(shape: Shape) -> impl Strategy<Value = Graph> {
+pub(super) fn graphs_with(shape: Shape) -> BoxedStrategy<Graph> {
+    let graphs = unlabelled(shape);
+    if !shape.labels {
+        return graphs.boxed();
+    }
+    // The labels come after the graph, so that the graphs without labels
+    // stay the same graphs for one seed.
+    graphs
+        .prop_flat_map(|g| {
+            let count = g.edges.len();
+            let size = prop::option::of((1usize..6, 1usize..3));
+            (
+                Just(g),
+                prop::collection::vec(prop::array::uniform3(size), count),
+            )
+        })
+        .prop_map(|(mut g, texts)| {
+            let size = |t: Option<(usize, usize)>| t.map(|(w, h)| Size::new(w, h));
+            for (edge, t) in g.edges.iter_mut().zip(texts) {
+                edge.labels = EdgeLabels {
+                    start: size(t[0]),
+                    middle: size(t[1]),
+                    end: size(t[2]),
+                };
+            }
+            g
+        })
+        .boxed()
+}
+
+/// A random graph with the limits of `shape`, without labels
+fn unlabelled(shape: Shape) -> impl Strategy<Value = Graph> {
     let low = shape.min_side.max(1);
     let sizes = (low..9.max(low + 1), low..5.max(low + 1));
     let index = any::<prop::sample::Index>;
