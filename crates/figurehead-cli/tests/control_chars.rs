@@ -58,16 +58,23 @@ fn run(command: &str, input: &str) -> (bool, String, String) {
     )
 }
 
+/// Direction controls and a line separator
+const FORMAT: &str = "\u{202e}\u{2066}\u{2028}";
+
+fn unsafe_char(c: char) -> bool {
+    c.is_control() && c != '\n' || FORMAT.contains(c)
+}
+
 #[test]
 fn errors_show_control_characters_as_escapes() {
     let mut errors = 0;
     for header in HEADERS {
-        let input = format!("{header}\n\u{1b}[31mbad\u{7}\r(\n");
+        let input = format!("{header}\n\u{1b}[31mbad\u{7}{FORMAT}\r(\n");
         for command in ["convert", "validate"] {
             let (success, stdout, stderr) = run(command, &input);
             for text in [&stdout, &stderr] {
                 assert!(
-                    !text.chars().any(|c| c.is_control() && c != '\n'),
+                    !text.chars().any(unsafe_char),
                     "{command} {header}: {text:?}"
                 );
             }
@@ -75,7 +82,7 @@ fn errors_show_control_characters_as_escapes() {
                 errors += 1;
                 if stderr.contains("bad") {
                     assert!(
-                        stderr.contains("\\u{1b}[31mbad\\u{7}"),
+                        stderr.contains("\\u{1b}[31mbad\\u{7}\\u{202e}\\u{2066}"),
                         "{command} {header}: {stderr:?}"
                     );
                 }

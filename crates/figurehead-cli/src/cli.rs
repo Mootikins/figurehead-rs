@@ -9,6 +9,7 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use crate::colorizer::{colorize_output, colorize_state_output, extract_styles, StyleInfo};
+use figurehead::core::escape_controls;
 use figurehead::core::logging::init_logging;
 use figurehead::plugins::state::{StateDatabase, StateParser};
 use figurehead::plugins::{default_pipelines, Orchestrator};
@@ -536,19 +537,6 @@ impl Default for FigureheadApp {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Show each control character except a line end as an escape, such as
-/// `\u{1b}`. Error messages can contain input text, and a raw control
-/// character can change the terminal.
-pub fn escape_controls(text: &str) -> String {
-    text.chars()
-        .map(|c| match c {
-            '\n' => c.to_string(),
-            c if c.is_control() => c.escape_debug().to_string(),
-            c => c.to_string(),
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -63,8 +63,9 @@ pub(crate) fn char_cells(c: char) -> usize {
     }
 }
 
-/// Characters that are not drawn: control characters, and format characters
-/// that are not part of a letter. Direction controls can move box borders.
+/// Characters that are not drawn: control characters, line separators, and
+/// format characters that are not part of a letter. Direction controls can
+/// move box borders.
 fn is_ignored(c: char) -> bool {
     c.is_control()
         || matches!(
@@ -74,10 +75,31 @@ fn is_ignored(c: char) -> bool {
                 | '\u{200b}'
                 | '\u{200e}'
                 | '\u{200f}'
-                | '\u{202a}'..='\u{202e}'
+                | '\u{2028}'..='\u{202e}'
                 | '\u{2060}'..='\u{206f}'
                 | '\u{feff}'
         )
+}
+
+/// Show each character that is not drawn, except a line end, as an escape,
+/// such as `\u{1b}`. Error and log text can contain input text, and these
+/// characters can change a terminal.
+///
+/// ```
+/// use figurehead::core::escape_controls;
+///
+/// assert_eq!(escape_controls("a\u{1b}[1m\u{202e}\nb"), "a\\u{1b}[1m\\u{202e}\nb");
+/// ```
+pub fn escape_controls(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c != '\n' && is_ignored(c) {
+            result.extend(c.escape_unicode());
+        } else {
+            result.push(c);
+        }
+    }
+    result
 }
 
 /// True if `c` belongs to the character before it.
