@@ -95,6 +95,8 @@ pub(super) struct Shape {
     pub marks: bool,
     /// A mark at the end of each edge, as a flowchart arrow
     pub end_marks: bool,
+    /// Random invisible edges
+    pub invisible: bool,
 }
 
 impl Shape {
@@ -104,6 +106,7 @@ impl Shape {
         styles: 1,
         marks: false,
         end_marks: false,
+        invisible: true,
     };
 }
 
@@ -123,7 +126,7 @@ pub(super) fn graphs_with(shape: Shape) -> impl Strategy<Value = Graph> {
                 index(),
                 0u8..10,
                 any::<u8>(),
-                any::<(bool, bool)>(),
+                any::<(bool, bool, bool)>(),
             ),
             0..16,
         ),
@@ -166,12 +169,13 @@ pub(super) fn graphs_with(shape: Shape) -> impl Strategy<Value = Graph> {
                 };
                 let edges = raw_edges
                     .into_iter()
-                    .map(|(a, b, kind, style, (start, end_mark))| Edge {
+                    .map(|(a, b, kind, style, (start, end_mark, hidden))| Edge {
                         style: StyleClass(style % shape.styles.max(1)),
                         marks: Marks {
                             start: shape.marks && start,
                             end: shape.end_marks || (shape.marks && end_mark),
                         },
+                        visible: !(shape.invisible && hidden),
                         ..edge(end(a, kind), end(b, kind % 5))
                     })
                     .collect();

@@ -1046,6 +1046,7 @@ mod tests {
         styles: 2,
         marks: true,
         end_marks: false,
+        invisible: false,
     };
 
     /// Random graphs that the route stage must route without a retry: one
@@ -1060,6 +1061,7 @@ mod tests {
         styles: 1,
         marks: false,
         end_marks: true,
+        invisible: false,
     };
 
     /// The number of graphs, of 100 plain random graphs with a fixed seed,
@@ -1089,15 +1091,20 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(256))]
 
         /// The stage reports each edge that it cannot route: each broken
-        /// rule names such an edge.
+        /// rule names such an edge. The graphs come from two families:
+        /// roomy graphs, and any graph (gaps of 0, nodes without ports,
+        /// invisible edges). The second call gives the same layout (R7).
         #[test]
-        fn each_broken_rule_names_a_reported_edge(g in graphs_with(ROOMY)) {
+        fn each_broken_rule_names_a_reported_edge(
+            g in prop_oneof![graphs_with(ROOMY), graphs_with(Shape::ANY)]
+        ) {
             let out = layout(&g);
             let failed: Vec<Item> = out.violations.iter().map(|v| v.item).collect();
             for v in check(&g, &out) {
                 let named = failed.contains(&v.item) || v.other.is_some_and(|o| failed.contains(&o));
                 prop_assert!(named, "{:?}", v);
             }
+            prop_assert_eq!(layout(&g), out);
         }
     }
 }
