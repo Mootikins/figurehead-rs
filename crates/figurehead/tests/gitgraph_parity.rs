@@ -638,3 +638,28 @@ fn test_repeated_commit_id_directly_after_the_first_copy() {
     assert_eq!(output.matches('A').count(), 1, "{output}");
     assert!(output.contains("v2"), "{output}");
 }
+
+/// The merge commit M has the repeated commit Bo as its second parent. Bo is
+/// now after M on the same lane, so Mermaid draws a backward arrow.
+const BACKWARD_MERGE: &str = "gitGraph\n  commit id:\"N\"\n  branch dev\n  commit id:\"Bo\"\n  checkout main\n  merge dev id:\"M\"\n  commit id:\"Bo\"\n";
+
+#[test]
+fn test_merge_from_a_later_commit_on_the_same_lane_is_drawn_lr() {
+    let output = render(BACKWARD_MERGE).unwrap();
+    let lines: Vec<&str> = output.lines().collect();
+    // Lane row, label row, then the row of the backward link.
+    assert!(lines[2].contains('└') && lines[2].contains('┘'), "{output}");
+}
+
+#[test]
+fn test_merge_from_a_later_commit_on_the_same_lane_is_drawn_tb() {
+    let input = BACKWARD_MERGE.replace("gitGraph\n", "gitGraph TB:\n");
+    let db = parse(&input).unwrap();
+    let output = GitGraphRenderer::new().render(&db).unwrap();
+    let corners = ['┌', '└'];
+    assert_eq!(
+        output.chars().filter(|c| corners.contains(c)).count(),
+        2,
+        "{output}"
+    );
+}

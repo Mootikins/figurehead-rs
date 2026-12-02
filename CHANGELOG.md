@@ -74,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Its children keep their link to it. A repeat directly after the first
   copy gets no edge to itself. The new `GitGraphDatabase::replace_commit`
   does this (a 0.5.0 known limit).
+- gitGraph: a link from a later commit to an earlier commit on the same
+  branch, for example to a merge from a repeated commit ID, leaves the
+  branch line, as the backward arrow in Mermaid does. Before, the link was
+  on the branch line and could not be seen.
 
 ## [0.5.0] - 2026-12-02
 

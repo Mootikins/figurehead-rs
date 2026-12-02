@@ -97,6 +97,8 @@ impl Default for GitGraphLayoutAlgorithm {
 
 /// Shared per-diagram data resolved before coordinate assignment
 struct Prepared<'a> {
+    /// Whether the slots run against the time order (RL/BT)
+    reversed: bool,
     /// Branch names in lane order
     lanes: Vec<String>,
     /// Commit ids in sequence (statement) order
@@ -145,11 +147,20 @@ fn prepare(database: &GitGraphDatabase) -> Prepared<'_> {
     }
 
     Prepared {
+        reversed,
         lanes,
         seq,
         slot,
         lane_of,
         label_widths,
+    }
+}
+
+impl Prepared<'_> {
+    /// Whether the parent slot comes after the child slot in time. Mermaid
+    /// allows this for a repeated commit ID, and draws a backward link.
+    fn is_backward(&self, parent_slot: usize, child_slot: usize) -> bool {
+        (parent_slot > child_slot) != self.reversed
     }
 }
 
@@ -218,7 +229,13 @@ fn layout_horizontal(database: &GitGraphDatabase, prep: &Prepared) -> GitGraphLa
         let (yp, yc) = (lane_y(lp), lane_y(lc));
         let (xp, xc) = (glyph_x[sp], glyph_x[sc]);
 
-        let waypoints = if lp == lc {
+        let waypoints = if lp == lc && prep.is_backward(sp, sc) {
+            // The line leaves the lane in the free row under the labels.
+            let bp = boundary_toward(col_start[sp], col_width[sp], xc > xp);
+            let bc = boundary_toward(col_start[sc], col_width[sc], xp > xc);
+            let yd = yp + 2;
+            vec![(xp, yp), (bp, yp), (bp, yd), (bc, yd), (bc, yc), (xc, yc)]
+        } else if lp == lc {
             vec![(xp, yp), (xc, yc)]
         } else {
             // Elbow channel: fork edges turn at the parent slot's boundary
@@ -255,7 +272,12 @@ fn layout_horizontal(database: &GitGraphDatabase, prep: &Prepared) -> GitGraphLa
         Vec::new()
     };
 
-    let height = lane_y(prep.lanes.len().saturating_sub(1)) + 2;
+    let lowest = edges.iter().flat_map(|e| &e.waypoints).map(|&(_, y)| y);
+    let height = lowest
+        .max()
+        .unwrap_or(0)
+        .max(lane_y(prep.lanes.len().saturating_sub(1)) + 1)
+        + 1;
     GitGraphLayoutResult {
         commits,
         edges,
@@ -344,7 +366,11 @@ fn layout_vertical(database: &GitGraphDatabase, prep: &Prepared) -> GitGraphLayo
         let (xp, xc) = (lane_x[lp], lane_x[lc]);
         let (yp, yc) = (row_y(sp), row_y(sc));
 
-        let waypoints = if lp == lc {
+        let waypoints = if lp == lc && prep.is_backward(sp, sc) {
+            // The line leaves the lane in the free column left of the glyphs.
+            let xd = xp - 1;
+            vec![(xp, yp), (xd, yp), (xd, yc), (xc, yc)]
+        } else if lp == lc {
             vec![(xp, yp), (xc, yc)]
         } else {
             // Fork: turn on the spacer row next to the parent; merge/pick:
