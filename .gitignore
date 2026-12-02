@@ -48,3 +48,6 @@ docs/ideal-output/current/
 # OS
 .DS_Store
 Thumbs.db
+
+# Python bytecode
+__pycache__/
