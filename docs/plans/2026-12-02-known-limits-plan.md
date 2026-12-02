@@ -263,7 +263,7 @@ Write no separate fix for limits 2, 3 and 8, or for the layout part of limit 5. 
 
 ## 6. Decisions for the owner
 
-**Status on 2026-12-02:** the owner accepted D3, D7 and D8. D1 and D4 to D6 follow the recommendation. D2 is open: research on what other tools do comes first.
+**Status on 2026-12-02:** the owner accepted D3, D7 and D8. D1 and D4 to D6 follow the recommendation. D2: the owner chose rule 2 after research on other tools: one joined or VS16 emoji unit is 2 cells, as in the unicode-width crate (`UnicodeWidthStr::width` of the unit), Python wcwidth, go-runewidth, string-width and ratatui. A7 uses this rule. The changelog states that VTE terminals, xterm, Alacritty and Apple Terminal can show a later border in a different column.
 
 | # | Decision | Recommendation |
 |---|---|---|
