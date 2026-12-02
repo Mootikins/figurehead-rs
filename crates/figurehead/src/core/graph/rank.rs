@@ -5,6 +5,8 @@
 //! Both functions use a work list, not recursion, so a long chain does not
 //! use the call stack.
 
+use std::collections::BTreeMap;
+
 use super::tree::Tree;
 use super::{Edge, End, Graph, NodeId};
 
@@ -113,6 +115,10 @@ pub(super) struct Ranked {
     pub(super) rank_count: usize,
 }
 
+/// The key of a shared lane cell: the target end, the style, the rank and
+/// the container
+type LaneKey = (End, u8, usize, usize);
+
 /// Step 2: ranks and dummies
 pub(super) fn rank_units(graph: &Graph, tree: &Tree) -> Ranked {
     let count = graph.nodes.len();
@@ -177,6 +183,13 @@ pub(super) fn rank_units(graph: &Graph, tree: &Tree) -> Ranked {
     let mut lanes = vec![Vec::new(); graph.edges.len()];
     let mut lane_home = Vec::new();
     let mut lane_rank = Vec::new();
+    // Edges with the same end and the same style may share a trunk (R6), so
+    // they share their lane cells. The key holds the target end only: a
+    // cell that joins edges by their targets and by their sources could
+    // join two edges with no common end. Two parallel edges (the same
+    // source too) do not share a cell, so that the reader sees both: each
+    // cell keeps the sources of its edges.
+    let mut shared: BTreeMap<LaneKey, Vec<(usize, Vec<End>)>> = BTreeMap::new();
     for i in edges {
         let edge = &graph.edges[i];
         let (Some(a), Some(b)) = (interval(edge.from), interval(edge.to)) else {
@@ -209,9 +222,21 @@ pub(super) fn rank_units(graph: &Graph, tree: &Tree) -> Ranked {
         let chain: Vec<usize> = ranks
             .clone()
             .map(|r| {
-                lane_rank.push(r);
-                lane_home.push(home_for(r));
-                count + lane_rank.len() - 1
+                let home = home_for(r);
+                let cells = shared.entry((edge.to, edge.style.0, r, home)).or_default();
+                match cells.iter_mut().find(|c| !c.1.contains(&edge.from)) {
+                    Some((unit, sources)) => {
+                        sources.push(edge.from);
+                        *unit
+                    }
+                    None => {
+                        lane_rank.push(r);
+                        lane_home.push(home);
+                        let unit = count + lane_rank.len() - 1;
+                        cells.push((unit, vec![edge.from]));
+                        unit
+                    }
+                }
             })
             .collect();
         let node_rank = &rank;

@@ -21,6 +21,10 @@
 //!    the borders of the groups that end above it and start below it.
 //! 6. [`position`]: the positions, from the top level to the inner groups.
 //!
+//! A lane holds one column (TB, BT) in each rank, but two ranks can give
+//! it different columns: the route stage then searches the gap between the
+//! ranks for the step from one column to the other.
+//!
 //! The stage treats `Own` and `Row` groups as `Shared` groups. Items B12
 //! and B15 of the plan add their own layout.
 
@@ -192,6 +196,31 @@ fn measure(parts: &Parts, pos: &[usize]) -> Widths {
         }
     }
 
+    // In TB and BT, the title is on the border before the first rank (TB)
+    // or after the last rank (BT). A lane cell in that rank crosses the
+    // title border of its group, and of each outer group that starts (or
+    // ends) in the same rank. Such a group gets room for its title in that
+    // rank, so that the lane is not under the title. In LR and RL, the
+    // title is on a side border, which no lane crosses.
+    let title_rank = |c: usize| {
+        let span = ranked.spans[c]?;
+        let has_title = graph.groups[c].title.w > 0;
+        (!frame.across && has_title).then_some(if frame.back { span.1 } else { span.0 })
+    };
+    let mut spacer: Vec<Option<usize>> = vec![None; top + 1];
+    for (d, &h) in ranked.lane_home.iter().enumerate() {
+        let r = rank[count + d];
+        for c in tree.up(h).take_while(|&c| c != top) {
+            let edge_rank = ranked.spans[c].map(|s| if frame.back { s.1 } else { s.0 });
+            if edge_rank != Some(r) {
+                break;
+            }
+            if title_rank(c) == Some(r) {
+                spacer[c] = Some(r);
+            }
+        }
+    }
+
     let mut sizes = vec![GroupSize::default(); top];
     let mut members = vec![Vec::new(); top + 1];
     let mut width = 0;
@@ -227,6 +256,18 @@ fn measure(parts: &Parts, pos: &[usize]) -> Widths {
             .iter()
             .filter_map(|e| e.key)
             .reduce(|a, b| (a.0 + b.0, a.1 + b.1));
+        if let (Some(r), Some(group)) = (spacer[c], graph.groups.get(c)) {
+            // The title starts 2 columns after the left border, and the
+            // members start `margin` columns after it.
+            let title_end = 2 + group.title.w;
+            entries.push(Entry {
+                item: Item::Title,
+                unit: None,
+                ranks: (r, r),
+                width: title_end.saturating_sub(border),
+                key: Some((0, 1)),
+            });
+        }
         let (xs, content) = pack(&mut entries, &links[c], gap);
         members[c] = entries.iter().map(|e| e.item).zip(xs).collect();
 
@@ -417,6 +458,7 @@ fn position(parts: &Parts, widths: &Widths, rows: &Rows) -> Rects {
                     out.nodes[v] = Rect::new(x + f.at.0, y + f.at.1, s.w, s.h);
                     put_notes(f, (x, y), &mut out.nodes);
                 }
+                Item::Title => {}
                 Item::Lane(d) => {
                     let r = ranked.rank[count + d];
                     out.lanes[d] = Rect::new(x, rows.y[r], 1, rows.thick[r]);
@@ -934,6 +976,46 @@ mod tests {
     }
 
     #[test]
+    fn long_edges_to_one_end_with_one_style_share_a_lane() {
+        // A chain 0 -> 1 -> 2 -> 3 -> 4, and 0 -> 4, 1 -> 4 (solid), 0 -> 4
+        // (dotted).
+        let mut list = edges(&[(0, 1), (1, 2), (2, 3), (3, 4), (0, 4), (1, 4), (0, 4)]);
+        list[6].style = StyleClass(1);
+        let g = graph(Direction::TopDown, vec![node(5, 3, None); 5], vec![], list);
+        let placed = place(&g);
+        let (a, b, dotted) = (&placed.lanes[4], &placed.lanes[5], &placed.lanes[6]);
+        assert_eq!((a.len(), b.len(), dotted.len()), (3, 2, 3));
+        // Edges 4 and 5 share the lane cells of ranks 2 and 3.
+        assert_eq!(&a[1..], &b[..]);
+        assert!(dotted.iter().all(|r| !a.contains(r)));
+    }
+
+    #[test]
+    fn a_lane_into_a_group_avoids_its_title() {
+        // P is outside group 0, which holds Q and R. In TB, P -> Q -> R and
+        // P -> R: the lane of P -> R enters the group through the top border.
+        // In BT, Q -> R -> P and Q -> P: the lane leaves the group through the
+        // top border. The title is on the top border.
+        let cases = [
+            (Direction::TopDown, [(0, 1), (1, 2), (0, 2)]),
+            (Direction::BottomUp, [(1, 2), (2, 0), (1, 0)]),
+        ];
+        for (direction, list) in cases {
+            let g = graph(
+                direction,
+                vec![node(3, 3, None), node(3, 3, Some(0)), node(3, 3, Some(0))],
+                vec![group(None, Size::new(11, 1))],
+                edges(&list),
+            );
+            let placed = place(&g);
+            let title = placed.groups[0].title;
+            let lane = placed.lanes[2][0];
+            assert!(!(title.x..title.right()).contains(&lane.x), "{direction:?}");
+            assert_eq!(violations(&g, &placed), []);
+        }
+    }
+
+    #[test]
     fn parallel_long_edges_get_separate_lanes() {
         let g = graph(
             Direction::LeftRight,
@@ -1243,14 +1325,44 @@ mod tests {
             }
 
             // A lane is one cell wide, and holds no node, no other lane and
-            // no group border.
-            let cells: Vec<Rect> = placed.lanes.iter().flatten().copied().collect();
+            // no group border. Edges to one end may share a lane cell.
+            let mut cells: Vec<(usize, usize, usize, usize)> = placed
+                .lanes
+                .iter()
+                .flatten()
+                .map(|r| (r.x, r.y, r.w, r.h))
+                .collect();
+            cells.sort_unstable();
+            cells.dedup();
+            let cells: Vec<Rect> = cells.into_iter().map(|c| Rect::new(c.0, c.1, c.2, c.3)).collect();
             for (i, cell) in cells.iter().enumerate() {
                 prop_assert!(cell.w == 1 || cell.h == 1);
                 prop_assert!(placed.nodes.iter().all(|r| !overlaps(r, cell)));
                 prop_assert!(cells[i + 1..].iter().all(|r| !overlaps(r, cell)));
                 for b in &placed.groups {
                     prop_assert!(!overlaps(&b.rect, cell) || interior_holds(&b.rect, cell));
+                }
+            }
+
+            // In TB and BT, a lane that crosses the top border of a group,
+            // where the title is, is not under the title.
+            for (e, lane) in placed.lanes.iter().enumerate() {
+                let edge = &g.edges[e];
+                let mut steps = vec![end_box(&placed, edge.from)];
+                steps.extend_from_slice(lane);
+                steps.push(end_box(&placed, edge.to));
+                for (i, cell) in lane.iter().enumerate() {
+                    for b in &placed.groups {
+                        let inside = |r: &Rect| b.rect.contains(r);
+                        let crosses_top = [steps[i], steps[i + 2]]
+                            .iter()
+                            .any(|r| !inside(r) && r.bottom() <= b.rect.y);
+                        let vertical = matches!(g.direction, Direction::TopDown | Direction::BottomUp);
+                        if vertical && inside(cell) && crosses_top {
+                            let title = b.title;
+                            prop_assert!(!(title.x..title.right()).contains(&cell.x));
+                        }
+                    }
                 }
             }
 

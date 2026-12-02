@@ -41,8 +41,9 @@ pub(crate) enum Rule {
     GroupFrame,
     /// R6. Two routes share a cell only where they cross straight, or where
     /// they have the same style and the same start or the same end. A mark
-    /// cell is shared only with a mark of the same end. Two edges with the
-    /// same ends do not use the same cells, so the reader sees both.
+    /// cell is shared only with a mark of the same end. Of two edges with
+    /// the same ends, neither has all its cells in the other route: the
+    /// reader must see both.
     SharedCell,
 }
 
@@ -436,7 +437,11 @@ fn check_shared(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec
     routed.sort_unstable();
     for same_ends in routed.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
         for (k, a) in same_ends.iter().enumerate() {
-            for b in same_ends[k + 1..].iter().filter(|b| b.3 == a.3) {
+            let hidden = |b: &(End, End, usize, Cells)| {
+                let within = |x: &Cells, y: &Cells| x.iter().all(|c| y.binary_search(c).is_ok());
+                within(&a.3, &b.3) || within(&b.3, &a.3)
+            };
+            for b in same_ends[k + 1..].iter().filter(|b| hidden(b)) {
                 let (a, b) = (Item::Edge(EdgeId(a.2)), Item::Edge(EdgeId(b.2)));
                 add(found, Rule::SharedCell, a, Some(b));
             }
@@ -1214,6 +1219,28 @@ mod tests {
         };
         graph.nodes.push(note);
         layout.nodes.push(Rect::new(5, 6, 2, 1));
+        assert_eq!(check(&graph, &layout), []);
+    }
+
+    #[test]
+    fn r6_a_parallel_edge_inside_the_cells_of_another() {
+        let (mut graph, mut layout) = columns();
+        // Edge 2 is a second A -> B: its cells are a part of a longer route
+        // of edge 0, so the reader cannot see it.
+        graph.edges.push(graph.edges[0].clone());
+        layout.edges.push(layout.edges[0].clone());
+        layout.edges[0] = route(&path(&[(2, 3), (2, 4), (3, 4), (3, 5)]));
+        layout.edges[0].as_mut().unwrap().cells.push((2, 5));
+        assert!(rules(&graph, &layout).contains(&Rule::SharedCell));
+    }
+
+    #[test]
+    fn parallel_edges_that_split_before_the_end_are_good() {
+        let (mut graph, mut layout) = columns();
+        graph.edges.push(graph.edges[0].clone());
+        layout
+            .edges
+            .push(route(&path(&[(2, 3), (2, 4), (3, 4), (3, 5)])));
         assert_eq!(check(&graph, &layout), []);
     }
 }

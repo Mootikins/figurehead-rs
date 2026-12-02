@@ -3,6 +3,9 @@
 /// A member of a container
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Item {
+    /// Room for the title of the group, in the rank where lanes cross the
+    /// title border. It stands first in its rank.
+    Title,
     Node(usize),
     /// A lane cell: the index of a dummy
     Lane(usize),
