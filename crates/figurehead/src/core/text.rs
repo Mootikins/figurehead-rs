@@ -2,7 +2,7 @@
 //!
 //! This module contains common text manipulation functions used across plugins.
 
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Ranges of characters that use a cell but belong to the character before
 /// them. They are the marks (Unicode 16 category M) with a width, the Thai and
@@ -40,6 +40,9 @@ const SPACING_MARKS: &[(char, char)] = &[
 ];
 
 const ZERO_WIDTH_JOINER: char = '\u{200d}';
+
+/// Variation selector 16: show the character before it as an emoji
+const VS16: char = '\u{fe0f}';
 
 /// The base of a mark at the start of a text or after a space. Renderers see a
 /// normal space as an empty cell, and can draw a line through it.
@@ -132,10 +135,12 @@ pub fn is_mark(c: char) -> bool {
 /// take marks. A tab becomes a space. A mark that has no base gets one when
 /// [`push_unit`] writes it.
 ///
-/// The width of a unit is the sum of its character widths. Terminals do not
-/// agree on the width of joined emoji and of VS16 emoji. This sum is the
-/// `wcwidth` rule, and it does not depend on the text around a unit. Thus lines
-/// that are joined later keep their width, which `str::width` does not ensure.
+/// The width of a unit is the sum of its character widths. A unit with a
+/// zero-width joiner or VS16, such as a joined emoji or `❤️`, uses the width
+/// that `UnicodeWidthStr::width` gives for the full unit: 2 for an emoji
+/// sequence (decision D2). Terminals do not agree on these widths. The width
+/// of a unit does not depend on the text around it, thus lines that are joined
+/// later keep their width.
 pub(crate) fn text_units(text: &str) -> impl Iterator<Item = (&str, usize)> {
     let is_flag = |c| matches!(c, '\u{1f1e6}'..='\u{1f1ff}');
     let mut rest = text;
@@ -175,6 +180,9 @@ pub(crate) fn text_units(text: &str) -> impl Iterator<Item = (&str, usize)> {
         }
         let (unit, after) = rest.split_at(len);
         rest = after;
+        if unit.contains([ZERO_WIDTH_JOINER, VS16]) {
+            cells = unit.width() + usize::from(is_mark(first));
+        }
         return Some((unit, cells));
     })
 }
@@ -510,11 +518,12 @@ mod tests {
             ("दीदी", 3, "", "दी"),
             ("दीदी", 1, "", ""),
             ("\u{301}ab", 2, "", "\u{a0}\u{301}a"),
-            ("❤️❤️❤️", 3, "", "❤️❤️❤️"),
-            ("❤️❤️❤️", 2, "", "❤️❤️"),
-            ("❤️❤️❤️", 2, "…", "❤️…"),
-            ("👨\u{200d}👩x", 3, "", ""),
-            ("👨\u{200d}👩xyz", 4, "", "👨\u{200d}👩"),
+            ("❤️❤️❤️", 3, "", "❤️"),
+            ("❤️❤️❤️", 2, "", "❤️"),
+            ("❤️❤️❤️", 3, "…", "❤️…"),
+            ("👨\u{200d}👩x", 3, "", "👨\u{200d}👩x"),
+            ("👨\u{200d}👩xyz", 4, "", "👨\u{200d}👩xy"),
+            ("👨\u{200d}👩xyz", 1, "", ""),
             ("🇫🇷🇯🇵", 3, "", "🇫🇷"),
             ("لالا", 4, "", "لالا"),
             ("لالاx", 4, ".", "لال."),
@@ -544,9 +553,9 @@ mod tests {
         );
         assert_eq!(
             units("👨\u{200d}👩\u{200d}👧x"),
-            [("👨\u{200d}👩\u{200d}👧", 6), ("x", 1)]
+            [("👨\u{200d}👩\u{200d}👧", 2), ("x", 1)]
         );
-        assert_eq!(units("❤️👋🏽"), [("❤️", 1), ("👋🏽", 4)]);
+        assert_eq!(units("❤️👋🏽"), [("❤️", 2), ("👋🏽", 4)]);
         assert_eq!(units("🇫🇷🇯🇵🇫"), [("🇫🇷", 2), ("🇯🇵", 2), ("🇫", 1)]);
         // Each letter of a ligature uses its own cell
         assert_eq!(units("لا"), [("ل", 1), ("ا", 1)]);

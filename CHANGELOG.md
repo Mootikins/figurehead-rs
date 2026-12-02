@@ -54,9 +54,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a warning with `skipped = true`.
 - Sequence, gitGraph, timeline, journey, kanban and info diagrams report
   each line that they drop, with its line number. `figurehead validate`
-  fails for such a line (a 0.5.0 known limit). In the Mermaid docs, no example changes its
-  `validate` result.
-
+  fails for such a line (a 0.5.0 known limit). In the Mermaid docs, no
+  example changes its `validate` result.
+- A joined emoji (with a zero-width joiner) and an emoji with VS16, such as
+  `❤️`, use the width that `UnicodeWidthStr::width` gives for the full unit:
+  2 cells (decision D2). Before, the width was the sum of the character
+  widths. A terminal that uses the same rule shows the borders after such an
+  emoji in the correct column (a 0.5.0 known limit). VTE terminals, xterm, Alacritty and
+  Apple Terminal can show a later border in another column, because they do
+  not agree on these widths. An emoji with a skin tone and no joiner still
+  uses the sum of its widths: 4 cells.
 ### Fixed
 
 - A JSON log shows each skipped flowchart statement one time. The event

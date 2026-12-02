@@ -10,16 +10,42 @@ use figurehead::plugins::state::StatePipeline;
 use figurehead::{Diagnostics, DiagramPipeline};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+/// The text in groups with their cells (decision D2). A group is a character
+/// with the skin tones, joiners, VS16 and joined characters after it. A group
+/// with a joiner or VS16 uses `str::width`. Other groups use the sum of the
+/// character widths.
+fn groups(text: &str) -> Vec<(String, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let joins = |c: char| matches!(c, '\u{200d}' | '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}');
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let start = i;
+        i += 1;
+        while i < chars.len() && (joins(chars[i]) || chars[i - 1] == '\u{200d}') {
+            i += 1;
+        }
+        let group: String = chars[start..i].iter().collect();
+        let width = if group.contains(['\u{200d}', '\u{fe0f}']) {
+            UnicodeWidthStr::width(group.as_str())
+        } else {
+            group.chars().filter_map(UnicodeWidthChar::width).sum()
+        };
+        out.push((group, width));
+    }
+    out
+}
+
 /// Display columns (terminal columns, not char indices) at which any of
 /// `targets` occur in `line`.
 fn border_cols(line: &str, targets: &[char]) -> Vec<usize> {
     let mut col = 0;
     let mut out = Vec::new();
-    for c in line.chars() {
-        if targets.contains(&c) {
+    for (group, width) in groups(line) {
+        if group.starts_with(targets) {
             out.push(col);
         }
-        col += UnicodeWidthChar::width(c).unwrap_or(0);
+        col += width;
     }
     out
 }
@@ -159,9 +185,9 @@ fn emoji_labels_have_aligned_borders() {
     assert_borders_aligned(&lines, "emoji flowchart");
 }
 
-/// The number of canvas cells, which is the sum of the character widths.
+/// The number of canvas cells
 fn cells(text: &str) -> usize {
-    text.chars().filter_map(UnicodeWidthChar::width).sum()
+    groups(text).iter().map(|(_, width)| width).sum()
 }
 
 /// Assert that all the lines use the same number of canvas cells.
@@ -517,8 +543,10 @@ fn cuts_keep_the_marks_with_their_base() {
     // Three cells hold two characters of Hindi text, because each has a vowel sign
     let output = cut("packet-beta\n0-1: \"दीदी\"\n2-15: \"x\"");
     assert!(output.contains("│दी │"), "{output}");
-    let output = cut("packet-beta\n0-1: \"👨\u{200d}👩\u{200d}👧\"\n2-15: \"x\"");
-    assert!(output.contains("│   │"), "{output}");
+    // A joined emoji uses 2 cells (decision D2)
+    let output =
+        cut("packet-beta\n0-1: \"👨\u{200d}👩\u{200d}👧👨\u{200d}👩\u{200d}👧\"\n2-15: \"x\"");
+    assert!(output.contains("│👨\u{200d}👩\u{200d}👧 │"), "{output}");
     let output = cut("packet-beta\n0-1: \"e\u{301}e\u{301}e\u{301}e\u{301}\"\n2-15: \"x\"");
     assert!(output.contains("│e\u{301}e\u{301}e\u{301}│"), "{output}");
 }
@@ -699,9 +727,10 @@ fn no_raw_control_or_direction_character_reaches_the_output() {
 
 #[test]
 fn each_diagram_type_uses_the_cell_rule() {
-    // `str::width` gives a different number for each of these texts
+    // Joined and VS16 emoji use 2 cells each (decision D2). For the Arabic
+    // ligature, `str::width` gives a different number than the canvas.
     for text in [
-        "❤️".repeat(9),
+        "❤️".repeat(4),
         "👨\u{200d}👩\u{200d}👧👨\u{200d}👩\u{200d}👧".to_string(),
         "لا".repeat(6),
     ] {
@@ -711,5 +740,23 @@ fn each_diagram_type_uses_the_cell_rule() {
             let expected = render_type(template, &ascii, &ascii);
             assert_eq!(output.replace(&text, &ascii), expected, "{name}:\n{output}");
         }
+    }
+}
+
+/// Decision D2: a joined emoji, a VS16 emoji and a flag each use 2 cells, as
+/// `UnicodeWidthStr::width` gives for the full unit. Thus each line of a box
+/// has the same width as the lines of a box with one wide letter.
+#[test]
+fn emoji_sequences_use_the_width_of_the_full_unit() {
+    let lines = |label: &str| -> Vec<usize> {
+        figurehead::render(&format!("graph TD\n  A[\"{label}\"]\n"))
+            .unwrap()
+            .lines()
+            .map(UnicodeWidthStr::width)
+            .collect()
+    };
+    let expected = lines("日");
+    for label in ["❤\u{fe0f}", "👨\u{200d}👩\u{200d}👧", "🇫🇷"] {
+        assert_eq!(lines(label), expected, "{label}");
     }
 }
