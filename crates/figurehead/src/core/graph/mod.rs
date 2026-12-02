@@ -375,9 +375,10 @@ pub(crate) fn inside(
 /// route again.
 ///
 /// The retry stops when nothing fails, when a round grows nothing, when
-/// the number of failures does not fall in two rounds, when the total
-/// growth would pass the width plus the height of the first layout, or
-/// after `edges + labels` rounds. It keeps the round with the fewest
+/// the number of failures does not fall in two rounds, or after
+/// `edges + labels` rounds. The width plus the height of the layout (with
+/// its margin) may grow to at most 4 times their first value: a round
+/// that would pass that limit takes half of its growth, or less. The retry keeps the round with the fewest
 /// failures. Each failure that stays gets a `Violation`.
 pub(crate) fn layout(graph: &Graph) -> Layout {
     let edges = &graph.edges;
@@ -402,10 +403,12 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
     let mut routed = route(&boxes, edges);
     let (mut labels, mut unplaced) =
         place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
-    let cap = boxes.size.w + boxes.size.h;
+    // The layout may grow to at most 4 times its first width plus height.
+    let cap = 8 * (boxes.size.w + boxes.size.h);
     let mut best = Best::of(&boxes, &routed, &labels, &unplaced);
     let mut calm = 0;
     let mut before: (Vec<Stuck>, Vec<Unplaced>) = (Vec::new(), Vec::new());
+    let mut older: (Vec<Stuck>, Vec<Unplaced>) = (Vec::new(), Vec::new());
     for _ in 0..edges.len() + label_count {
         if routed.stuck.is_empty() && unplaced.is_empty() {
             break;
@@ -414,22 +417,37 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             &ranks,
             edges,
             &routed.stuck,
-            (&before.0, &before.1),
+            [(&before.0, &before.1), (&older.0, &older.1)],
             &unplaced,
         );
-        let spent = grow.iter().sum::<usize>() + room.iter().sum::<usize>() + margin;
-        if add.is_empty() || spent + add.total() > cap + route::MARGIN {
-            break;
-        }
-        before = (routed.stuck.clone(), unplaced.clone());
-        grow.resize(add.gaps.len(), 0);
-        grow.iter_mut().zip(&add.gaps).for_each(|(g, a)| *g += a);
-        for &(v, by) in &add.room {
-            room[v] += by;
-        }
+        // Place with the growth. A layout that would pass the limit takes
+        // half of the growth, and so on, until it fits or nothing is left.
+        let mut add = add;
+        let (placed, next_grow, next_room) = loop {
+            if add.is_empty() {
+                break (None, Vec::new(), Vec::new());
+            }
+            let mut g = grow.clone();
+            g.resize(add.gaps.len().max(g.len()), 0);
+            g.iter_mut().zip(&add.gaps).for_each(|(g, a)| *g += a);
+            let mut r = room.clone();
+            for &(v, by) in &add.room {
+                r[v] += by;
+            }
+            r.iter_mut().for_each(|r| *r += add.everywhere);
+            let placed = place_with(graph, &g, &r);
+            let m = 2 * (margin + add.margin);
+            if placed.size.w + placed.size.h + 2 * m <= cap {
+                break (Some(placed), g, r);
+            }
+            add = add.halved();
+        };
+        let Some(placed) = placed else { break };
+        older = std::mem::replace(&mut before, (routed.stuck.clone(), unplaced.clone()));
+        grow = next_grow;
+        room = next_room;
         let old_margin = margin;
         margin += add.margin;
-        let placed = place_with(graph, &grow, &room);
         // The failed edges, the edges that share an end with them (their
         // routes can take the ports), and the edges with a failed label
         // route again.
@@ -456,6 +474,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             .enumerate()
             .map(|(e, r)| {
                 let stays = add.room.is_empty()
+                    && add.everywhere == 0
                     && !again[e]
                     && !retry::crosses_change(&ranks, &edges[e], &changed);
                 let r = r.as_ref().filter(|_| stays)?;

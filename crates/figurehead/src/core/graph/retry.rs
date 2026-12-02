@@ -49,16 +49,34 @@ pub(super) struct Growth {
     pub margin: usize,
     /// More cells beside a node, across the ranks: `(node, cells)`
     pub room: Vec<(usize, usize)>,
+    /// More cells beside each node (the node gap of the whole graph)
+    pub everywhere: usize,
 }
 
 impl Growth {
     pub fn is_empty(&self) -> bool {
-        self.margin == 0 && self.room.is_empty() && self.gaps.iter().all(|&g| g == 0)
+        self.margin == 0
+            && self.everywhere == 0
+            && self.room.is_empty()
+            && self.gaps.iter().all(|&g| g == 0)
     }
 
-    /// The sum of all growth, to limit it
-    pub fn total(&self) -> usize {
-        self.gaps.iter().sum::<usize>() + self.margin + self.room.iter().map(|r| r.1).sum::<usize>()
+    /// The growth with each amount halved (rounded up, so that a growth of
+    /// 1 stays). A growth that halves from 1 goes away, so a repeated half
+    /// ends with no growth.
+    pub fn halved(&self) -> Self {
+        let half = |a: usize| if a <= 1 { 0 } else { a.div_ceil(2) };
+        Self {
+            gaps: self.gaps.iter().map(|&g| half(g)).collect(),
+            margin: half(self.margin),
+            everywhere: half(self.everywhere),
+            room: self
+                .room
+                .iter()
+                .map(|&(v, a)| (v, half(a)))
+                .filter(|r| r.1 > 0)
+                .collect(),
+        }
     }
 }
 
@@ -75,13 +93,18 @@ impl Growth {
 ///   the label along the ranks plus 2. A label with no rank gap of its own,
 ///   or without room in the round before too, also grows the room beside
 ///   its end nodes by the size of the label across the ranks plus 2.
+/// - A failure in each of the last three rounds shows that room beside its
+///   end nodes does not help: then each node gets the room (the node gap of
+///   the whole graph grows one time by the largest need of such failures).
 pub(super) fn growth(
     ranks: &Ranks,
     edges: &[Edge],
     stuck: &[Stuck],
-    before: (&[Stuck], &[Unplaced]),
+    rounds: [(&[Stuck], &[Unplaced]); 2],
     unplaced: &[Unplaced],
 ) -> Growth {
+    let [before, older] = rounds;
+    let mut everywhere = 0;
     let mut add = vec![0; ranks.bands.len().saturating_sub(1)];
     let mut margin = 0;
     let mut room: Vec<(usize, usize)> = Vec::new();
@@ -110,6 +133,9 @@ pub(super) fn growth(
             margin = 2;
             beside(&edges[e], 2);
         }
+        if before.0.contains(s) && older.0.contains(s) {
+            everywhere = 2;
+        }
         grow(gaps, 2);
     }
     for u in unplaced {
@@ -121,9 +147,12 @@ pub(super) fn growth(
         };
         let along = if ranks.across { u.size.w } else { u.size.h };
         let (gaps, own) = gaps_of(ranks, &edges[u.edge], lanes, segment);
+        let across = if ranks.across { u.size.h } else { u.size.w };
         if !own || before.1.contains(u) {
-            let across = if ranks.across { u.size.h } else { u.size.w };
             beside(&edges[u.edge], across + 2);
+        }
+        if before.1.contains(u) && older.1.contains(u) {
+            everywhere = everywhere.max(across + 2);
         }
         grow(gaps, along + 2);
     }
@@ -132,6 +161,7 @@ pub(super) fn growth(
         gaps: add,
         margin,
         room,
+        everywhere,
     }
 }
 
@@ -373,5 +403,68 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(60))
             .expect("the retry stops in 60 s");
         assert!(failures < 10, "{failures} failures");
+    }
+
+    /// Twelve ER-like graphs of the review of item B6: 4 to 33 nodes of
+    /// 9 x 5, more edges than nodes, a middle label of width 4 to 15 on each
+    /// edge, TB or LR. Graph 6 is the graph of `er_like`.
+    fn er_like_set() -> Vec<Graph> {
+        let mut seed = 12345u64;
+        let mut rnd = |m: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % m as u64) as usize
+        };
+        (0..12)
+            .map(|_| {
+                let count = 4 + rnd(30);
+                let m = count + rnd(count * 2);
+                let mut list = Vec::new();
+                for _ in 0..m {
+                    let (a, b) = (rnd(count), rnd(count));
+                    list.push(Edge {
+                        labels: EdgeLabels {
+                            middle: Some(Size::new(4 + rnd(12), 1)),
+                            ..EdgeLabels::default()
+                        },
+                        ..edge(n(a), n(b))
+                    });
+                }
+                let direction = if rnd(2) == 0 {
+                    Direction::TopDown
+                } else {
+                    Direction::LeftRight
+                };
+                graph(direction, vec![node(9, 5, None); count], vec![], list)
+            })
+            .collect()
+    }
+
+    /// The labels without room on the twelve ER-like graphs: at most this
+    /// number (a ratchet), in a time limit
+    const ER_LIKE_MISSES: usize = 12;
+
+    #[test]
+    fn er_like_graphs_have_room_for_their_labels() {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let misses: Vec<usize> = er_like_set()
+                .iter()
+                .map(|g| {
+                    let out = layout(g);
+                    let misses = out.violations.iter().filter(|v| v.rule == Rule::Label);
+                    let misses = misses.count();
+                    eprintln!("ER-like {:?}: {misses} labels without room", out.size);
+                    misses
+                })
+                .collect();
+            let _ = done.send(misses);
+        });
+        let misses = wait
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the twelve graphs take less than 120 s");
+        eprintln!("ER-like label misses {misses:?}");
+        assert!(misses.iter().sum::<usize>() <= ER_LIKE_MISSES, "{misses:?}");
     }
 }
