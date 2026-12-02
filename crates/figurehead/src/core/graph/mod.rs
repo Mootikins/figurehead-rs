@@ -12,6 +12,7 @@
 
 mod align;
 mod check;
+mod draw;
 mod labels;
 mod notes;
 mod order;
@@ -25,6 +26,7 @@ mod testing;
 mod tree;
 
 pub(crate) use check::{check, Rule};
+pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
 pub(crate) use labels::{place_labels, Unplaced};
 pub(crate) use place::{place, place_with, Placement, Ranks};
 pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};
@@ -501,6 +503,11 @@ pub(crate) struct Route {
     /// True for the direct route of an edge without a legal route (it has
     /// a `Violation`); the drawing can show it in a different way
     pub fallback: bool,
+    /// The side of the first cell and of the last cell where its box is.
+    /// A mark in an end cell points to that side, and the line meets the
+    /// border there. A route of one cell has no neighbour cell that would
+    /// give this side.
+    pub toward: (Side, Side),
 }
 
 /// The output of the core

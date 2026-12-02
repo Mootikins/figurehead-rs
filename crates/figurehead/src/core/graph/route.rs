@@ -32,8 +32,10 @@
 //!   straight (R4). An edge between a group and a member ends inside the
 //!   border.
 //!
-//! Note for item B6: each route lists the lane cells that it shares with
-//! other routes, so many edges to one end give n² cells in the output.
+//! Each route lists the lane cells that it shares with other routes, so
+//! many edges to one end give n² cells in the output. A route stays one
+//! whole path, because the rules (R4, R6) and the label stage read it
+//! whole; `draw_routes` draws each shared cell one time.
 //!
 //! Known limit: the ports. Each edge needs a port cell at each end, except
 //! where edges share a trunk, and a self loop needs two port cells of one
@@ -281,11 +283,17 @@ pub(crate) fn route_with(
             }
         };
         grid.add_route(edges, e, &cells, &runs[e]);
+        let edge = &edges[e];
+        let toward = (
+            box_side(boxes, edge.from, edge.to, cells[0]),
+            box_side(boxes, edge.to, edge.from, cells[cells.len() - 1]),
+        );
         routes[e] = Some(Route {
             cells,
             labels: EdgeLabels::default(),
             reversed: boxes.reversed[e],
             fallback,
+            toward,
         });
     }
     stuck.sort_unstable_by_key(|s: &Stuck| s.edge);
@@ -510,6 +518,38 @@ fn lane_runs(boxes: &Boxes, edge: &Edge, lanes: &[Rect]) -> Vec<Run> {
             Run { cells, dir }
         })
         .collect()
+}
+
+/// The side of `cell` where the box of `end` is. The cell is next to the
+/// box from outside, or next to the inner side of the border for an edge
+/// between a group and a member (see `Graph::inside`). A cell that is not
+/// next to the box (a direct route) gets `Bottom`.
+fn box_side(boxes: &Boxes, end: End, other: End, (x, y): (usize, usize)) -> Side {
+    let r = end_rect(boxes, end);
+    let inner = matches!(end, End::Group(g) if boxes.inside(other, g));
+    let across = (r.x..r.right()).contains(&x);
+    let down = (r.y..r.bottom()).contains(&y);
+    if inner {
+        if y == r.y + 1 {
+            Side::Top
+        } else if y + 2 == r.bottom() {
+            Side::Bottom
+        } else if x == r.x + 1 {
+            Side::Left
+        } else {
+            Side::Right
+        }
+    } else if across && y + 1 == r.y {
+        Side::Bottom
+    } else if across && y == r.bottom() {
+        Side::Top
+    } else if down && x + 1 == r.x {
+        Side::Right
+    } else if down && x == r.right() {
+        Side::Left
+    } else {
+        Side::Bottom
+    }
 }
 
 fn end_rect(boxes: &Boxes, end: End) -> Rect {

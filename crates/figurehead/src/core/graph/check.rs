@@ -592,6 +592,7 @@ mod tests {
             labels: EdgeLabels::default(),
             reversed: false,
             fallback: false,
+            toward: (Side::Bottom, Side::Top),
         })
     }
 
