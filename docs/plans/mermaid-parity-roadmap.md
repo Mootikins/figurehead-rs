@@ -1,5 +1,8 @@
 # Mermaid Parity Roadmap
 
+> Historical. This file shows the state on 2026-07-31. Figurehead now has many
+> of these features. Do not use this list as current work.
+
 Generated 2026-07-31 from an 8-agent audit of figurehead vs the vendored
 mermaid.js source (`mermaid/packages/mermaid/src/docs/syntax` + grammars).
 

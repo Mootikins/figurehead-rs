@@ -13,11 +13,11 @@ structs have new variants or fields.
 
 ### Added — Full Mermaid diagram-type coverage
 
-Figurehead now detects and renders **all 24 core mermaid diagram types**
+Figurehead now detects and renders **all 23 core mermaid diagram types**
 (zenuml excluded — it is an external mermaid plugin package). 370/389
 examples from the official mermaid syntax docs render successfully.
 
-- **19 new diagram types**: pie, packet, info, timeline, kanban, mindmap,
+- **18 new diagram types**: pie, packet, info, timeline, kanban, mindmap,
   quadrantChart, xychart, user-journey, er (entity-relationship),
   requirementDiagram, gantt, block (block-beta), architecture
   (architecture-beta), treemap, sankey, radar, C4 (all five variants:
@@ -54,14 +54,12 @@ examples from the official mermaid syntax docs render successfully.
 - **WebAssembly Support**: Full WASM compatibility with browser-friendly APIs
   - WASM module with `render_flowchart()` and `render_flowchart_with_style()` functions
   - `parse_flowchart()` function to inspect diagram structure without rendering
-  - Two web examples:
-    - **Live Editor** (`editor.html`): Minimal split-pane editor with real-time updates
-    - **Interactive Editor** (`index.html`): Full-featured editor with examples and controls
+  - **Interactive Editor** (`index.html`): Full-featured editor with examples and controls
   - Rust-based HTTP server for serving web examples
   - Justfile commands: `just wasm-build`, `just web-server`, `just web`
   - Conditional compilation for WASM logging (uses `tracing-wasm` for browser console)
   - Comprehensive documentation
-  - Integration tests for WASM builds
+  - A CI job that checks the WASM build
 - **Structured Logging**: Comprehensive logging infrastructure using the `tracing` crate
   - Configurable log levels (trace, debug, info, warn, error)
   - Multiple log formats (compact, pretty, json)
@@ -203,6 +201,17 @@ examples from the official mermaid syntax docs render successfully.
   exist. The manifest has no icons now.
 - The release profile uses `lto = true` and `codegen-units = 1`. The WASM file
   is 1.88 MB (was 2.13 MB), and release builds take more time.
+- **Breaking:** the `flowchart`, `sequence` and `class` features of the
+  `figurehead` crate are removed. They controlled no code. All diagram types
+  are always available.
+- The CLI does not depend on `serde`, `tracing`, `tracing-subscriber` or
+  `text-to-png`, and the library does not depend on `wasm-bindgen-test`.
+  These crates were not used. `anyhow`, `rand` and `rustix` have new patch
+  versions in `Cargo.lock`, because of security notices.
+- The root `tests/wasm_integration.rs` is removed. Cargo never compiled it.
+- `ARCHITECTURE.md`, `COVERAGE_ANALYSIS.md`, `COVERAGE_SUMMARY.md` and `err.txt`
+  are removed, because they were out of date. `AGENTS.md` describes the
+  architecture.
 - Enhanced error reporting with structured logging context
 - Improved debugging capabilities through detailed trace information
 

@@ -135,9 +135,9 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
 - Verify WASM compilation when applicable
 
 ### Test Organization
-- `tests/core_traits.rs`: Core functionality tests
-- `tests/flowchart/`: Flowchart-specific tests
-- `tests/integration/`: End-to-end tests
+- `crates/figurehead/tests/<type>_parity.rs`: Tests for one diagram type
+- `crates/figurehead/tests/snapshots.rs`: Output of each file in `samples/`, compared with `tests/fixtures/`
+- `crates/figurehead-cli/tests/`: CLI tests
 - Use descriptive test names
 
 ## Logging Guidelines

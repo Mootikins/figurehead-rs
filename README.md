@@ -6,11 +6,11 @@ _Ideas:_ add a small banner/screenshot of a rendered flowchart once we have more
 
 ## Features
 
-- 🎨 Convert Mermaid.js flowcharts to ASCII art
+- 🎨 Convert 23 Mermaid.js diagram types to ASCII art
 - 🔧 Modular, plugin-based architecture inspired by mermaid.js
 - 🚀 Fast parsing using [chumsky](https://github.com/zesterer/chumsky)
 - 🧪 Test-Driven Development approach
-- 🌐 WASM-compatible core library (future browser support)
+- 🌐 WASM-compatible core library, with a browser editor
 - 🎯 SOLID principles and Rust idioms
 
 ## Architecture
@@ -31,7 +31,7 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
 
 ### Diagram Types
 
-All 24 core mermaid diagram types are supported (zenuml excluded — it is an
+All 23 core mermaid diagram types are supported (zenuml excluded — it is an
 external mermaid plugin package):
 
 | Category | Types |
@@ -98,11 +98,13 @@ echo 'graph LR
 
 Output:
 ```
-            ┌── Backend ───┐
-┌────────┐  │ ┌─────┐ ┌────┐ │
-│ Client │──┼▶│ API │─▶│ DB │ │
-└────────┘  │ └─────┘ └────┘ │
-            └────────────────┘
+            ╔═════ Backend ═════╗
+            ║                   ║
+┌────────┐  ║ ┌─────┐    ┌────┐ ║
+│ Client │──┼▶│ API │───▶│ DB │ ║
+└────────┘  ║ └─────┘    └────┘ ║
+            ║                   ║
+            ╚═══════════════════╝
 ```
 
 Nested subgraphs render as nested boxes, and edges may target subgraph ids
@@ -188,15 +190,16 @@ RUST_LOG=debug cargo test
 ### Project Structure
 
 ```
-src/
-├── core/           # Core trait abstractions
-├── plugins/        # Diagram type implementations
-│   └── flowchart/  # Flowchart plugin
-├── layout/         # Layout algorithms
-├── rendering/      # Rendering implementations
-└── cli/           # CLI interface
-tests/
-└── core_traits.rs  # Core functionality tests
+crates/
+├── figurehead/              # Library
+│   ├── src/core/            # Shared traits, canvas, text width, preprocessing
+│   ├── src/plugins/         # One folder for each diagram type, and the orchestrator
+│   ├── src/wasm.rs          # WASM functions
+│   └── tests/               # Integration tests and snapshot fixtures
+└── figurehead-cli/src/      # CLI and output colors
+samples/                     # One sample diagram for each type
+examples/web-editor/         # Browser editor and its development server
+docs/                        # Layout review targets and plans
 ```
 
 ## WASM Support
@@ -227,7 +230,7 @@ cargo run --manifest-path examples/web-editor/Cargo.toml
 The web examples provide:
 - **Interactive Editor** (`index.html`): Full-featured editor with examples
 - Multiple character set styles
-- Parse-only mode to inspect diagram structure
+- All diagram types, with live updates
 
 See `examples/web-editor/README.md` for more details.
 

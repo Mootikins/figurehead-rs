@@ -51,23 +51,25 @@ You can use any HTTP server that supports CORS. The server must:
 ## Examples
 
 ### Interactive Editor (`index.html`)
-Full-featured editor with examples, controls, and parse-only mode.
+Full-featured editor with examples and controls. It renders all diagram types.
 
 ## Features
 
 - **Render Diagrams**: Convert Mermaid.js syntax to ASCII art
 - **Multiple Styles**: Choose from Unicode, ASCII, Unicode Math, or Compact styles
 - **Live Updates**: Real-time rendering as you type
-- **Parse Only**: Parse diagrams and see node/edge counts without rendering (index.html)
 - **Example Diagrams**: Quick-load example diagrams to try (index.html)
 
 ## API
 
 The WASM module exposes these functions:
 
+- `render_diagram(input: string) -> string`: Render any diagram type with the Unicode style
+- `render_diagram_with_style(input: string, style: string) -> string`: Render any diagram type with a specific style
+- `render_diagram_json(input: string, style: string) -> string`: Render, and return JSON with the output, the warnings or the error. The editor uses this function
 - `render_flowchart(input: string) -> string`: Render with default Unicode style
 - `render_flowchart_with_style(input: string, style: string) -> string`: Render with specific style
-- `parse_flowchart(input: string) -> string`: Parse and return JSON with metadata
+- `parse_flowchart(input: string) -> string`: Parse a flowchart and return JSON with the node and edge counts. The editor does not use this function
 
 ## Browser Compatibility
 
