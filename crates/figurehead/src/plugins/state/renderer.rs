@@ -27,6 +27,45 @@ struct NotePlan {
     position: NotePosition,
 }
 
+/// A drawn diagram, before it becomes text. Joined concurrent regions stay
+/// text, because `Display` of a canvas removes the blank columns at the left.
+enum Body {
+    Canvas(AsciiCanvas),
+    Text(String),
+}
+
+impl Body {
+    /// The number of columns and rows
+    fn size(&self) -> (usize, usize) {
+        match self {
+            Body::Canvas(canvas) => canvas.written_size(),
+            Body::Text(text) => (
+                text.lines().map(text_cells).max().unwrap_or(0),
+                text.lines().count(),
+            ),
+        }
+    }
+
+    /// Draw the body with its first column and row at (x, y)
+    fn draw(&self, canvas: &mut AsciiCanvas, x: usize, y: usize) {
+        match self {
+            Body::Canvas(body) => canvas.draw_canvas(x, y, body),
+            Body::Text(text) => {
+                for (row, line) in text.lines().enumerate() {
+                    canvas.draw_text(x, y + row, line);
+                }
+            }
+        }
+    }
+
+    fn into_text(self) -> String {
+        match self {
+            Body::Canvas(canvas) => canvas.to_string(),
+            Body::Text(text) => text,
+        }
+    }
+}
+
 /// State diagram renderer
 pub struct StateRenderer {
     style: CharacterSet,
@@ -99,14 +138,15 @@ impl StateRenderer {
 
     /// Draw a composite state: enclosing box with a title bar and the
     /// pre-rendered child sub-diagram inside
-    fn draw_composite(&self, canvas: &mut AsciiCanvas, rect: Rect, title: &str, body: &[String]) {
+    fn draw_composite(&self, canvas: &mut AsciiCanvas, rect: Rect, title: &str, body: &Body) {
         let chars = self.box_chars();
         canvas.draw_frame(rect, &chars);
 
         // Title row
         canvas.draw_text_centered(rect.cx(), rect.y + 1, title);
 
-        if body.is_empty() {
+        let (body_width, body_height) = body.size();
+        if body_height == 0 {
             return;
         }
 
@@ -114,12 +154,9 @@ impl StateRenderer {
         canvas.draw_divider(rect, rect.y + 2, &chars);
 
         // Blit the child sub-diagram centered inside the box
-        let body_width = body.iter().map(|l| text_cells(l)).max().unwrap_or(0);
         let inner_width = rect.w.saturating_sub(2);
         let x_offset = rect.x + 1 + inner_width.saturating_sub(body_width) / 2;
-        for (row, line) in body.iter().enumerate() {
-            canvas.draw_text(x_offset, rect.y + 3 + row, line);
-        }
+        body.draw(canvas, x_offset, rect.y + 3);
     }
 
     /// Draw a single downward edge between two points with optional label
@@ -1145,10 +1182,10 @@ impl StateRenderer {
         &self,
         layout: &StateLayoutResult,
         db: &StateDatabase,
-        composite_bodies: &HashMap<String, Vec<String>>,
-    ) -> String {
+        composite_bodies: &HashMap<String, Body>,
+    ) -> AsciiCanvas {
         if layout.states.is_empty() {
-            return String::new();
+            return AsciiCanvas::new(0, 0);
         }
 
         // Plan notes and reserve a left margin for left-of notes by shifting
@@ -1269,10 +1306,8 @@ impl StateRenderer {
                     self.draw_bar(&mut canvas, state.x, state.y, state.width);
                 }
                 StateKind::Composite => {
-                    let body = composite_bodies
-                        .get(&state.id)
-                        .map(|v| v.as_slice())
-                        .unwrap_or(&[]);
+                    let empty = Body::Text(String::new());
+                    let body = composite_bodies.get(&state.id).unwrap_or(&empty);
                     self.draw_composite(&mut canvas, rect, &state.label, body);
                 }
                 StateKind::Normal => match state.shape {
@@ -1400,7 +1435,7 @@ impl StateRenderer {
             );
         }
 
-        canvas.to_string()
+        canvas
     }
 
     /// Draw TB forward edges with split (fan-out) and merge (fan-in)
@@ -1510,41 +1545,34 @@ impl StateRenderer {
         shifted
     }
 
-    /// Render a database (recursively rendering composite state bodies) to a
-    /// tight canvas string
-    fn render_db(&self, database: &StateDatabase) -> Result<String> {
+    /// Render a database (recursively rendering composite state bodies)
+    fn render_db(&self, database: &StateDatabase) -> Result<Body> {
         // Concurrent regions render side by side, separated by a dashed
         // vertical divider
         if database.has_regions() {
             let mut bodies: Vec<Vec<String>> = Vec::new();
             for region in database.regions() {
-                let rendered = self.render_db(region)?;
+                let rendered = self.render_db(region)?.into_text();
                 bodies.push(rendered.lines().map(String::from).collect());
             }
-            return Ok(self.hstack_regions(&bodies));
+            return Ok(Body::Text(self.hstack_regions(&bodies)));
         }
 
         let layout_algo = StateLayoutAlgorithm::new();
 
         // Recursively render composite bodies first so their size can drive
         // the parent layout
-        let mut composite_bodies: HashMap<String, Vec<String>> = HashMap::new();
+        let mut composite_bodies: HashMap<String, Body> = HashMap::new();
         let mut size_overrides: HashMap<String, (usize, usize)> = HashMap::new();
         for (id, child) in database.composites() {
-            let rendered = self.render_db(child)?;
-            let body: Vec<String> = if rendered.is_empty() {
-                vec![]
-            } else {
-                rendered.lines().map(String::from).collect()
-            };
-            let body_width = body.iter().map(|l| text_cells(l)).max().unwrap_or(0);
-            let body_height = body.len();
+            let body = self.render_db(child)?;
+            let (body_width, body_height) = body.size();
             let title_width = database
                 .get_node(id)
                 .map(|n| text_cells(&n.label))
                 .unwrap_or_else(|| text_cells(id));
             let width = (body_width.max(title_width) + 4).max(8);
-            let height = if body.is_empty() { 3 } else { body_height + 4 };
+            let height = if body_height == 0 { 3 } else { body_height + 4 };
             trace!(
                 composite = %id,
                 width,
@@ -1556,7 +1584,11 @@ impl StateRenderer {
         }
 
         let layout = layout_algo.layout_with_sizes(database, &size_overrides)?;
-        Ok(self.render_layout(&layout, database, &composite_bodies))
+        Ok(Body::Canvas(self.render_layout(
+            &layout,
+            database,
+            &composite_bodies,
+        )))
     }
 
     /// Stack region renders horizontally with a dashed vertical divider
@@ -1595,7 +1627,7 @@ impl StateRenderer {
         );
         let _enter = render_span.enter();
 
-        let body = self.render_db(database)?;
+        let body = self.render_db(database)?.into_text();
         debug!(output_len = body.len(), "State diagram rendered");
 
         // Render frontmatter title (if any) as a centered heading
