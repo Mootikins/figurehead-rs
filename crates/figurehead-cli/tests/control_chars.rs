@@ -105,7 +105,7 @@ fn logs_show_control_characters_as_escapes() {
             .args(["convert", "--color", "never", "--log-format", format])
             .env_remove("FIGUREHEAD_LOG_LEVEL")
             .env_remove("RUST_LOG")
-            .env("NO_COLOR", "1")
+            .env_remove("NO_COLOR")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

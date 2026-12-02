@@ -27,7 +27,7 @@
 //! # Log Formats
 //!
 //! - `compact`: Single-line format, good for production
-//! - `pretty`: Multi-line format with colors, good for development
+//! - `pretty`: Multi-line format without colors, good for development
 //! - `json`: JSON format, good for log aggregation systems
 //!
 //! # Environment Variables
@@ -141,7 +141,7 @@ impl Drop for ConsoleWriter {
 pub enum LogFormat {
     /// Compact single-line format
     Compact,
-    /// Pretty multi-line format with colors
+    /// Pretty multi-line format without colors
     Pretty,
     /// JSON format for log aggregation
     Json,
@@ -245,6 +245,11 @@ pub fn init_logging(
         let format =
             LogFormat::from_str(&log_format).map_err(|e| format!("Invalid log format: {}", e))?;
 
+        // Color codes only for a terminal. Explicit `with_ansi` skips the
+        // NO_COLOR check of tracing-subscriber, so check it here.
+        let ansi = std::io::IsTerminal::is_terminal(&std::io::stderr())
+            && std::env::var_os("NO_COLOR").is_none();
+
         // Build subscriber based on format
         match format {
             LogFormat::Compact => {
@@ -253,6 +258,7 @@ pub fn init_logging(
                     .with(
                         fmt::Layer::default()
                             .with_writer(std::io::stderr)
+                            .with_ansi(ansi)
                             .with_target(false)
                             .with_level(true)
                             .with_file(false)
@@ -274,6 +280,8 @@ pub fn init_logging(
                             .with_line_number(true)
                             .with_span_events(FmtSpan::ACTIVE)
                             .pretty()
+                            // EscapedEvents would escape the color codes too.
+                            .with_ansi(false)
                             .map_event_format(EscapedEvents),
                     )
                     .try_init()?;
