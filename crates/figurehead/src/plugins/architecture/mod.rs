@@ -16,7 +16,7 @@ pub use layout::{ArchLayout, ArchLayoutAlgorithm, NodeKind, PlacedEdge, PlacedGr
 pub use parser::{ArchParser, Statement};
 pub use renderer::ArchRenderer;
 
-use crate::core::{skip, Diagnostics, DiagramPipeline, RenderConfig, Source};
+use crate::core::{diagram_body, skip, Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 use tracing::{debug, info};
 
@@ -44,7 +44,7 @@ impl DiagramPipeline for ArchitecturePipeline {
         config: &RenderConfig,
         diagnostics: &mut Diagnostics,
     ) -> Result<String> {
-        let body = diagram_body(input);
+        let body = diagram_body(input, KEYWORDS);
         debug!(body_len = body.len(), "preprocessed architecture input");
 
         let statements = ArchParser::new().parse_body(&body, diagnostics)?;
@@ -106,24 +106,6 @@ fn build_database(statements: Vec<Statement>, diagnostics: &mut Diagnostics) -> 
         }
     }
     db
-}
-
-/// Get the text of the diagram without the `architecture-beta` header. Text
-/// that follows the header on its line stays.
-fn diagram_body(input: &str) -> String {
-    let source = Source::new(input);
-    let mut lines: Vec<&str> = source.lines().map(|line| line.text).collect();
-    let header = lines.iter_mut().find_map(|line| {
-        let rest = KEYWORDS
-            .iter()
-            .filter_map(|keyword| line.trim().strip_prefix(keyword))
-            .find(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))?;
-        Some((line, rest))
-    });
-    if let Some((line, rest)) = header {
-        *line = rest.trim();
-    }
-    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -215,7 +197,10 @@ mod tests {
 
     #[test]
     fn test_diagram_body_strips_header_and_frontmatter() {
-        let body = diagram_body("---\nconfig: x\n---\narchitecture-beta\n  service db\n");
+        let body = diagram_body(
+            "---\nconfig: x\n---\narchitecture-beta\n  service db\n",
+            KEYWORDS,
+        );
         assert!(!body.contains("architecture-beta"));
         assert!(!body.contains("config"));
         assert!(body.contains("service db"));

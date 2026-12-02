@@ -110,9 +110,10 @@ impl GitGraphConfig {
             .text
             .lines()
             .map(str::trim)
-            .find(|text| text.to_lowercase().starts_with("gitgraph"));
-        if let Some(header) = header {
-            config.apply_header(header, diagnostics);
+            .enumerate()
+            .find(|(_, text)| text.to_lowercase().starts_with("gitgraph"));
+        if let Some((index, header)) = header {
+            config.apply_header(header, index + 1, diagnostics);
         }
 
         debug!(?config, "Extracted git graph config");
@@ -158,7 +159,7 @@ impl GitGraphConfig {
         }
     }
 
-    fn apply_header(&mut self, line: &str, diagnostics: &mut Diagnostics) {
+    fn apply_header(&mut self, line: &str, number: usize, diagnostics: &mut Diagnostics) {
         // Header forms: `gitGraph`, `gitGraph:`, `gitGraph LR:`, `gitGraph TB:`, `gitGraph BT:`
         let rest = line["gitgraph".len()..].trim().trim_end_matches(':').trim();
         if rest.is_empty() {
@@ -176,7 +177,7 @@ impl GitGraphConfig {
             }
             _ => skip!(
                 diagnostics,
-                None,
+                Some(number),
                 line,
                 "Unknown gitGraph orientation; using default (LR)"
             ),

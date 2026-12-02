@@ -174,7 +174,7 @@ fn validate_names_the_line_the_statement_and_a_short_reason() {
     let cases = [
         (
             "graph TD\nA-->B\n@@@ x\n",
-            "'@@@ x': not a valid flowchart statement",
+            "Line 3: '@@@ x': not a valid flowchart statement",
         ),
         (
             "classDiagram\nclass A\n@@@ x\n",
@@ -182,7 +182,7 @@ fn validate_names_the_line_the_statement_and_a_short_reason() {
         ),
         (
             "erDiagram\nA ||--o{ B : has\n@@@ x\n",
-            "'@@@ x': not a valid er statement",
+            "Line 3: '@@@ x': not a valid er statement",
         ),
         (
             "---\ntitle: T\n---\nstateDiagram-v2\nA --> B\n@@@ x\n",
@@ -194,7 +194,7 @@ fn validate_names_the_line_the_statement_and_a_short_reason() {
         ),
         (
             "architecture-beta\n  service a(server)[A]\n  @@@ x\n",
-            "'@@@ x': not a valid architecture statement",
+            "Line 3: '@@@ x': not a valid architecture statement",
         ),
     ];
     for (input, line) in cases {
@@ -220,4 +220,36 @@ fn validate_shows_the_skipped_input_together_with_an_error() {
     assert_eq!(output.status.code(), Some(1));
     assert!(stdout.contains("checkout branch"), "{stdout}");
     assert!(stdout.contains("commit foo"), "{stdout}");
+}
+
+#[test]
+fn validate_gives_the_line_of_each_skip_where_the_parser_knows_it() {
+    let cases = [
+        (
+            "erDiagram\n A ||--o{ B : x\n\n @@@ junk\n",
+            "Line 4: '@@@ junk'",
+        ),
+        (
+            "architecture-beta\n\n  service a(server)[A]\n  @@@ x\n",
+            "Line 4: '@@@ x'",
+        ),
+        ("graph TD\nA-->B\n\n@@@ x\n", "Line 4: '@@@ x'"),
+        ("graph TD\nA-->B; @@@ x\n", "Line 2: '@@@ x'"),
+        (
+            "graph TD\nsubgraph S\nA-->B\nend\n@@@ x\n",
+            "Line 5: '@@@ x'",
+        ),
+        ("%% c\ngitGraph XX:\n commit\n", "Line 2: 'gitGraph XX:'"),
+        (
+            "classDiagram\nclass A\ndirection XX\n",
+            "Line 3: 'direction XX'",
+        ),
+        ("block-beta\n  a\n  b<[\"x\"]>(foo)\n", "Line 3: 'foo'"),
+    ];
+    for (input, line) in cases {
+        let output = run("validate", input, &["--log-level", "error"]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{input}");
+        assert!(stdout.contains(&format!("\n  {line}")), "{input}\n{stdout}");
+    }
 }

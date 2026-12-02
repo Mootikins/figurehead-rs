@@ -7,7 +7,7 @@
 
 use super::database::{Attribute, Cardinality, ErDirection, Relationship};
 use crate::core::chumsky_utils::{inline_whitespace, optional_whitespace};
-use crate::core::{invalid_statement, skip, Diagnostics};
+use crate::core::{invalid_statement, skip, split_chunks, Diagnostics};
 use anyhow::Result;
 use chumsky::prelude::*;
 use tracing::trace;
@@ -46,18 +46,23 @@ impl ErParser {
     /// is returned only if nothing at all could be parsed while input was
     /// non-empty.
     pub fn parse_body(&self, body: &str, diagnostics: &mut Diagnostics) -> Result<Vec<Statement>> {
-        let chunks = split_chunks(body);
+        let chunks = split_chunks(body, brace_balance);
         let mut statements = Vec::new();
         let mut failed: Vec<String> = Vec::new();
 
-        for chunk in &chunks {
+        for (line, chunk) in &chunks {
             match self.parse_statement(chunk) {
                 Ok(stmt) => {
                     trace!(chunk = %chunk, "parsed er statement");
                     statements.push(stmt);
                 }
                 Err(_) => {
-                    skip!(diagnostics, None, chunk.trim(), invalid_statement("er"));
+                    skip!(
+                        diagnostics,
+                        Some(*line),
+                        chunk.trim(),
+                        invalid_statement("er")
+                    );
                     failed.push(chunk.clone());
                 }
             }
@@ -88,36 +93,6 @@ impl Default for ErParser {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// Split a diagram body into statement chunks. A chunk is normally one
-/// line, but attribute blocks (`{ ... }`) and multiline `accDescr { ... }`
-/// blocks are grouped into a single chunk until braces balance.
-fn split_chunks(body: &str) -> Vec<String> {
-    let mut chunks = Vec::new();
-    let mut current = String::new();
-    let mut depth: i32 = 0;
-
-    for line in body.lines() {
-        if depth == 0 {
-            if line.trim().is_empty() {
-                continue;
-            }
-            current = line.to_string();
-        } else {
-            current.push('\n');
-            current.push_str(line);
-        }
-        depth += brace_balance(line);
-        if depth <= 0 {
-            depth = 0;
-            chunks.push(std::mem::take(&mut current));
-        }
-    }
-    if !current.trim().is_empty() {
-        chunks.push(current);
-    }
-    chunks
 }
 
 /// Net brace balance of a line, ignoring braces inside double quotes and
@@ -739,9 +714,9 @@ mod tests {
     #[test]
     fn test_split_chunks_groups_blocks() {
         let body = "CUSTOMER {\n  string name\n}\nORDER";
-        let chunks = split_chunks(body);
+        let chunks = split_chunks(body, brace_balance);
         assert_eq!(chunks.len(), 2);
-        assert!(chunks[0].contains("string name"));
-        assert_eq!(chunks[1], "ORDER");
+        assert!(chunks[0].1.contains("string name"));
+        assert_eq!(chunks[1], (4, "ORDER".to_string()));
     }
 }

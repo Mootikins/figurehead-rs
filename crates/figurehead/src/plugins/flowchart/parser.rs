@@ -66,7 +66,7 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
         // Parse statements
         let statements_span = span!(Level::DEBUG, "parse_statements");
         let _statements_enter = statements_span.enter();
-        for statement_text in extract_statements(input) {
+        for (line, statement_text) in extract_statements(input) {
             match chumsky.parse_statement(&statement_text) {
                 Ok(statement) => {
                     trace!(statement = ?statement, "Parsing statement");
@@ -84,7 +84,7 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
                 }
                 Err(_) => {
                     let reason = invalid_statement("flowchart");
-                    skip!(diagnostics, None, statement_text, reason);
+                    skip!(diagnostics, Some(line), statement_text, reason);
                     skipped_statements.push(statement_text);
                 }
             }
@@ -119,10 +119,12 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
 }
 
 /// Split input into lines, treating unquoted `;` as a statement separator.
-fn split_logical_lines(input: &str) -> Vec<String> {
+/// Each line has the number of the input line where it starts.
+fn split_logical_lines(input: &str) -> Vec<(usize, String)> {
     let mut lines = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
+    let (mut number, mut start) = (1, 1);
 
     for c in input.chars() {
         match c {
@@ -131,7 +133,8 @@ fn split_logical_lines(input: &str) -> Vec<String> {
                 current.push(c);
             }
             ';' if !in_quotes => {
-                lines.push(std::mem::take(&mut current));
+                lines.push((start, std::mem::take(&mut current)));
+                start = number;
             }
             // A Markdown string ("`...`") can continue on the next line.
             '\n' if in_quotes
@@ -141,31 +144,36 @@ fn split_logical_lines(input: &str) -> Vec<String> {
                     .is_some_and(|s| s.starts_with('`')) =>
             {
                 current.push(c);
+                number += 1;
             }
             '\n' => {
-                lines.push(std::mem::take(&mut current));
+                lines.push((start, std::mem::take(&mut current)));
                 in_quotes = false;
+                number += 1;
+                start = number;
             }
             '\r' => {}
             _ => current.push(c),
         }
     }
     if !current.is_empty() {
-        lines.push(current);
+        lines.push((start, current));
     }
 
     lines
 }
 
-fn extract_statements(input: &str) -> Vec<String> {
+/// The statements of the input, each with the number of its first line
+fn extract_statements(input: &str) -> Vec<(usize, String)> {
     let mut statements = Vec::new();
     let mut current_subgraph: Vec<String> = Vec::new();
+    let mut subgraph_line = 0;
     let mut subgraph_depth = 0usize;
     let mut in_acc_block = false;
 
     let normalized_input = normalize_inline_labels(input);
 
-    for line in split_logical_lines(&normalized_input) {
+    for (number, line) in split_logical_lines(&normalized_input) {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with("%%") {
             continue;
@@ -191,7 +199,7 @@ fn extract_statements(input: &str) -> Vec<String> {
             if trimmed == "end" {
                 subgraph_depth -= 1;
                 if subgraph_depth == 0 {
-                    statements.push(current_subgraph.join("\n"));
+                    statements.push((subgraph_line, current_subgraph.join("\n")));
                     current_subgraph.clear();
                 }
             } else if is_subgraph_start(trimmed) {
@@ -202,6 +210,7 @@ fn extract_statements(input: &str) -> Vec<String> {
 
         if is_subgraph_start(trimmed) {
             subgraph_depth = 1;
+            subgraph_line = number;
             current_subgraph.push(trimmed.to_string());
             continue;
         }
@@ -210,12 +219,12 @@ fn extract_statements(input: &str) -> Vec<String> {
             continue;
         }
 
-        statements.push(trimmed.to_string());
+        statements.push((number, trimmed.to_string()));
     }
 
     // Unterminated subgraph: pass through so the parser reports it
     if !current_subgraph.is_empty() {
-        statements.push(current_subgraph.join("\n"));
+        statements.push((subgraph_line, current_subgraph.join("\n")));
     }
 
     statements
@@ -548,10 +557,18 @@ mod tests {
     use super::*;
     use crate::core::{Database, Direction, EdgeType, NodeShape};
 
+    /// The statement texts, without their line numbers
+    fn extract_texts(input: &str) -> Vec<String> {
+        extract_statements(input)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect()
+    }
+
     #[test]
     fn test_extract_statements_basics() {
         let input = "graph TD; A-->B; B-->C";
-        let statements = extract_statements(input);
+        let statements = extract_texts(input);
         assert_eq!(statements, vec!["A-->B", "B-->C"]);
     }
 
@@ -563,28 +580,28 @@ mod tests {
             %% ignore
             D-->E"#;
 
-        let statements = extract_statements(input);
+        let statements = extract_texts(input);
         assert_eq!(statements, vec!["A-->B", "D-->E"]);
     }
 
     #[test]
     fn test_extract_statements_keeps_chains_whole() {
         let input = "graph TD\nA-->B-->C";
-        let statements = extract_statements(input);
+        let statements = extract_texts(input);
         assert_eq!(statements, vec!["A-->B-->C"]);
     }
 
     #[test]
     fn test_extract_statements_subgraph_preserves_newlines() {
         let input = "graph TD\nsubgraph one\n  a1-->a2\nend";
-        let statements = extract_statements(input);
+        let statements = extract_texts(input);
         assert_eq!(statements, vec!["subgraph one\na1-->a2\nend"]);
     }
 
     #[test]
     fn test_extract_statements_nested_subgraph() {
         let input = "graph TD\nsubgraph outer\nsubgraph inner\nA-->B\nend\nend";
-        let statements = extract_statements(input);
+        let statements = extract_texts(input);
         assert_eq!(
             statements,
             vec!["subgraph outer\nsubgraph inner\nA-->B\nend\nend"]
@@ -593,8 +610,12 @@ mod tests {
 
     #[test]
     fn test_split_logical_lines_quote_aware() {
-        let lines = split_logical_lines("A[\"a;b\"] --> B; C --> D");
-        assert_eq!(lines, vec!["A[\"a;b\"] --> B", " C --> D"]);
+        let lines = split_logical_lines("A[\"a;b\"] --> B; C --> D\nE");
+        let lines: Vec<(usize, &str)> = lines.iter().map(|(n, l)| (*n, l.as_str())).collect();
+        assert_eq!(
+            lines,
+            vec![(1, "A[\"a;b\"] --> B"), (1, " C --> D"), (2, "E")]
+        );
     }
 
     #[test]

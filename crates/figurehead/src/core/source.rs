@@ -41,6 +41,58 @@ impl Source {
     }
 }
 
+/// The text of a diagram without the header keyword (one of `keywords`).
+///
+/// Line N of the result is line N of the input. Frontmatter, directives and
+/// comment lines become blank lines.
+pub(crate) fn diagram_body(input: &str, keywords: &[&str]) -> String {
+    let source = Source::new(input);
+    let mut lines: Vec<&str> = source.text().lines().collect();
+    let header = lines.iter_mut().find_map(|line| {
+        let rest = keywords
+            .iter()
+            .filter_map(|keyword| line.trim().strip_prefix(keyword))
+            .find(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))?;
+        Some((line, rest))
+    });
+    if let Some((line, rest)) = header {
+        *line = rest.trim();
+    }
+    lines.join("\n")
+}
+
+/// Split a diagram body into statements. A statement continues on the next
+/// lines while `balance` (the net count of open braces) is above zero.
+/// Each statement has the number of its first line. Blank lines are left out.
+pub(crate) fn split_chunks(body: &str, balance: impl Fn(&str) -> i32) -> Vec<(usize, String)> {
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    let mut first = 0;
+    let mut depth: i32 = 0;
+
+    for (index, line) in body.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if depth == 0 {
+            current = line.to_string();
+            first = index + 1;
+        } else {
+            current.push('\n');
+            current.push_str(line);
+        }
+        depth += balance(line);
+        if depth <= 0 {
+            depth = 0;
+            chunks.push((first, std::mem::take(&mut current)));
+        }
+    }
+    if !current.trim().is_empty() {
+        chunks.push((first, current));
+    }
+    chunks
+}
+
 /// Skip `accTitle: ...`, `accDescr: ...` and `accDescr { ... }` statements.
 ///
 /// The keywords can have any letter case. Other text after a keyword is not
@@ -67,6 +119,18 @@ pub(crate) fn skip_accessibility<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_chunks_numbers_each_statement() {
+        let body = "\nA {\n\n  x\n}\nB\n";
+        let balance =
+            |line: &str| line.matches('{').count() as i32 - line.matches('}').count() as i32;
+        let chunks = split_chunks(body, balance);
+        assert_eq!(
+            chunks,
+            [(2, "A {\n  x\n}".to_string()), (6, "B".to_string())]
+        );
+    }
 
     #[test]
     fn lines_keep_indentation_and_original_numbers() {

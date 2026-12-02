@@ -6,7 +6,9 @@
 //! frontmatter, blank lines and `{ ... }` blocks), then each statement is
 //! parsed with chumsky combinators.
 
-use super::database::{Classifier, HeadKind, LineStyle, RelationshipKind, Visibility};
+use super::database::{
+    ClassDirection, Classifier, HeadKind, LineStyle, RelationshipKind, Visibility,
+};
 use crate::core::chumsky_utils::inline_whitespace;
 use crate::core::{invalid_statement, skip, Diagnostics, Source};
 
@@ -67,7 +69,7 @@ pub enum Statement {
         text: String,
     },
     Note(ParsedNote),
-    Direction(String),
+    Direction(ClassDirection),
     Namespace {
         name: String,
         statements: Vec<Statement>,
@@ -205,7 +207,9 @@ impl ChumskyClassParser {
         }
         if Self::starts_with_word(t, "direction") {
             let dir = t["direction".len()..].trim();
-            return Ok(Statement::Direction(dir.to_string()));
+            return ClassDirection::parse(dir)
+                .map(Statement::Direction)
+                .ok_or_else(|| anyhow!("Unknown direction: {}", t));
         }
         if t.starts_with("<<") {
             return Self::parse_annotation_text(t);
@@ -1054,7 +1058,7 @@ mod tests {
     fn test_parse_direction() {
         let parser = ChumskyClassParser::new();
         match parser.parse_statement("direction RL").unwrap() {
-            Statement::Direction(d) => assert_eq!(d, "RL"),
+            Statement::Direction(d) => assert_eq!(d, ClassDirection::RL),
             _ => panic!("Expected direction"),
         }
     }

@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `figurehead validate` shows each skip as `Line N: 'text': reason`. If the
   pipeline also fails, `validate` shows the error and then the skips. For a
   statement that a parser cannot read, the reason is short, for example
-  `not a valid c4 statement`. Class and state skips show the line number.
+  `not a valid c4 statement`. Most skips show the line number.
 - The log event of a skip has the reason as its message and the fields
   `skipped = true`, `line` (if known) and `statement`. Its target is the
   plugin module, as before. The other fields of these events are removed.

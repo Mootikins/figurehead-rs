@@ -3,8 +3,8 @@
 //! Parses class diagram syntax into the database using chumsky.
 
 use super::chumsky_parser::{ChumskyClassParser, ParsedMember, Statement};
-use super::database::{ClassDatabase, ClassDirection, Member, Note, Relationship};
-use crate::core::{skip, split_breaks, Diagnostics, Parser};
+use super::database::{ClassDatabase, Member, Note, Relationship};
+use crate::core::{split_breaks, Diagnostics, Parser};
 use anyhow::Result;
 
 /// Class diagram parser using chumsky
@@ -43,7 +43,6 @@ impl ClassParser {
         statements: Vec<Statement>,
         database: &mut ClassDatabase,
         namespace: Option<&str>,
-        diagnostics: &mut Diagnostics,
     ) -> Result<()> {
         for statement in statements {
             match statement {
@@ -103,13 +102,10 @@ impl ClassParser {
                         for_class: note.for_class,
                     });
                 }
-                Statement::Direction(dir) => match ClassDirection::parse(&dir) {
-                    Some(direction) => database.set_direction(direction),
-                    None => skip!(diagnostics, None, dir, "Ignoring unknown direction"),
-                },
+                Statement::Direction(direction) => database.set_direction(direction),
                 Statement::Namespace { name, statements } => {
                     database.ensure_namespace(&name);
-                    Self::apply_statements(statements, database, Some(&name), diagnostics)?;
+                    Self::apply_statements(statements, database, Some(&name))?;
                 }
                 Statement::Ignored => {}
             }
@@ -132,7 +128,7 @@ impl Parser<ClassDatabase> for ClassParser {
         diagnostics: &mut Diagnostics,
     ) -> Result<()> {
         let statements = self.chumsky.parse_diagram(input, diagnostics)?;
-        Self::apply_statements(statements, database, None, diagnostics)
+        Self::apply_statements(statements, database, None)
     }
 
     fn name(&self) -> &'static str {
@@ -342,7 +338,10 @@ mod tests {
             .parse("classDiagram\n    direction RL\n    class A", &mut db)
             .unwrap();
 
-        assert_eq!(db.direction(), Some(ClassDirection::RL));
+        assert_eq!(
+            db.direction(),
+            Some(super::super::database::ClassDirection::RL)
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@
 
 use super::database::{Edge, Group, Junction, Service, Side};
 use crate::core::chumsky_utils::inline_whitespace;
-use crate::core::{invalid_statement, skip, Diagnostics};
+use crate::core::{invalid_statement, skip, split_chunks, Diagnostics};
 use anyhow::Result;
 use chumsky::prelude::*;
 use tracing::trace;
@@ -39,11 +39,11 @@ impl ArchParser {
     /// warning; an error is returned only if nothing at all could be
     /// parsed while input was non-empty.
     pub fn parse_body(&self, body: &str, diagnostics: &mut Diagnostics) -> Result<Vec<Statement>> {
-        let chunks = split_chunks(body);
+        let chunks = split_chunks(body, brace_balance);
         let mut statements = Vec::new();
         let mut failed: Vec<String> = Vec::new();
 
-        for chunk in &chunks {
+        for (line, chunk) in &chunks {
             match self.parse_statement(chunk) {
                 Ok(stmt) => {
                     trace!(chunk = %chunk, "parsed architecture statement");
@@ -51,7 +51,7 @@ impl ArchParser {
                 }
                 Err(_) => {
                     let reason = invalid_statement("architecture");
-                    skip!(diagnostics, None, chunk.trim(), reason);
+                    skip!(diagnostics, Some(*line), chunk.trim(), reason);
                     failed.push(chunk.clone());
                 }
             }
@@ -84,35 +84,11 @@ impl Default for ArchParser {
     }
 }
 
-/// Split a diagram body into statement chunks. A chunk is normally one
-/// line, but multiline `accDescr { ... }` blocks are grouped until braces
-/// balance (`{group}` edge modifiers are balanced within a line, so simple
-/// brace counting is safe).
-fn split_chunks(body: &str) -> Vec<String> {
-    let mut chunks = Vec::new();
-    let mut current = String::new();
-    let mut depth: i32 = 0;
-
-    for line in body.lines() {
-        if depth == 0 {
-            if line.trim().is_empty() {
-                continue;
-            }
-            current = line.to_string();
-        } else {
-            current.push('\n');
-            current.push_str(line);
-        }
-        depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
-        if depth <= 0 {
-            depth = 0;
-            chunks.push(std::mem::take(&mut current));
-        }
-    }
-    if !current.trim().is_empty() {
-        chunks.push(current);
-    }
-    chunks
+/// Net count of the braces of a line. Multiline `accDescr { ... }` blocks
+/// continue until the braces balance. A `{group}` edge modifier is balanced
+/// within its line, so simple brace counting is safe.
+fn brace_balance(line: &str) -> i32 {
+    line.matches('{').count() as i32 - line.matches('}').count() as i32
 }
 
 // ---------------------------------------------------------------------------
@@ -519,9 +495,12 @@ disk2:T -- B:db
 
     #[test]
     fn test_split_chunks_multiline_accdescr() {
-        let chunks = split_chunks("accDescr {\n line one\n line two\n}\nservice a\n");
+        let chunks = split_chunks(
+            "accDescr {\n line one\n line two\n}\nservice a\n",
+            brace_balance,
+        );
         assert_eq!(chunks.len(), 2);
-        assert!(chunks[0].contains("line two"));
-        assert_eq!(chunks[1], "service a");
+        assert!(chunks[0].1.contains("line two"));
+        assert_eq!(chunks[1], (5, "service a".to_string()));
     }
 }

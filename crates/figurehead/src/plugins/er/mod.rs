@@ -16,7 +16,7 @@ pub use layout::{ErLayoutAlgorithm, ErLayoutResult, PlacedEdge, PlacedEntity};
 pub use parser::{ErParser, ParsedEntity, Statement};
 pub use renderer::ErRenderer;
 
-use crate::core::{Diagnostics, DiagramPipeline, RenderConfig, Source};
+use crate::core::{diagram_body, Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 use tracing::{debug, info};
 
@@ -42,7 +42,7 @@ impl DiagramPipeline for ErPipeline {
         config: &RenderConfig,
         diagnostics: &mut Diagnostics,
     ) -> Result<String> {
-        let body = diagram_body(input);
+        let body = diagram_body(input, &["erDiagram"]);
         debug!(body_len = body.len(), "preprocessed er input");
 
         let statements = ErParser::new().parse_body(&body, diagnostics)?;
@@ -81,21 +81,6 @@ fn build_database(statements: Vec<Statement>) -> ErDatabase {
         }
     }
     db
-}
-
-/// Get the text of the diagram without the `erDiagram` header. Text that
-/// follows the header on its line stays.
-fn diagram_body(input: &str) -> String {
-    let source = Source::new(input);
-    let mut lines: Vec<&str> = source.lines().map(|line| line.text).collect();
-    let header = lines.iter_mut().find_map(|line| {
-        let rest = line.trim().strip_prefix("erDiagram")?;
-        Some((line, rest))
-    });
-    if let Some((line, rest)) = header {
-        *line = rest.trim();
-    }
-    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -173,7 +158,10 @@ mod tests {
 
     #[test]
     fn test_diagram_body_strips_header_and_frontmatter() {
-        let body = diagram_body("---\nconfig: x\n---\nerDiagram\n  A ||--|| B : x\n");
+        let body = diagram_body(
+            "---\nconfig: x\n---\nerDiagram\n  A ||--|| B : x\n",
+            &["erDiagram"],
+        );
         assert!(!body.contains("erDiagram"));
         assert!(!body.contains("config"));
         assert!(body.contains("A ||--|| B : x"));

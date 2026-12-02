@@ -106,7 +106,7 @@ impl BlockParser {
             if line.is_empty() || is_style_statement(line) {
                 continue;
             }
-            let line_toks = tokenize_line(line, diagnostics)
+            let line_toks = tokenize_line(line, line_no, diagnostics)
                 .map_err(|e| anyhow!("Line {}: {} (in '{}')", line_no, e, line))?;
             toks.extend(line_toks);
         }
@@ -257,7 +257,8 @@ fn clean_label(label: &str) -> String {
 }
 
 /// Tokenize one content line into block grammar tokens
-fn tokenize_line(line: &str, diagnostics: &mut Diagnostics) -> Result<Vec<Tok>> {
+/// `number` is the line number, for the diagnostics.
+fn tokenize_line(line: &str, number: usize, diagnostics: &mut Diagnostics) -> Result<Vec<Tok>> {
     let mut sc = Scanner::new(line);
     let mut toks = Vec::new();
 
@@ -342,7 +343,7 @@ fn tokenize_line(line: &str, diagnostics: &mut Diagnostics) -> Result<Vec<Tok>> 
 
             // Block arrow: id<["label"]>(dir, ...)
             if sc.starts_with("<[") {
-                let (label, dirs) = parse_block_arrow(&mut sc, diagnostics)?;
+                let (label, dirs) = parse_block_arrow(&mut sc, number, diagnostics)?;
                 toks.push(Tok::Node {
                     id,
                     label: Some(label),
@@ -443,6 +444,7 @@ fn parse_shape_suffix(sc: &mut Scanner) -> Result<Option<(String, BlockShape)>> 
 /// Parse a block arrow suffix: `<["label"]>(right, down)`
 fn parse_block_arrow(
     sc: &mut Scanner,
+    number: usize,
     diagnostics: &mut Diagnostics,
 ) -> Result<(String, Vec<ArrowDir>)> {
     sc.eat_str("<[");
@@ -472,7 +474,7 @@ fn parse_block_arrow(
             Some(d) => dirs.push(d),
             None => skip!(
                 diagnostics,
-                None,
+                Some(number),
                 word,
                 "Ignoring unknown block arrow direction"
             ),
