@@ -348,6 +348,9 @@ pub(crate) fn inside(
 /// The stages: the placement, a margin of `route::MARGIN` cells for the
 /// routes that go around the outside, the routes, and a trim of the margin
 /// that no route uses.
+///
+/// Note for item B5: the retry goes here. It must route again only the
+/// edges whose gaps grew, and it must stop when a round grows no gap.
 pub(crate) fn layout(graph: &Graph) -> Layout {
     let boxes = Boxes::new(graph, place(graph)).grown(route::MARGIN);
     let routed = route(&boxes, &graph.edges);
