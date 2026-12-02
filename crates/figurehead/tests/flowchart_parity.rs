@@ -741,3 +741,66 @@ fn render_ascii_character_set_respected() {
         output
     );
 }
+
+// =============================================================================
+// A quoted label on more than one line (Mermaid's string state reads line ends)
+// =============================================================================
+
+#[test]
+fn quoted_label_on_two_lines_gives_two_text_rows() {
+    let output = render(&parse("flowchart TD\n    A[\"first\nsecond\"] --> B\n"));
+    let first = output.lines().position(|l| l.contains("first")).unwrap();
+    let second = output.lines().position(|l| l.contains("second")).unwrap();
+    assert_eq!(second, first + 1, "{output}");
+    assert!(output.contains('B'), "{output}");
+}
+
+#[test]
+fn unclosed_quote_does_not_take_the_next_lines() {
+    use figurehead::core::Diagnostics;
+    use figurehead::plugins::Orchestrator;
+    let mut diagnostics = Diagnostics::default();
+    let output = Orchestrator::with_all_plugins()
+        .process_with(
+            "flowchart TD\n    A[\"open --> B\n    C --> D\n",
+            &mut diagnostics,
+        )
+        .unwrap();
+    assert!(output.contains('C') && output.contains('D'), "{output}");
+    let lines: Vec<_> = diagnostics.items().iter().map(|d| d.line).collect();
+    assert_eq!(lines, [Some(2)]);
+}
+
+#[test]
+fn a_skip_after_a_label_on_two_lines_has_the_right_line() {
+    use figurehead::core::Diagnostics;
+    use figurehead::plugins::Orchestrator;
+    let mut diagnostics = Diagnostics::default();
+    Orchestrator::with_all_plugins()
+        .process_with(
+            "flowchart TD\n    A[\"x\ny\"] --> B\n    @@@\n",
+            &mut diagnostics,
+        )
+        .unwrap();
+    let lines: Vec<_> = diagnostics.items().iter().map(|d| d.line).collect();
+    assert_eq!(lines, [Some(4)]);
+}
+
+#[test]
+fn quoted_label_on_two_lines_drops_the_indentation() {
+    let db = parse("flowchart TD\n    A[\"first\n        second\"] --> B\n");
+    assert_eq!(db.get_node("A").unwrap().label, "first\nsecond");
+}
+
+#[test]
+fn click_tooltip_on_two_lines_is_not_skipped() {
+    use figurehead::core::Diagnostics;
+    use figurehead::plugins::Orchestrator;
+    let mut diagnostics = Diagnostics::default();
+    let input = "flowchart TD\n    A --> B\n    click A \"/url\" \"AAA\n    6000\"\n    B --> C\n";
+    let output = Orchestrator::with_all_plugins()
+        .process_with(input, &mut diagnostics)
+        .unwrap();
+    assert!(diagnostics.items().is_empty(), "{:?}", diagnostics.items());
+    assert!(output.contains('C'), "{output}");
+}

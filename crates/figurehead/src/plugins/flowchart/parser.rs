@@ -119,30 +119,28 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
 }
 
 /// Split input into lines, treating unquoted `;` as a statement separator.
+/// A quoted string continues on the next lines if a closing quote follows,
+/// as in Mermaid. Without a closing quote, the line end ends the statement.
 /// Each line has the number of the input line where it starts.
 fn split_logical_lines(input: &str) -> Vec<(usize, String)> {
     let mut lines = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
+    let mut closed = false;
     let (mut number, mut start) = (1, 1);
 
-    for c in input.chars() {
+    for (index, c) in input.char_indices() {
         match c {
             '"' => {
                 in_quotes = !in_quotes;
+                closed = in_quotes && input[index + 1..].contains('"');
                 current.push(c);
             }
             ';' if !in_quotes => {
                 lines.push((start, std::mem::take(&mut current)));
                 start = number;
             }
-            // A Markdown string ("`...`") can continue on the next line.
-            '\n' if in_quotes
-                && current
-                    .rsplit('"')
-                    .next()
-                    .is_some_and(|s| s.starts_with('`')) =>
-            {
+            '\n' if in_quotes && closed => {
                 current.push(c);
                 number += 1;
             }
@@ -305,6 +303,9 @@ pub(crate) fn normalize_label(label: &str) -> String {
             .join("\n");
         text = text.replace("**", "");
         text = text.replace('*', "");
+    } else if text.contains('\n') {
+        // A quoted label on more lines: HTML in Mermaid ignores the indentation.
+        text = text.lines().map(str::trim).collect::<Vec<_>>().join("\n");
     }
 
     decode_entities(&split_breaks(&text).collect::<Vec<_>>().join("\n"))

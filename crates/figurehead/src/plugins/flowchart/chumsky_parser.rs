@@ -348,10 +348,13 @@ impl ChumskyFlowchartParser {
     /// `click ...`, `accTitle: ...`, `accDescr: ...`
     fn ignored_parser<'src>() -> impl Parser<'src, &'src str, Statement> + Clone {
         let rest_of_line = none_of("\n\r").repeated().ignored();
+        // A quoted tooltip can continue on the next lines.
+        let quoted = just('"').then(none_of('"').repeated()).then(just('"'));
+        let rest_of_statement = quoted.ignored().or(none_of("\n\r").ignored()).repeated();
 
         let click = just("click")
             .then(one_of(" \t"))
-            .then(rest_of_line)
+            .then(rest_of_statement)
             .ignored();
         let acc_title = just("accTitle").then(rest_of_line).ignored();
         let acc_descr = just("accDescr").then(rest_of_line).ignored();
