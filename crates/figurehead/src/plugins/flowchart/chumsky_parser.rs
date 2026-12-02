@@ -211,7 +211,11 @@ impl ChumskyFlowchartParser {
             .or(Self::direction_parser())
             .or(Self::ignored_parser())
             .or(Self::subgraph_start_parser())
-            .or(just("end").to(Statement::SubgraphEnd))
+            // `end` is the full statement; `endpoint` is a node ID.
+            .or(just("end")
+                .then(optional_whitespace())
+                .then(end())
+                .to(Statement::SubgraphEnd))
             .or(Self::edge_parser().map(|edges| {
                 if edges.len() == 1 {
                     Statement::Edge(edges.into_iter().next().unwrap())
@@ -357,8 +361,18 @@ impl ChumskyFlowchartParser {
             .then(one_of(" \t"))
             .then(rest_of_statement)
             .ignored();
-        let acc_title = just("accTitle").then(rest_of_line).ignored();
-        let acc_descr = just("accDescr").then(rest_of_line).ignored();
+        // Mermaid: `accTitle\s*":"`, `accDescr\s*":"` and `accDescr\s*"{"`.
+        // Without them, `accTitleNode` is a node ID.
+        let acc_title = just("accTitle")
+            .then(optional_whitespace())
+            .then(just(':'))
+            .then(rest_of_line)
+            .ignored();
+        let acc_descr = just("accDescr")
+            .then(optional_whitespace())
+            .then(one_of(":{"))
+            .then(rest_of_line)
+            .ignored();
 
         click
             .or(acc_title)

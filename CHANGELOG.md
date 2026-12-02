@@ -98,10 +98,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `class Box~List~T~~`, which shows `Box<List<T>>`. This is an extension:
   the Mermaid grammar has no rule for it (a 0.5.0 known limit).
 - Flowchart: the parser reads nested subgraphs with a list, not with
-  recursion. A flowchart with 1000 nested subgraphs now parses and renders
-  on a thread with a 256 KiB stack (part of a 0.5.0 known limit). A
+  recursion. A flowchart with 10000 nested subgraphs now parses on a thread
+  with a 1 MiB stack, and one with 1000 nested subgraphs renders (part of a
+  0.5.0 known limit). A
   subgraph without `end` is now reported, and its members stay in the
   diagram. Before, the parser dropped the full subgraph.
+- Flowchart: a node ID that starts with `accTitle` or `accDescr`, such as
+  `accTitleNode`, is a node. Before, the parser ignored the statement.
 
 ## [0.5.0] - 2026-12-02
 

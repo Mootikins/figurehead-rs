@@ -820,10 +820,12 @@ fn nested_flowchart(depth: usize) -> String {
 }
 
 /// Run `f` on a thread with a small stack, as a program that embeds the
-/// library can have.
+/// library can have. A debug build with incremental compilation can need
+/// about 300 KiB for one statement, so the stack is 1 MiB. The old parser
+/// used the stack for each level and failed at 10000 levels.
 fn on_small_stack(f: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
-        .stack_size(256 * 1024)
+        .stack_size(1024 * 1024)
         .spawn(f)
         .unwrap()
         .join()
@@ -831,10 +833,10 @@ fn on_small_stack(f: impl FnOnce() + Send + 'static) {
 }
 
 #[test]
-fn a_flowchart_nested_1000_levels_deep_parses_and_drops_on_a_small_stack() {
+fn a_flowchart_nested_10000_levels_deep_parses_and_drops_on_a_small_stack() {
     on_small_stack(|| {
-        let db = parse(&nested_flowchart(1000));
-        assert_eq!(db.subgraphs().count(), 1000);
+        let db = parse(&nested_flowchart(10_000));
+        assert_eq!(db.subgraphs().count(), 10_000);
         drop(db);
     });
 }
@@ -871,4 +873,34 @@ fn a_subgraph_without_end_is_reported_and_keeps_its_members() {
             "Line 6: 'subgraph T': a subgraph needs 'end'"
         ]
     );
+}
+
+#[test]
+fn node_ids_that_start_with_a_keyword_are_nodes() {
+    use figurehead::core::Diagnostics;
+    use figurehead::plugins::Orchestrator;
+    let input = "flowchart LR\n  endpoint --> B\n  subgraph S\n    end_x --> ending\n  end   \n  %% a comment\n  accTitleNode --> directionX\n  subgraphs --> C\n";
+    let mut diagnostics = Diagnostics::default();
+    let output = Orchestrator::with_all_plugins()
+        .process_with(input, &mut diagnostics)
+        .unwrap();
+    assert!(diagnostics.items().is_empty(), "{:?}", diagnostics.items());
+    for id in [
+        "endpoint",
+        "end_x",
+        "ending",
+        "accTitleNode",
+        "directionX",
+        "subgraphs",
+    ] {
+        assert!(output.contains(id), "{id}:\n{output}");
+    }
+    let db = parse(input);
+    assert_eq!(db.subgraphs().count(), 1);
+}
+
+#[test]
+fn a_node_id_that_starts_with_acc_descr_does_not_open_a_block() {
+    let db = parse("flowchart LR\n  accDescrX --> B{x\n  C --> D\n");
+    assert!(db.get_node("C").is_some());
 }

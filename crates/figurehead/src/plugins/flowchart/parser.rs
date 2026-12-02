@@ -213,10 +213,10 @@ fn extract_statements(input: &str) -> Vec<(usize, String)> {
             }
             continue;
         }
-        if (trimmed.starts_with("accDescr") || trimmed.starts_with("accTitle"))
-            && trimmed.contains('{')
-            && !trimmed.contains('}')
-        {
+        let block = trimmed
+            .strip_prefix("accDescr")
+            .is_some_and(|rest| rest.trim_start().starts_with('{'));
+        if block && !trimmed.contains('}') {
             in_acc_block = true;
             continue;
         }
