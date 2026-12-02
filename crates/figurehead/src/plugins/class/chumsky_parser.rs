@@ -293,8 +293,23 @@ impl ChumskyClassParser {
             .to_slice()
             .map(|s: &str| s.to_string());
 
+        // The generic part reads to the last `~` of the name, so that
+        // `Box~List~T~~` gives `List~T~` (an extension of Mermaid, see
+        // decision D8). A `~` is inside the part if a word character, a
+        // comma or another `~` follows it. Thus `A~T~ --> B~U~` stays two names.
+        let inner_tilde = just('~').then(
+            any()
+                .filter(|c: &char| c.is_alphanumeric() || matches!(c, '_' | ',' | '~'))
+                .rewind(),
+        );
         let generic = just('~')
-            .ignore_then(none_of("~\n\r").repeated().to_slice())
+            .ignore_then(
+                none_of("~\n\r")
+                    .ignored()
+                    .or(inner_tilde.ignored())
+                    .repeated()
+                    .to_slice(),
+            )
             .then_ignore(just('~'))
             .map(|s: &str| s.to_string());
 

@@ -611,3 +611,36 @@ fn test_vertical_edge_lands_on_target_class() {
         output
     );
 }
+
+// =============================================================================
+// Nested generics in a class name (an extension; decision D8)
+// =============================================================================
+
+#[test]
+fn test_nested_generic_in_a_class_name() {
+    let output = render("classDiagram\nclass Box~List~T~~\nBox~List~T~~ <|-- Crate\n").unwrap();
+    assert!(output.contains("Box<List<T>>"), "{output}");
+    assert!(output.contains("Crate"), "{output}");
+    assert!(!output.contains('~'), "{output}");
+}
+
+#[test]
+fn test_simple_generics_in_a_class_name_do_not_change() {
+    for (input, label) in [
+        ("classDiagram\nclass Box~T~\n", "Box<T>"),
+        ("classDiagram\nclass Box~List<T>~\n", "Box<List<T>>"),
+        (
+            "classDiagram\nclass Map~K, V~\nMap~K, V~ --> Other~U~\n",
+            "Map<K, V>",
+        ),
+    ] {
+        let output = render(input).unwrap();
+        assert!(output.contains(label), "{input}\n{output}");
+    }
+}
+
+#[test]
+fn test_deeper_nested_generic_in_a_class_name() {
+    let output = render("classDiagram\nclass Box~List~Map~K~~~\n").unwrap();
+    assert!(output.contains("Box<List<Map<K>>>"), "{output}");
+}

@@ -87,6 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line is a text row without its indentation. A quoted `click` tooltip can
   also continue on more lines. A quote without a closing quote ends at the
   line end, as before (a 0.5.0 known limit).
+- Class: a class name can have nested generics, for example
+  `class Box~List~T~~`, which shows `Box<List<T>>`. This is an extension:
+  the Mermaid grammar has no rule for it (a 0.5.0 known limit).
 
 ## [0.5.0] - 2026-12-02
 
