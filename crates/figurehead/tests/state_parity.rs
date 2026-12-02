@@ -561,3 +561,16 @@ fn ascii_mode_output_is_pure_ascii() {
     );
     assert!(output.contains("(*)"));
 }
+
+#[test]
+fn a_duplicate_transition_draws_one_straight_line() {
+    for (wrap, close) in [("", ""), ("state C {\n", "}\n")] {
+        let once = render(&format!("stateDiagram-v2\n{wrap}A --> B\n{close}"));
+        let twice = render(&format!("stateDiagram-v2\n{wrap}A --> B\nA --> B\n{close}"));
+        assert_eq!(twice, once);
+    }
+    // Two splits that end at one state: the merge has no transition left
+    let output =
+        render("stateDiagram-v2\n[*] --> A\n[*] --> B\nA --> C\nA --> D\nB --> C\nB --> D\n");
+    assert_eq!(output.matches('▼').count(), 4, "{output}");
+}

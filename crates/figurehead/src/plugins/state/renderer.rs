@@ -1468,8 +1468,9 @@ impl StateRenderer {
             let Some(transitions) = by_source.remove(&trans.from_id) else {
                 continue;
             };
-            if transitions.len() > 1 {
-                let first = transitions[0];
+            // Copies of one transition are not a split.
+            let first = transitions[0];
+            if transitions.iter().any(|t| t.to_id != first.to_id) {
                 let targets: Vec<(usize, usize, Option<&str>)> = transitions
                     .iter()
                     .map(|t| (t.to_x, t.to_y.saturating_sub(1), t.label.as_deref()))
@@ -1492,7 +1493,7 @@ impl StateRenderer {
                     .iter()
                     .filter(|t| !drawn.contains(&(t.from_id.as_str(), t.to_id.as_str())))
                     .collect();
-                if undrawn.len() > 1 {
+                if undrawn.iter().any(|t| t.from_id != undrawn[0].from_id) {
                     let first = undrawn[0];
                     let sources: Vec<(usize, usize)> =
                         undrawn.iter().map(|t| (t.from_x, t.from_y)).collect();

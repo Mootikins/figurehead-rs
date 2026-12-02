@@ -95,6 +95,9 @@ examples from the official mermaid syntax docs render successfully.
 - A kanban `@{ ... }` block can continue on more lines. A line end separates
   two keys, as a comma does. Before, each line of the block became a card or
   a column.
+- A state transition that the diagram gives two times draws one straight
+  line. Before, the renderer drew it as a split or a merge with a broken
+  corner.
 - A byte order mark at the start of the input has no effect. Before, it could
   stop the detection of some types, such as pie, and a flowchart ignored `LR`.
 - All parsers read frontmatter, directives and comment lines with the same
