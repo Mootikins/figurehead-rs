@@ -526,7 +526,10 @@ impl StateParser {
             // Concurrency divider outside a composite state has no meaning;
             // consume without corrupting surrounding statements
             if line == "--" {
-                warn!("Concurrency divider '--' outside a composite state; ignored");
+                warn!(
+                    skipped = true,
+                    "Concurrency divider '--' outside a composite state; ignored"
+                );
                 continue;
             }
 
@@ -620,7 +623,7 @@ impl StateParser {
                         continue;
                     }
                     Err(e) => {
-                        warn!(line = %line, error = %e, "Skipping unparseable note statement");
+                        warn!(skipped = true, line = %line, error = %e, "Skipping unparseable note statement");
                         continue;
                     }
                 }
@@ -628,7 +631,10 @@ impl StateParser {
 
             // Stray closing brace (unbalanced input): skip gracefully
             if line == "}" {
-                warn!("Stray '}}' outside composite state block; skipping");
+                warn!(
+                    skipped = true,
+                    "Stray '}}' outside composite state block; skipping"
+                );
                 continue;
             }
 
@@ -641,7 +647,7 @@ impl StateParser {
                     applied += 1;
                 }
                 Err(e) => {
-                    warn!(line = %line, error = %e, "Skipping unparseable line");
+                    warn!(skipped = true, line = %line, error = %e, "Skipping unparseable line");
                     continue;
                 }
             }

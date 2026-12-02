@@ -465,7 +465,11 @@ fn parse_block_arrow(sc: &mut Scanner) -> Result<(String, Vec<ArrowDir>)> {
         }
         match ArrowDir::parse(word) {
             Some(d) => dirs.push(d),
-            None => warn!(direction = word, "Ignoring unknown block arrow direction"),
+            None => warn!(
+                skipped = true,
+                direction = word,
+                "Ignoring unknown block arrow direction"
+            ),
         }
     }
     if dirs.is_empty() {
@@ -640,7 +644,7 @@ fn build_diagram(toks: Vec<Tok>) -> Result<BlockDiagram> {
                 if stack.len() > 1 {
                     stack.pop();
                 } else {
-                    warn!("Ignoring 'end' with no open block");
+                    warn!(skipped = true, "Ignoring 'end' with no open block");
                 }
                 i += 1;
             }
@@ -713,7 +717,7 @@ fn build_diagram(toks: Vec<Tok>) -> Result<BlockDiagram> {
                 }
             }
             Tok::Size(n) => {
-                warn!(span = n, "Ignoring stray column span");
+                warn!(skipped = true, span = n, "Ignoring stray column span");
                 i += 1;
             }
             Tok::Edge { .. } => {

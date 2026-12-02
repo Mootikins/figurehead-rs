@@ -252,13 +252,17 @@ impl GitGraphSyntaxParser {
                 Some("type") => match attribute_type(&attr.value) {
                     Some(value) => commit_type = Some(value),
                     None => {
-                        warn!(commit_type = %attr.value.to_uppercase(), "Unknown commit type; using NORMAL")
+                        warn!(skipped = true, commit_type = %attr.value.to_uppercase(), "Unknown commit type; using NORMAL")
                     }
                 },
                 Some("tag") => tags.push(attr.value),
                 Some("msg") | None => message = Some(attr.value),
                 Some(other) => {
-                    warn!(attribute = other, "Ignoring unknown commit attribute")
+                    warn!(
+                        skipped = true,
+                        attribute = other,
+                        "Ignoring unknown commit attribute"
+                    )
                 }
             }
         }
@@ -283,7 +287,7 @@ impl GitGraphSyntaxParser {
                     trace!(branch = %name, order = %attr.value, "Branch order attribute");
                     order = attr.value.parse::<f64>().ok();
                 }
-                _ => warn!(?attr, "Ignoring unknown branch attribute"),
+                _ => warn!(skipped = true, ?attr, "Ignoring unknown branch attribute"),
             }
         }
         if state.branches.contains_key(&name) {
@@ -328,11 +332,11 @@ impl GitGraphSyntaxParser {
                 Some("type") => match attribute_type(&attr.value) {
                     Some(value) => override_type = Some(value),
                     None => {
-                        warn!(merge_type = %attr.value.to_uppercase(), "Unknown merge type; using MERGE")
+                        warn!(skipped = true, merge_type = %attr.value.to_uppercase(), "Unknown merge type; using MERGE")
                     }
                 },
                 Some("tag") => tags.push(attr.value),
-                _ => warn!(?attr, "Ignoring unknown merge attribute"),
+                _ => warn!(skipped = true, ?attr, "Ignoring unknown merge attribute"),
             }
         }
 
@@ -396,7 +400,11 @@ impl GitGraphSyntaxParser {
                 Some("id") => source_id = Some(attr.value),
                 Some("parent") => parent = Some(attr.value),
                 Some("tag") => tags.push(attr.value),
-                _ => warn!(?attr, "Ignoring unknown cherry-pick attribute"),
+                _ => warn!(
+                    skipped = true,
+                    ?attr,
+                    "Ignoring unknown cherry-pick attribute"
+                ),
             }
         }
 

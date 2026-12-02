@@ -315,7 +315,7 @@ impl KanbanParser {
                     cards: Vec::new(),
                 });
                 if !node.metadata.is_empty() {
-                    warn!("Metadata on a kanban column is ignored");
+                    warn!(skipped = true, "Metadata on a kanban column is ignored");
                 }
             } else {
                 let mut card = KanbanCard {

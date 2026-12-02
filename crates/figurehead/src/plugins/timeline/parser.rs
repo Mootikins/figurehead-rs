@@ -164,7 +164,10 @@ impl TimelineParser {
                         period.events.extend(events);
                     }
                     None => {
-                        warn!("Continuation line with no preceding period; ignoring");
+                        warn!(
+                            skipped = true,
+                            "Continuation line with no preceding period; ignoring"
+                        );
                     }
                 }
                 continue;

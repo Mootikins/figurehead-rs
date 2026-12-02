@@ -420,7 +420,7 @@ impl SequenceParser {
                         database.add_item(SequenceItem::Create(id));
                     }
                 } else {
-                    warn!(statement = %line, "Malformed participant declaration");
+                    warn!(skipped = true, statement = %line, "Malformed participant declaration");
                 }
                 return Ok(());
             }
@@ -438,7 +438,7 @@ impl SequenceParser {
             if let Some(note) = Self::parse_note(rest) {
                 database.add_note(note)?;
             } else {
-                warn!(statement = %line, "Malformed note statement");
+                warn!(skipped = true, statement = %line, "Malformed note statement");
             }
             return Ok(());
         }
@@ -514,7 +514,7 @@ impl SequenceParser {
             match state.stack.pop() {
                 Some(Context::Block) => database.add_item(SequenceItem::BlockEnd),
                 Some(Context::Box) => {}
-                None => warn!("'end' without matching block or box"),
+                None => warn!(skipped = true, "'end' without matching block or box"),
             }
             return Ok(());
         }

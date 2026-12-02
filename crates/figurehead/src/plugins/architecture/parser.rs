@@ -49,7 +49,7 @@ impl ArchParser {
                     statements.push(stmt);
                 }
                 Err(err) => {
-                    warn!(chunk = %chunk, error = %err, "skipping unparseable architecture statement");
+                    warn!(skipped = true, chunk = %chunk, error = %err, "skipping unparseable architecture statement");
                     failed.push(chunk.clone());
                 }
             }

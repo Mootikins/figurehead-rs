@@ -112,7 +112,7 @@ impl ChumskyClassParser {
                 Ok(Statement::Ignored) => {}
                 Ok(st) => statements.push(st),
                 Err(e) => {
-                    warn!(statement = %text, error = %e, "Skipping unparseable class diagram statement");
+                    warn!(skipped = true, statement = %text, error = %e, "Skipping unparseable class diagram statement");
                 }
             }
         }
@@ -473,7 +473,7 @@ impl ChumskyClassParser {
                 Ok(Statement::Ignored) => {}
                 Ok(st) => statements.push(st),
                 Err(e) => {
-                    warn!(statement = %inner, error = %e, "Skipping unparseable namespace statement");
+                    warn!(skipped = true, statement = %inner, error = %e, "Skipping unparseable namespace statement");
                 }
             }
         }

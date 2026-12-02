@@ -76,7 +76,7 @@ fn build_database(statements: Vec<Statement>) -> ArchDatabase {
     for svc in db.services() {
         if let Some(parent) = &svc.parent {
             if db.group(parent).is_none() {
-                warn!(service = %svc.id, parent = %parent, "service references unknown group");
+                warn!(skipped = true, service = %svc.id, parent = %parent, "service references unknown group");
             }
         }
     }

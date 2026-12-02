@@ -142,7 +142,7 @@ impl C4Renderer {
     ) {
         let (Some(&a), Some(&b)) = (rects.get(rel.from.as_str()), rects.get(rel.to.as_str()))
         else {
-            warn!(from = %rel.from, to = %rel.to, "relationship endpoint not found");
+            warn!(skipped = true, from = %rel.from, to = %rel.to, "relationship endpoint not found");
             return;
         };
         if a.contains(&b) || b.contains(&a) {

@@ -15,19 +15,14 @@ use figurehead::plugins::state::{StateDatabase, StateParser};
 use figurehead::plugins::{default_pipelines, Orchestrator};
 use figurehead::{prepend_title, preprocess, CharacterSet, DiamondStyle, RenderConfig};
 
-/// Collects the WARN and ERROR events of the parsers. It ignores layout and
-/// renderer events, because these do not show a bad input statement.
+/// Collects the events that have the field `skipped`. A plugin sets this field
+/// when it drops or ignores a part of the input text.
 #[derive(Default)]
 struct WarnCollector(std::sync::Mutex<Vec<String>>);
 
 impl tracing::Subscriber for WarnCollector {
     fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        let target = metadata.target();
-        metadata.is_event()
-            && *metadata.level() <= tracing::Level::WARN
-            && target.starts_with("figurehead")
-            && !target.ends_with("::layout")
-            && !target.ends_with("::renderer")
+        metadata.is_event() && metadata.fields().field("skipped").is_some()
     }
 
     fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
@@ -45,6 +40,7 @@ impl tracing::Subscriber for WarnCollector {
                 use std::fmt::Write;
                 let _ = match field.name() {
                     "message" => write!(self.0, "{value:?}"),
+                    "skipped" => Ok(()),
                     name => write!(self.0, " {name}={value:?}"),
                 };
             }
@@ -486,7 +482,7 @@ impl FigureheadApp {
                     eprintln!("Detected diagram type: {}", diagram_type);
                 }
 
-                // A parser logs a WARN event when it skips a statement.
+                // A plugin marks the events that drop input with the field `skipped`.
                 let collector = std::sync::Arc::new(WarnCollector::default());
                 let result = tracing::subscriber::with_default(collector.clone(), || {
                     self.orchestrator.process(&content)

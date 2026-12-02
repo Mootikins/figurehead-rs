@@ -81,7 +81,7 @@ impl C4Parser {
                 if let Some(after) = rest.strip_prefix('{') {
                     match pending.take() {
                         Some(b) => stack.push(b),
-                        None => warn!(line = line_no, "stray '{{' in c4 diagram"),
+                        None => warn!(skipped = true, line = line_no, "stray '{{' in c4 diagram"),
                     }
                     rest = after.trim_start();
                 } else if let Some(after) = rest.strip_prefix('}') {
@@ -115,7 +115,7 @@ impl C4Parser {
                 Ok(Statement::Rel(rel)) => diagram.rels.push(rel),
                 Ok(Statement::Ignored) => {}
                 Err(err) => {
-                    warn!(line = line_no, statement = %rest, error = %err,
+                    warn!(skipped = true, line = line_no, statement = %rest, error = %err,
                         "skipping unparseable c4 statement");
                 }
             }
@@ -173,7 +173,7 @@ fn close_boundary(stack: &mut Vec<C4Boundary>) {
         let done = stack.pop().expect("len checked");
         attach(stack, C4Item::Boundary(done));
     } else {
-        warn!("stray '}}' in c4 diagram");
+        warn!(skipped = true, "stray '}}' in c4 diagram");
     }
 }
 

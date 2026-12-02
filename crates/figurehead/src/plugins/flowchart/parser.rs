@@ -97,7 +97,7 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
                 }
                 Err(e) => {
                     let warning = format!("Skipped invalid statement '{}': {}", statement_text, e);
-                    warn!(error = %e, statement = %statement_text, "Failed to parse statement");
+                    warn!(skipped = true, error = %e, statement = %statement_text, "Failed to parse statement");
                     add_warning(warning);
                     skipped_statements.push(statement_text);
                 }

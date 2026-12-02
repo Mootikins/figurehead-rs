@@ -105,7 +105,7 @@ impl ClassParser {
                 }
                 Statement::Direction(dir) => match ClassDirection::parse(&dir) {
                     Some(direction) => database.set_direction(direction),
-                    None => warn!(direction = %dir, "Ignoring unknown direction"),
+                    None => warn!(skipped = true, direction = %dir, "Ignoring unknown direction"),
                 },
                 Statement::Namespace { name, statements } => {
                     database.ensure_namespace(&name);

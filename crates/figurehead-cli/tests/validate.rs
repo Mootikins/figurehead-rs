@@ -45,3 +45,16 @@ fn convert_still_skips_a_bad_statement() {
     let output = run("convert", BAD, &["--color", "never"]);
     assert!(output.status.success());
 }
+
+#[test]
+fn validate_accepts_a_warning_about_input_that_mermaid_accepts() {
+    // gitgraph.md example 14 in the Mermaid docs has the commit ID "Boston" two times.
+    let boston = "gitGraph\n  commit id:\"Boston\"\n  branch b\n  commit id:\"X\"\n  checkout main\n  merge b\n  commit id:\"Boston\"\n";
+    let duplicate_pie_label = "pie\n  \"A\" : 1\n  \"A\" : 2\n  \"B\" : 3\n";
+    let gitgraph_td = "gitGraph TD:\n  commit\n  commit\n";
+    for input in [boston, duplicate_pie_label, gitgraph_td] {
+        let output = run("validate", input, &[]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{input}\n{stdout}");
+    }
+}

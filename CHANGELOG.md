@@ -82,8 +82,11 @@ examples from the official mermaid syntax docs render successfully.
   `tracing-subscriber` 0.2.25, which has a known vulnerability. The browser
   console shows only WARN and ERROR events, and the editor makes no
   performance marks.
-- `figurehead validate` fails if a parser skips a statement. It shows the
-  warnings of the parser. `convert` continues to skip a bad statement. The
+- `figurehead validate` fails if a parser drops or ignores a part of the
+  input, for example a bad statement, an unknown attribute or a stray `end`.
+  It shows the warnings of the parser. A warning about input that Mermaid
+  accepts, for example a duplicate commit ID, does not make it fail. Each
+  log warning about dropped input has the new field `skipped=true`. `convert` continues to skip a bad statement. The
   sequence, gitGraph, timeline, journey, kanban and info parsers do not report
   a skipped line, thus `validate` cannot find it in these types.
 - Large diagrams render faster. The output does not change. Examples with the

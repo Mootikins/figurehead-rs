@@ -287,7 +287,7 @@ impl BlockRenderer {
             layout.rect_by_id.get(&edge.from),
             layout.rect_by_id.get(&edge.to),
         ) else {
-            warn!(from = %edge.from, to = %edge.to, "Skipping edge with unknown endpoint");
+            warn!(skipped = true, from = %edge.from, to = %edge.to, "Skipping edge with unknown endpoint");
             return;
         };
         let lines = LineChars::new(self.style);

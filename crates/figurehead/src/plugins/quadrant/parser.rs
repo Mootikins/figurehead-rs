@@ -147,7 +147,10 @@ impl QuadrantParser {
                 Ok(())
             }
             Err(errors) => {
-                warn!(line, "Unrecognized quadrant chart statement");
+                warn!(
+                    skipped = true,
+                    line, "Unrecognized quadrant chart statement"
+                );
                 let detail = errors
                     .first()
                     .map(|e| e.to_string())

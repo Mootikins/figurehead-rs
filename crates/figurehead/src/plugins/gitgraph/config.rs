@@ -176,6 +176,7 @@ impl GitGraphConfig {
             }
             other => {
                 warn!(
+                    skipped = true,
                     orientation = other,
                     "Unknown gitGraph orientation; using default (LR)"
                 );
