@@ -130,8 +130,10 @@ pub(crate) struct Node {
     /// The innermost group that holds the node
     pub group: Option<GroupId>,
     pub ports: Sides<Span>,
-    /// A note: the core puts it on this side of the target node
-    pub beside: Option<(NodeId, Side)>,
+    /// A note: the core puts it on this side of its target. The target is
+    /// an [`End`], so that a note can stand beside a group, such as a
+    /// composite state
+    pub beside: Option<(End, Side)>,
 }
 
 /// How a group arranges its members
@@ -269,7 +271,7 @@ pub(crate) struct Layout {
 }
 
 /// The part of a graph that a [`Violation`] is about
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Item {
     Node(NodeId),
     Group(GroupId),
@@ -289,8 +291,9 @@ impl std::fmt::Display for Item {
 /// A broken rule of a layout.
 ///
 /// The fields are data, not text, so that a test can compare them. The
-/// plugin writes the `Display` text into its diagnostics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// plugin writes the `Display` text into its diagnostics. The order sorts
+/// by rule first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Violation {
     pub rule: Rule,
     pub item: Item,
