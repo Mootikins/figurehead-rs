@@ -7,241 +7,259 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The next version is 0.5.0, because the public API has breaking changes since
-0.4.3. For example, `RelationshipKind` is now a struct, and some public enums and
-structs have new variants or fields.
+## [0.5.0] - 2026-12-02
 
-### Added — Full Mermaid diagram-type coverage
+This version adds 18 diagram types and changes the public API. Figurehead
+now renders all 23 core Mermaid diagram types. ZenUML is not included,
+because it is an external Mermaid plugin.
 
-Figurehead now detects and renders **all 23 core mermaid diagram types**
-(zenuml excluded — it is an external mermaid plugin package). 370/389
-examples from the official mermaid syntax docs render successfully.
+### Breaking changes
 
-- **18 new diagram types**: pie, packet, info, timeline, kanban, mindmap,
-  quadrantChart, xychart, user-journey, er (entity-relationship),
-  requirementDiagram, gantt, block (block-beta), architecture
-  (architecture-beta), treemap, sankey, radar, C4 (all five variants:
-  Context/Container/Component/Dynamic/Deployment)
-- **`DiagramPipeline` registry**: each diagram type implements one trait
-  (`name`, `description`, `headers`, `confidence`, `process`) and is in
-  `plugins::default_pipelines()`. A new type does not change the orchestrator
-  or the CLI. `description`, `headers` and `confidence` have defaults.
-- **Central preprocessing** mirroring mermaid's `preprocessDiagram`:
-  YAML frontmatter (with `title:` rendered above output), `%%{init}%%`
-  directive extraction, `%%` comment stripping, CRLF normalization
-- **Flowchart parity**: quoted labels, stadium/double-circle/inverse-trapezoid
-  shapes, `@{ shape: ... }` metadata (~45 shape aliases), `&` multi-node
-  edges, mid-link text (`A-- text -->B`), extended-length links, bidirectional
-  and circle/cross arrowheads, kebab-case/digit-first node ids, unquoted and
-  multi-word subgraph titles, nested subgraph boxes, edges to/from subgraphs,
-  per-subgraph direction, `<br>` line breaks, bare node statements
-- **Sequence parity**: notes (left/right/over spanning), loop/alt/opt/par/
-  critical/break frames with nesting, activations, autonumber, self-messages,
-  create/destroy participant lifecycle, box grouping, `-x`/`<<->>` arrows,
-  `--style` respected
-- **Class parity**: generics `~T~`, `<<annotations>>`, cardinality labels,
-  colon member statements, reversed relations, notes, namespaces, backtick
-  names, duplicate-class merging
-- **State parity**: composite/nested states, `<<choice>>`/`<<fork>>`/`<<join>>`,
-  side-attached note boxes, direction LR/RL/BT honored, concurrency regions
-  (`--`), classDef/class statements
-- **GitGraph parity**: true branch-lane topology rendering (per-branch lanes,
-  fork/merge elbows, `order:`/`mainBranchOrder`), commit types
-  (NORMAL/REVERSE/HIGHLIGHT), tags, cherry-pick, merge attributes,
-  LR/TB/BT orientations, frontmatter config, mermaid error semantics
+- The core API that the product did not use is removed: the `Diagram` trait
+  and its implementations (`FlowchartDiagram`, `GitGraphDiagram`,
+  `SequenceDiagram`, `StateDiagram`), `EdgeRouter`, the core `EdgeChars`,
+  `DiagramError`, `SyntaxParser`, `SyntaxNode` and `SyntaxMetadata`. To add a
+  diagram type, implement `DiagramPipeline`.
+- These trait methods are removed: `Parser::version`, `Parser::can_parse`,
+  `Renderer::version`, `Renderer::format`, `LayoutAlgorithm::version`,
+  `Detector::diagram_type` and `Detector::patterns`.
+- `figurehead::plugins` does not re-export the items of each plugin module.
+  Use the module path, for example `figurehead::plugins::class::ClassParser`
+  or `figurehead::plugins::flowchart::take_warnings`. Some names, such as
+  `Relationship` and `PositionedEdge`, are now in more than one module.
+- The fields of `AsciiCanvas` are private. Use `width()`, `height()`,
+  `get_char` and `set_char`. `set_char` does not draw a character that has no
+  width.
+- `StateDatabase::composites` gives a slice of IDs and databases in
+  declaration order, not a `HashMap`. To find one composite state, use
+  `composite`.
+- Class diagrams: `RelationshipKind` is a struct, not an enum. It gives the
+  line style and the end marker at each end. `ClassRenderer` has a field, so
+  use `ClassRenderer::new`.
+- gitGraph: `GitGraphDatabase::push_commit` takes a `CommitType`, not a
+  string. `CommitType::from_metadata` is removed. `GitGraphSyntaxParser` is
+  private.
+- Some public structs have new public fields, for example
+  `SequenceLayoutResult`, `ClassLayoutResult`, `StateLayoutResult`, the
+  flowchart `Subgraph` and the class `Member`. A struct literal of these types
+  does not compile now.
+- `NodeShape` has the new variants `Stadium`, `DoubleCircle`,
+  `ParallelogramAlt` and `TrapezoidAlt`. `EdgeType` has the new variants
+  `BiArrow`, `BiDottedArrow`, `BiThickArrow`, `BiOpenArrow` and
+  `BiCrossArrow`. A `match` without a wildcard arm does not compile now.
+- The `flowchart`, `sequence` and `class` features of the `figurehead` crate
+  are removed. They controlled no code. All diagram types are always
+  available.
+- The WASM build does not use `tracing-wasm`. That crate brought in
+  `tracing-subscriber` 0.2.25, which has a known vulnerability. The browser
+  console shows only WARN and ERROR events. The web editor makes no
+  performance marks.
 
 ### Added
-- **WebAssembly Support**: Full WASM compatibility with browser-friendly APIs
-  - WASM module with `render_flowchart()` and `render_flowchart_with_style()` functions
-  - `parse_flowchart()` function to inspect diagram structure without rendering
-  - **Interactive Editor** (`index.html`): Full-featured editor with examples and controls
-  - Rust-based HTTP server for serving web examples
-  - Justfile commands: `just wasm-build`, `just web-server`, `just web`
-  - Conditional compilation for WASM logging (WARN and ERROR events go to the browser console)
-  - Comprehensive documentation
-  - A CI job that checks the WASM build
-- **Structured Logging**: Comprehensive logging infrastructure using the `tracing` crate
-  - Configurable log levels (trace, debug, info, warn, error)
-  - Multiple log formats (compact, pretty, json)
-  - CLI flags `--log-level` and `--log-format` for controlling logging
-  - Environment variable support (`FIGUREHEAD_LOG_LEVEL`, `FIGUREHEAD_LOG_FORMAT`)
-  - Detailed tracing spans and events throughout the processing pipeline:
-    - Detection: Diagram type detection with confidence scores
-    - Parsing: Parsing stages, node/edge counts, error tracking
-    - Layout: Layer assignment, positioning, edge routing, canvas dimensions
-    - Rendering: Canvas creation, node/edge drawing, output metrics
-  - Performance tracking: Automatic duration measurement for parse, layout, and render operations
-  - Structured fields: Rich metadata in log events (node_id, edge_type, shape_type, etc.)
-  - Component filtering: Ability to filter logs by specific components using RUST_LOG syntax
 
-### Changed
+- 18 diagram types: pie, packet, info, timeline, kanban, mindmap,
+  quadrantChart, xychart, user journey, ER, requirementDiagram, gantt, block,
+  architecture, treemap, sankey, radar and C4. C4 supports the Context,
+  Container, Component, Dynamic and Deployment variants.
+- The `DiagramPipeline` trait and `plugins::default_pipelines()`. Each
+  diagram type implements one trait (`name`, `description`, `headers`,
+  `confidence`, `process`). A new type does not change the orchestrator or
+  the CLI.
+- One preprocess stage, as in Mermaid: YAML frontmatter, `%%{init}%%`
+  directives, `%%` comments and CRLF line ends. Figurehead shows the
+  frontmatter title above the diagram for all types.
+- Flowchart: quoted labels, more shapes, `@{ shape: ... }` metadata with
+  about 45 shape names, `&` between nodes, text in a link (`A-- text -->B`),
+  longer links, links with two arrowheads, circle and cross arrowheads, node
+  IDs with hyphens or a first digit, subgraph titles with more words, nested
+  subgraphs, edges to and from subgraphs, a direction for each subgraph,
+  `<br>` line breaks and nodes without edges.
+- Sequence: notes, `loop`, `alt`, `opt`, `par`, `critical` and `break`
+  frames (also nested), activations, `autonumber`, messages to self,
+  `create` and `destroy`, `box` groups, and the `-x` and `<<->>` arrows.
+- Class: generics (`~T~`), annotations (`<<interface>>`), cardinality labels,
+  member statements with a colon, reversed relations, notes, namespaces,
+  names in backticks, and classes that the diagram declares more than one
+  time.
+- State: composite and nested states, `<<choice>>`, `<<fork>>` and
+  `<<join>>`, notes beside a state, the directions LR, RL and BT, concurrency
+  regions (`--`), and `classDef` and `class` statements. The CLI colors
+  state diagrams.
+- gitGraph: one lane for each branch, with fork and merge lines, `order:` and
+  `mainBranchOrder`, the commit types NORMAL, REVERSE and HIGHLIGHT, tags,
+  `cherry-pick`, merge attributes, the LR, TB and BT orientations, and
+  options in frontmatter.
 - A packet diagram shows a legend below the diagram when a box cuts a label.
   The legend gives the bit range and the full text of each such label, for
   example `110: SYN`.
-- The WASM build does not use `tracing-wasm` now. That crate brought in
-  `tracing-subscriber` 0.2.25, which has a known vulnerability. The browser
-  console shows only WARN and ERROR events, and the editor makes no
-  performance marks.
-- `figurehead validate` fails if a plugin drops or ignores a part of the
+- Gantt and packet give an error for input that is too large: a task that
+  ends too late, a task with excludes that is longer than 100 years, or a
+  packet with more than 320,000 bits.
+- The functions `core::escape_controls` and `core::is_mark`.
+- The `samples/` folder has one diagram for each type. Snapshot tests cover
+  all types in the ASCII and compact styles.
+- A CI job checks the WASM build. CI fails on a clippy warning.
+
+### Changed
+
+- `figurehead validate` fails if a parser drops or ignores a part of the
   input, for example a bad statement, an unknown attribute or a stray `end`.
   It shows the warnings about the dropped input. A warning about input that
   Mermaid accepts, for example a duplicate commit ID, does not make it fail.
-  `convert` continues to skip a bad statement. The user's log output does
-  not change during `validate`. `validate` prints each error one time, on
-  stdout, not again on stderr.
-- Each WARN log line about dropped input now has the field `skipped=true`.
-- Known limit: `validate` cannot find a dropped line in sequence, gitGraph,
-  timeline, journey, kanban and info diagrams.
-- Large diagrams render faster. The output does not change. Examples with the
-  release build: a chain of 2000 classes takes 0.20 s (was 3.4 s), a C4
-  diagram with 2000 relations takes 0.64 s (was 12.7 s), 500 nested composite
-  states take 0.5 s (was 3.8 to 5.6 s), and 2000 nested subgraphs take 0.4 s
-  (was 7.4 s). Sankey diagrams and long state chains are also faster. Many
-  copies of one state transition do not use gigabytes of memory now.
-- `PreprocessResult::text` keeps one blank line for each line that `preprocess`
-  removes, and it keeps the blank lines at the start. Thus the line numbers in
-  error messages agree with the input.
-- Frontmatter delimiters can have indentation. If there is no closing `---`,
-  a `...` line closes the block. The block can follow a byte order mark.
-  Figurehead now shows the title of such a block for all diagram types.
-- A flowchart Markdown string ("`...`") can continue on more lines, as in
-  Mermaid. Each line of the string is a line of the label. Figurehead removes
-  the indentation and the blank lines in a Markdown string.
-- A kanban `@{ ... }` block can continue on more lines. A line end separates
-  two keys, as a comma does. A line with more indentation, or a line that
-  starts with `}`, continues the block. Before, each line of the block became
-  a card or a column. An `@{` in a label is text, not a block.
-- A state transition that the diagram gives two times draws one straight
-  line. Before, the renderer drew it as a split or a merge with a broken
-  corner.
-  Known limit: if the copies have different labels, only the last label shows.
-- Known limit: for a repeated gitGraph commit ID, Figurehead warns as Mermaid
-  does, but it draws the commit at another place than Mermaid.
-- A byte order mark at the start of the input has no effect. Before, it could
-  stop the detection of some types, such as pie, and a flowchart ignored `LR`.
-- All parsers read frontmatter, directives and comment lines with the same
-  rules, also when you call them directly with raw text.
-- Timeline does not accept a `#` comment line before frontmatter.
-- If frontmatter has no end delimiter, sequence and class parse the text that
-  follows it. Before, they drew nothing.
-- Frontmatter keys can all have the same indentation, and a space can come
-  before the colon (`title : Text`).
-- In pie, packet, treemap, block and C4 diagrams, only `accDescr {` opens a
-  block that the parser skips. It can have any letter case. An `accTitle {` or
-  `accDescription {` block is not skipped.
-- gitGraph, like the other types, removes each `%%{ ... }%%` directive from the
-  text, also in a commit id or message. It reads the options from all
-  directives, also those on more than one line or after the header.
-- gitGraph reads frontmatter like Mermaid. Options must be in `config:`, and
-  the title must be a top-level `title:` key with a space after the colon.
-- `<br>`, `<br/>` and `<br />` are line breaks in any letter case, and with any
-  whitespace before the slash, as in Mermaid. This applies to flowchart,
-  sequence, class, mindmap, timeline, block and C4 text. Flowchart, mindmap and
-  timeline do not accept other forms, such as `<br/ >`. Timeline keeps text
-  such as `<broken>`.
-- Flowchart, sequence and block decode the same entity names and numbers,
-  including `#x23;`. Block also decodes the `#...;` form. It decodes an entity
-  one time, so `&amp;lt;` becomes `&lt;`. A decoded line break in a block label
-  becomes a space. Sequence decodes only the `#...;`
-  form, as in Mermaid.
-- State notes, quadrant charts and C4 diagrams measure text by the number of
-  cells that the canvas uses. Thus wide characters, joined emoji and Arabic
-  text do not move or cover the borders of state notes at the top level, the
-  quadrant frame, or C4 boxes.
-- Flowchart subgraph titles show wide characters, and long titles do not cover
-  the corners. A `<br>` in a title becomes a space.
-- Text keeps its marks: Thai and Hindi vowel signs, accents, joined emoji and
-  flags stay complete. A cut or an overwrite keeps or removes a character with
-  all its marks. A mark without a base, also a vowel sign that has a width,
-  gets a no-break space as its base.
-- Layout, drawing and cuts use one width rule: the sum of the character widths
-  (`wcwidth`). Terminals that show a joined emoji in 2 cells, or a VS16 emoji
-  such as ❤️ in 2 cells, can show the border after it in a different column.
-- In all diagram types, a tab in a title or label is one space. Other control
-  characters, line separators (U+2028, U+2029), and format characters such as
-  direction controls, are not drawn. The library error messages can still
-  contain them. The CLI shows each of them in an error message as an escape,
-  such as `\u{1b}`. The new function `core::escape_controls` does this.
-- The compact and pretty log formats show these characters as escapes. The
-  pretty format has no colors now. The JSON format escapes only the control
-  characters, and keeps direction controls. tracing-subscriber 0.3.22 escapes
-  only the message field. In WASM, the logs go to the browser console.
-- Composite states keep the wide text of their titles, labels and notes. Before,
-  each wide character could erase the one before it.
-- Flowchart shapes center labels that are not ASCII by cells, not by bytes.
-  A trapezoid with such a label does not cause a crash.
-- In a sequence diagram, if the last section of a block is empty, its label is
-  not drawn. Before, the end of a label wider than the block could show after
-  the bottom border.
-- XY charts place and cut category names and center titles by display width.
+  `validate` prints its result and each error one time, on stdout. Log lines
+  go to stderr, and `validate` does not change them.
+- `convert` continues to skip a bad statement. Each WARN log line about
+  dropped input has the field `skipped=true`.
+- The orchestrator selects a type from the header keyword first. Words in
+  labels, such as `pie` in `copied`, do not change the type now. gitGraph
+  needs the `gitGraph` header, as in Mermaid. `figurehead types` lists all 23
+  types.
 - `Orchestrator::all_plugins` and `with_all_plugins` detect all types.
   `flowchart` and `with_flowchart_plugins` detect flowcharts. A call to
-  `register_default_detectors` is not necessary after these constructors, but
-  it still works. A detector that you register for flowchart, gitgraph,
-  sequence, class or state still replaces the default detector. It also
-  replaces the `confidence` of a custom pipeline with that name.
-- If two detection results have the same confidence, a fixed order selects the
-  type. Before, the result could be different on each run. `get_detectors`
-  gives the names in alphabetical order.
+  `register_default_detectors` is not necessary after these constructors.
+  A detector that you register for flowchart, gitgraph, sequence, class or
+  state replaces the default detector, and also the `confidence` of a custom
+  pipeline with that name.
+- If two detection results have the same confidence, a fixed order selects
+  the type. `get_detectors` gives the names in alphabetical order.
 - If an orchestrator does not have the plugins for a type, each `process`
-  method gives the error `Unsupported diagram type: <name>`. Before, flowchart,
-  gitgraph, sequence, class and state had other messages, such as
-  `No flowchart parser available`.
+  method gives the error `Unsupported diagram type: <name>`.
+- `render_with_style` uses the same pipeline as `render`. Input without a
+  header gives an error.
+- The log options work before and after the subcommand. The default level is
+  `warn`. Native logs go to stderr.
 - One log span, `run_pipeline`, has a `diagram_type` field. It replaces the
-  process spans of each type, such as `process_flowchart` and `process_pie`,
-  and the spans `pipeline_parse` and `pipeline_render`. One event,
-  `Pipeline completed successfully`, replaces the last event of each type.
-- `figurehead convert --skip-detection` shows the frontmatter title.
-- Flowchart and state diagrams, and the colors of the CLI, do not change between
-  runs. Figurehead draws the edges of flowcharts, and the splits and merges of
-  state diagrams, in the order of the source text. If two composite states
-  declare the same state ID, the one whose block comes first gets the
-  transitions and the label. If they define the same class, the last one applies.
-- **Breaking:** `StateDatabase::composites` gives a slice of IDs and
-  databases in declaration order, not a `HashMap`. To find one composite
-  state, use `composite`.
-- **Breaking:** the `width`, `height` and `grid` fields of `AsciiCanvas` are
-  private. Use `width()`, `height()` and `get_char`. `set_char` does not draw a
-  character that has no width.
-- **Breaking:** the core API that the product did not use is removed:
-  `Diagram` and its implementations (`FlowchartDiagram`, `GitGraphDiagram`,
-  `SequenceDiagram`, `StateDiagram`), `EdgeRouter`, the core `EdgeChars`,
-  `DiagramError`, `SyntaxParser`, `SyntaxNode` and `SyntaxMetadata`. Also
-  removed are the trait methods `Parser::version`, `Parser::can_parse`,
-  `Renderer::version`, `Renderer::format`, `LayoutAlgorithm::version`,
-  `Detector::diagram_type`, `Detector::patterns` and
-  `CommitType::from_metadata`. `GitGraphSyntaxParser` is
-  private. To add a diagram type, implement `DiagramPipeline`.
-- A gitGraph tag that contains the character U+001F stays one tag. Before, the
-  parser divided it into two tags.
-- The CLI matches color labels only against the text of the diagram. Before, a
-  label such as `38` could match inside a color code and break it. A label does
-  not match inside a longer label that has a color. A label matches only if no
-  letter, digit or mark (`core::is_mark`) comes directly before or after it.
-  Thus `Star` does not color a part of `Starter`, and `e` does not color the
-  base of `é` that has a separate accent.
+  process span of each type and the spans `pipeline_parse` and
+  `pipeline_render`. One event, `Pipeline completed successfully`, replaces
+  the last event of each type.
+- The compact and pretty log formats show control characters as escapes. The
+  pretty format has no colors. The JSON format escapes only the control
+  characters.
+- Flowchart edges, state splits and merges, and the CLI colors do not change
+  between runs. Figurehead draws them in the order of the source text. If two
+  composite states declare the same state ID, the first block gets the
+  transitions and the label. If they define the same class, the last
+  definition applies.
 - `nodes`, `source_nodes` and `sink_nodes` of `GitGraphDatabase` give the
   commits in the order in which you add them.
-- The web editor server ignores the query string. Thus `/?diagram=...` opens
-  the editor with the diagram. Before, the server gave 404.
-- The web editor does not ask for app icons and `favicon.ico`, which do not
-  exist. The manifest has no icons now.
-- The release profile uses `lto = true` and `codegen-units = 1`. The WASM file
-  is 1.88 MB (was 2.13 MB), and release builds take more time.
-- **Breaking:** the `flowchart`, `sequence` and `class` features of the
-  `figurehead` crate are removed. They controlled no code. All diagram types
-  are always available.
-- The CLI does not depend on `serde`, `tracing-subscriber` or `text-to-png`,
-  and the library does not depend on `wasm-bindgen-test`. These crates were
-  not used.
-- `Cargo.lock` has new versions of `anyhow`, `libm`, `linux-raw-sys`, `rand`
-  and `rustix`.
-- The root `tests/wasm_integration.rs` is removed. Cargo never compiled it.
-- `ARCHITECTURE.md`, `COVERAGE_ANALYSIS.md`, `COVERAGE_SUMMARY.md` and `err.txt`
-  are removed, because they were out of date. `AGENTS.md` describes the
+- `PreprocessResult::text` keeps one blank line for each line that
+  `preprocess` removes. Thus the line numbers in errors agree with the input.
+- Frontmatter delimiters can have indentation. A `...` line closes a block
+  that has no closing `---`. Keys can all have the same indentation, and a
+  space can come before the colon (`title : Text`).
+- All parsers read frontmatter, directives and comments with the same rules,
+  also when you call them directly with raw text.
+- gitGraph removes each `%%{ ... }%%` directive from the text, as the other
+  types do. It reads options from all directives. Options in frontmatter must
+  be in `config:`, as in Mermaid.
+- `<br>`, `<br/>` and `<br />` are line breaks in any letter case. This
+  applies to flowchart, sequence, class, mindmap, timeline, block and C4.
+  Flowchart, mindmap and timeline do not accept other forms, such as
+  `<br/ >`.
+- Flowchart, sequence and block decode the same HTML entity names and
+  numbers. Each entity is decoded one time, so `&amp;lt;` becomes `&lt;`.
+  Sequence decodes only the `#...;` form, as in Mermaid.
+- Layout, drawing and cuts use one width rule: the sum of the character
+  widths (`wcwidth`). Text keeps its marks: Thai and Hindi vowel signs,
+  accents, joined emoji and flags stay complete.
+- A tab in a title or a label is one space. Figurehead does not draw other
+  control characters, line separators or format characters. The CLI shows
+  them in an error message as escapes, such as `\u{1b}`.
+- The CLI matches color labels only against the text of the diagram, and
+  only as whole words. Thus `Star` does not color a part of `Starter`.
+- Large diagrams render faster, and the output does not change. Examples with
+  the release build: a chain of 2000 classes takes 0.20 s (was 3.4 s), a C4
+  diagram with 2000 relations takes 0.64 s (was 12.7 s), 500 nested composite
+  states take 0.5 s (was 3.8 to 5.6 s), and 2000 nested subgraphs take 0.4 s
+  (was 7.4 s).
+- The release profile uses `lto = true` and `codegen-units = 1`. The WASM
+  file is 1.88 MB (was 2.13 MB). Release builds take more time.
+- The web editor server ignores the query string, so `/?diagram=...` opens
+  the editor. The server serves only files in `pkg/`, the editor and the two
+  PWA files. The manifest has no icons, because the icons did not exist.
+- The service worker cache has the name `figurehead-v0.5.0`. Thus a browser
+  loads the new editor files.
+- The CLI does not depend on `serde`, `tracing-subscriber` or `text-to-png`.
+  The library does not depend on `wasm-bindgen-test`. `Cargo.lock` has new
+  versions of `anyhow`, `libm`, `linux-raw-sys`, `rand` and `rustix`.
+
+### Removed
+
+- `ARCHITECTURE.md`, `COVERAGE_ANALYSIS.md`, `COVERAGE_SUMMARY.md`,
+  `PROMPT.md`, `TASKS.md` and `err.txt`, because they were out of date. `AGENTS.md` describes the
   architecture.
-- Enhanced error reporting with structured logging context
-- Improved debugging capabilities through detailed trace information
+- The root `tests/wasm_integration.rs`. Cargo never compiled it.
+
+### Fixed
+
+- Parsers do not panic on text that is not ASCII.
+- A byte order mark at the start of the input has no effect. Before, it could
+  stop the detection of a type, and a flowchart ignored `LR`.
+- A flowchart Markdown string ("`...`") can continue on more lines, as in
+  Mermaid.
+- If frontmatter has no end delimiter, sequence and class parse the text
+  after it. Before, they drew nothing.
+- `convert --skip-detection` shows the frontmatter title.
+- Wide characters, joined emoji and Arabic text do not move the borders of
+  state notes, composite states, flowchart shapes or subgraph titles.
+  Before, a wide character in a composite state could erase the character
+  before it.
+- Flowchart shapes center labels by cells, not by bytes. A trapezoid with a
+  label that is not ASCII does not cause a crash.
+- Long subgraph titles do not cover the corners. A `<br>` in a title becomes
+  a space.
+- In a sequence diagram, Figurehead does not draw the label of an empty last
+  section of a block. Before, a long label could show below the border.
+- A state transition that the diagram gives two times draws one line. Before,
+  it showed as a split or a merge with a broken corner.
+- State transitions find their states in all composite states.
+- Flowchart back edges and class relations go around boxes. Before,
+  they could go through a box.
+- Flowchart edge labels and arrowheads do not cover node boxes.
+- gitGraph skips an `accDescr { ... }` block. Before, it read the text in
+  the block as statements.
+- A gitGraph tag that contains U+001F stays one tag.
+
+### Known limits
+
+- Dense flowchart, class, ER and C4 graphs can show wrong routes, or text
+  that covers other text. Thus the output can show wrong information. The
+  graph core of 0.6.0 will replace this layout code.
+- 7 ignored tests in `tests/layout_invariants.rs` record known layout
+  defects.
+- A subgraph title can cover an edge that enters through the top border.
+- The labels of a state split can overlap.
+- Figurehead drops a state note if its state is in a composite state and the
+  `note` line is outside the composite block.
+- Very deep nests are slow. 1000 levels of composite states take about 5 s,
+  and 2000 levels take about 40 s. A program that renders untrusted input
+  must limit the input size.
+- `validate` cannot find a dropped line in sequence, gitGraph, timeline,
+  journey, kanban and info diagrams.
+- Flowchart does not support a quoted label on more than one line, except a
+  Markdown string. Class does not support nested generics in a class name,
+  such as `class Box~List~T~~`.
+- If copies of one state transition have different labels, only the last
+  label shows.
+- For a repeated gitGraph commit ID, Figurehead warns as Mermaid does, but it
+  draws the commit at a different place.
+- A terminal that shows a joined emoji or a VS16 emoji (such as ❤️) in 2
+  cells can show the border after it in a different column.
+
+## [0.3.0] - 2025-12-30
+
+The changelog has no entries for 0.3.1 to 0.4.3. See the git history.
+
+### Added
+- WebAssembly support: `render_flowchart()`, `render_flowchart_with_style()`
+  and `parse_flowchart()`, two web editors (`editor.html` and `index.html`),
+  a Rust HTTP server for the examples, and the commands `just wasm-build`,
+  `just web-server` and `just web`.
+- Structured logs with the `tracing` crate: the levels trace, debug, info,
+  warn and error, the formats compact, pretty and JSON, the CLI flags
+  `--log-level` and `--log-format`, and the environment variables
+  `FIGUREHEAD_LOG_LEVEL` and `FIGUREHEAD_LOG_FORMAT`. Spans measure the
+  detection, parse, layout and render stages.
 
 ## [0.1.0] - Initial Release
 

@@ -42,11 +42,27 @@ external mermaid plugin package):
 | Layout | block, architecture, C4 (Context/Container/Component/Dynamic/Deployment), treemap, kanban, packet |
 | Misc | info |
 
-370/389 examples from the official mermaid syntax documentation render
-successfully. YAML frontmatter (`title:`, `config:`), `%%{init}%%` directives,
+370 of the 387 examples in the Mermaid syntax documentation render without an
+error. 16 of the other 17 are ZenUML. Dense graphs can show wrong routes or
+text that covers other text. See the known limits in [CHANGELOG.md](CHANGELOG.md).
+YAML frontmatter (`title:`, `config:`), `%%{init}%%` directives,
 and `%%` comments are handled centrally for every type.
 
 ## Quick Start
+
+### Installation
+
+```bash
+# Install the `figurehead` command
+cargo install figurehead-cli
+```
+
+To use the library, add it to `Cargo.toml`:
+
+```toml
+[dependencies]
+figurehead = "0.5"
+```
 
 For layout/rendering review targets, see `docs/ideal-output/`.
 
@@ -64,6 +80,12 @@ figurehead convert -i input.mmd -o output.txt
 
 # List all supported diagram types
 figurehead types
+
+# Show the diagram type
+figurehead detect -i input.mmd
+
+# Check the syntax (the result and the errors go to stdout)
+figurehead validate -i input.mmd
 
 # Enable debug logging
 figurehead convert --log-level debug --log-format pretty -i input.mmd
@@ -126,7 +148,7 @@ This helps with debugging diagram processing and understanding performance.
 ### Log Formats
 
 - `compact`: Single-line format, good for production (default)
-- `pretty`: Multi-line format with colors, good for development
+- `pretty`: Multi-line format, good for development
 - `json`: JSON format, good for log aggregation systems
 
 ### Usage Examples
