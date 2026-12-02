@@ -10,11 +10,14 @@
 //!
 //! [`check`] states the rules R1 to R6 that each layout must obey.
 
+mod align;
 mod check;
+mod notes;
 mod order;
 mod place;
 mod rank;
 pub(crate) mod router;
+mod tree;
 
 pub(crate) use check::{check, Rule};
 pub(crate) use place::{place, Placement};

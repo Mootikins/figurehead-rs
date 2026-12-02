@@ -4,6 +4,9 @@
 //! pairs between two adjacent ranks count: the placement gives a long edge
 //! one dummy in each rank that it crosses, and a chain of adjacent pairs.
 
+use super::rank::Ranked;
+use super::{Graph, NodeId};
+
 /// The number of sweeps. Even sweeps go down, odd sweeps go up.
 const SWEEPS: usize = 4;
 
@@ -124,6 +127,24 @@ fn inversions(values: impl Iterator<Item = usize>, limit: usize) -> usize {
         }
     }
     count
+}
+
+/// Step 3: the position of each unit in its rank
+pub(super) fn order_units(graph: &Graph, ranked: &Ranked) -> Vec<usize> {
+    let count = graph.nodes.len();
+    let mut layers = vec![Vec::new(); ranked.rank_count];
+    let nodes = (0..count).filter(|&v| graph.note(NodeId(v)).is_none());
+    for u in nodes.chain(count..ranked.rank.len()) {
+        layers[ranked.rank[u]].push(u);
+    }
+    order(&mut layers, &ranked.pairs, &ranked.rank);
+    let mut pos = vec![0; ranked.rank.len()];
+    for layer in &layers {
+        for (p, &u) in layer.iter().enumerate() {
+            pos[u] = p;
+        }
+    }
+    pos
 }
 
 #[cfg(test)]

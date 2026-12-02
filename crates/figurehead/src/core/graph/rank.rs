@@ -5,6 +5,9 @@
 //! Both functions use a work list, not recursion, so a long chain does not
 //! use the call stack.
 
+use super::tree::Tree;
+use super::{Edge, End, Graph, NodeId};
+
 /// Find the pairs to turn, so that the graph has no cycle.
 ///
 /// A depth-first search starts at each node in index order and follows the
@@ -80,6 +83,165 @@ pub(super) fn ranks(nodes: usize, pairs: &[(usize, usize)]) -> Vec<usize> {
     }
     debug_assert!(waiting.iter().all(|&w| w == 0), "the pairs have a cycle");
     rank
+}
+
+/// True if `edge` takes part in the ranks.
+///
+/// A self loop does not. An edge between a group and a node or group
+/// inside it does not either: its pairs would put the members of the group
+/// in different ranks.
+pub(super) fn ranks_edge(graph: &Graph, edge: &Edge) -> bool {
+    let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
+    edge.from != edge.to && !holds(edge.from, edge.to) && !holds(edge.to, edge.from)
+}
+
+/// The result of the rank stage. A unit is a node or a dummy: the units
+/// `0..nodes` are the nodes, and the units after them are the dummies.
+pub(super) struct Ranked {
+    /// The rank of each unit
+    pub(super) rank: Vec<usize>,
+    /// Pairs of units from a lower rank to a higher rank. The order stage
+    /// and the alignment use the pairs between adjacent ranks.
+    pub(super) pairs: Vec<(usize, usize)>,
+    pub(super) reversed: Vec<bool>,
+    /// The first and the last rank of the nodes in each group
+    pub(super) spans: Vec<Option<(usize, usize)>>,
+    /// The container of each dummy
+    pub(super) lane_home: Vec<usize>,
+    /// The dummy units of each edge, from its `from` end to its `to` end
+    pub(super) lanes: Vec<Vec<usize>>,
+    pub(super) rank_count: usize,
+}
+
+/// Step 2: ranks and dummies
+pub(super) fn rank_units(graph: &Graph, tree: &Tree) -> Ranked {
+    let count = graph.nodes.len();
+    let top = tree.top();
+    let units_of = |end: End| match end {
+        End::Node(v) if graph.note(v).is_none() => vec![v.0],
+        End::Node(_) => Vec::new(),
+        End::Group(g) => tree.members(g.0),
+    };
+
+    let mut pairs = Vec::new();
+    let mut owner = Vec::new();
+    for (i, edge) in graph.edges.iter().enumerate() {
+        if !ranks_edge(graph, edge) {
+            continue;
+        }
+        let tos = units_of(edge.to);
+        for a in units_of(edge.from) {
+            for &b in tos.iter().filter(|&&b| b != a) {
+                pairs.push((a, b));
+                owner.push(i);
+            }
+        }
+    }
+    let turned = turned(count, &pairs);
+    let mut reversed = vec![false; graph.edges.len()];
+    for (pair, (&t, &i)) in pairs.iter_mut().zip(turned.iter().zip(&owner)) {
+        if t {
+            reversed[i] = true;
+            *pair = (pair.1, pair.0);
+        }
+    }
+    let rank = ranks(count, &pairs);
+    let ranked = (0..count).filter(|&v| graph.note(NodeId(v)).is_none());
+    let rank_count = match ranked.map(|v| rank[v] + 1).max() {
+        Some(n) => n,
+        None if top > 0 => 1,
+        None => 0,
+    };
+
+    let mut spans: Vec<Option<(usize, usize)>> = vec![None; top];
+    for &g in tree.down.iter().rev() {
+        let own = tree.nodes[g].iter().map(|&v| (rank[v], rank[v]));
+        let inner = tree.groups[g].iter().filter_map(|&c| spans[c]);
+        spans[g] = own.chain(inner).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+    }
+
+    // The dummies. The edges go in the order of their ends, so that the
+    // start order of the dummies does not depend on the order of the edges.
+    let interval = |end: End| match end {
+        End::Node(v) => graph.note(v).is_none().then(|| (rank[v.0], rank[v.0])),
+        End::Group(g) => spans[g.0],
+    };
+    let home_of = |end: End| match end {
+        End::Node(v) => tree.home[v.0],
+        End::Group(g) => tree.parent[g.0],
+    };
+    let mut edges: Vec<usize> = (0..graph.edges.len())
+        .filter(|&i| ranks_edge(graph, &graph.edges[i]))
+        .collect();
+    edges.sort_by_key(|&i| (graph.edges[i].from, graph.edges[i].to, i));
+    let mut lanes = vec![Vec::new(); graph.edges.len()];
+    let mut lane_home = Vec::new();
+    let mut lane_rank = Vec::new();
+    for i in edges {
+        let edge = &graph.edges[i];
+        let (Some(a), Some(b)) = (interval(edge.from), interval(edge.to)) else {
+            continue;
+        };
+        let (upper, lower, ranks, down) = if a.1 < b.0 {
+            (edge.from, edge.to, a.1 + 1..b.0, true)
+        } else if b.1 < a.0 {
+            (edge.to, edge.from, b.1 + 1..a.0, false)
+        } else {
+            continue;
+        };
+        if ranks.is_empty() {
+            continue;
+        }
+        let (from_home, to_home) = (home_of(upper), home_of(lower));
+        let common = tree.common(from_home, to_home);
+        // A lane cell stays in the innermost group of an end that spans its
+        // rank: the source group first, then the target group.
+        let home_for = |r: usize| {
+            let inside = |start: usize| {
+                tree.up(start)
+                    .take_while(|&c| c != common)
+                    .find(|&c| spans[c].is_some_and(|s| (s.0..=s.1).contains(&r)))
+            };
+            inside(from_home)
+                .or_else(|| inside(to_home))
+                .unwrap_or(common)
+        };
+        let chain: Vec<usize> = ranks
+            .clone()
+            .map(|r| {
+                lane_rank.push(r);
+                lane_home.push(home_for(r));
+                count + lane_rank.len() - 1
+            })
+            .collect();
+        let node_rank = &rank;
+        let at = |end: End, r: usize| {
+            units_of(end)
+                .into_iter()
+                .filter(move |&u| node_rank[u] == r)
+        };
+        let (first, last) = (chain[0], chain[chain.len() - 1]);
+        pairs.extend(at(upper, ranks.start - 1).map(|u| (u, first)));
+        pairs.extend(chain.windows(2).map(|w| (w[0], w[1])));
+        pairs.extend(at(lower, ranks.end).map(|u| (last, u)));
+        lanes[i] = if down {
+            chain
+        } else {
+            chain.into_iter().rev().collect()
+        };
+    }
+
+    let mut rank = rank;
+    rank.extend(lane_rank);
+    Ranked {
+        rank,
+        pairs,
+        reversed,
+        spans,
+        lane_home,
+        lanes,
+        rank_count,
+    }
 }
 
 #[cfg(test)]
