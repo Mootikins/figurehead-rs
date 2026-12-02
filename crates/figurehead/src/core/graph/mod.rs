@@ -355,7 +355,8 @@ pub(crate) fn inside(
 /// The retry (plan section 1.2): each edge without a route and each label
 /// without room grows its rank gap, or the margin (see `retry::growth`). The next round
 /// places the graph again, keeps each route that has no cell in a grown
-/// gap (moved with its ranks), and routes the other edges again. The
+/// gap (moved with its ranks), and routes the other edges again, the
+/// failed edges first. The
 /// retry stops when a round grows nothing, when two rounds leave the same
 /// failures as the round before them, or after `edges + labels` rounds.
 /// Each failure that stays gets a `Violation`.
@@ -385,32 +386,35 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
         if add.is_empty() || same >= 2 {
             break;
         }
-        let previous = std::mem::replace(&mut before, now).0;
+        before = now;
         grow.resize(add.gaps.len(), 0);
         grow.iter_mut().zip(&add.gaps).for_each(|(g, a)| *g += a);
         let old_margin = margin;
         margin += add.margin;
         let placed = place_with(graph, &grow);
-        // The failed edges, and the edges with a failed label, route again.
+        // The failed edges, the edges that share an end with them (their
+        // routes can take the ports), and the edges with a failed label
+        // route again.
         let mut again = vec![false; edges.len()];
         for s in &routed.stuck {
-            again[s.edge.0] = true;
+            let stuck = &edges[s.edge.0];
+            let ends = [stuck.from, stuck.to];
+            for (e, edge) in edges.iter().enumerate() {
+                again[e] |= e == s.edge.0 || ends.contains(&edge.from) || ends.contains(&edge.to);
+            }
         }
         for u in &unplaced {
             again[u.edge] = true;
         }
-        // So do the edges that cross a gap that changed. An edge that is
-        // stuck again at the same place shows that kept routes block it:
-        // then all edges route again. The failed edges go first.
+        // So do the edges that cross a gap that changed. The failed edges
+        // go first, and the others go around them.
         let changed = retry::changed_gaps(&ranks, &placed.ranks);
-        let repeat = routed.stuck.iter().any(|s| previous.contains(s));
         let kept: Vec<Option<Route>> = routed
             .routes
             .iter()
             .enumerate()
             .map(|(e, r)| {
-                let stays =
-                    !repeat && !again[e] && !retry::crosses_change(&ranks, &edges[e], &changed);
+                let stays = !again[e] && !retry::crosses_change(&ranks, &edges[e], &changed);
                 let r = r.as_ref().filter(|_| stays)?;
                 retry::moved(r, &ranks, &placed.ranks, (old_margin, margin))
             })

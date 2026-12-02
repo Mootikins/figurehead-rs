@@ -6,7 +6,8 @@
 //!
 //! - A middle label stands on its route or beside it, as near to the
 //!   middle cell of the route as possible.
-//! - A start or end label stands beside its route, near that end.
+//! - A start or end label stands beside its route, as near to that end as
+//!   possible. If no side has room, it stands on its route.
 //!
 //! A label without room goes to the retry of `layout`, which grows the gap
 //! of the label.
@@ -15,9 +16,6 @@ use super::{straight_at, Axis, Edge, EdgeLabels, Occupied, Rect, Route, Size};
 
 /// The most route cells that the stage tries for one label
 const ANCHORS: usize = 64;
-
-/// The cells near an end where a start or end label can stand
-const NEAR_END: usize = 6;
 
 /// One of the three labels of an edge
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,49 +96,68 @@ fn cells_of(r: &Rect) -> impl Iterator<Item = (usize, usize)> + '_ {
 
 /// The rectangles to try for one label, best first.
 ///
-/// The anchors are the inner cells of the route: near the middle for a
+/// The anchors are the cells of the route: near the middle for a
 /// middle label, near the end for a start or end label. A middle label
-/// tries its route first, then the sides. A start or end label tries only
-/// the sides, so that it does not hide the line next to the box.
+/// tries its route first, then the sides. A start or end label tries the
+/// sides first, so that it does not hide the line next to the box, and its
+/// route last.
 fn candidates<'a>(
     cells: &'a [(usize, usize)],
     place: Place,
     s: Size,
 ) -> impl Iterator<Item = Rect> + 'a {
     let n = cells.len();
+    // Each cell of the route is an anchor: a label beside an end cell does
+    // not cover it. A label on an end cell fails the test of free cells.
     let inner: Vec<usize> = match place {
         Place::Middle => {
-            let mut k: Vec<usize> = (1..n.saturating_sub(1)).collect();
+            let mut k: Vec<usize> = (0..n).collect();
             k.sort_by_key(|&k| (k.abs_diff(n / 2), k));
             k
         }
-        Place::Start => (1..n.saturating_sub(1)).take(NEAR_END).collect(),
-        Place::End => (1..n.saturating_sub(1)).rev().take(NEAR_END).collect(),
+        Place::Start => (0..n).collect(),
+        Place::End => (0..n).rev().collect(),
     };
-    inner.into_iter().take(ANCHORS).flat_map(move |k| {
-        let (x, y) = cells[k];
-        let half_w = (s.w.saturating_sub(1)) / 2;
-        let half_h = (s.h.saturating_sub(1)) / 2;
-        let on = Rect::new(x.saturating_sub(half_w), y.saturating_sub(half_h), s.w, s.h);
-        let right = Rect::new(x + 1, y.saturating_sub(half_h), s.w, s.h);
-        let left = x
-            .checked_sub(s.w)
-            .map(|lx| Rect::new(lx, y.saturating_sub(half_h), s.w, s.h));
-        let below = Rect::new(x.saturating_sub(half_w), y + 1, s.w, s.h);
-        let above = y
-            .checked_sub(s.h)
-            .map(|ay| Rect::new(x.saturating_sub(half_w), ay, s.w, s.h));
-        // The sides across the line first: beside a vertical line, a label
-        // stands at the right or left; beside a horizontal line, below or
-        // above.
-        let sides: Vec<Option<Rect>> = match straight_at(cells, k) {
-            Some(Axis::Down) => vec![Some(right), left],
-            Some(Axis::Across) => vec![Some(below), above],
-            None => vec![Some(right), left, Some(below), above],
-        };
-        let first = (place == Place::Middle).then_some(on);
-        first.into_iter().chain(sides.into_iter().flatten())
-    })
+    let anchors = inner.into_iter().take(ANCHORS);
+    // A start or end label tries its route too, after all the sides.
+    let last = (place != Place::Middle)
+        .then(|| (1..n.saturating_sub(1)).take(ANCHORS))
+        .into_iter()
+        .flatten()
+        .map(move |k| on_route(cells[k], s));
+    anchors
+        .flat_map(move |k| {
+            let (x, y) = cells[k];
+            let half_w = (s.w.saturating_sub(1)) / 2;
+            let half_h = (s.h.saturating_sub(1)) / 2;
+            let on = on_route((x, y), s);
+            let right = Rect::new(x + 1, y.saturating_sub(half_h), s.w, s.h);
+            let left = x
+                .checked_sub(s.w)
+                .map(|lx| Rect::new(lx, y.saturating_sub(half_h), s.w, s.h));
+            let below = Rect::new(x.saturating_sub(half_w), y + 1, s.w, s.h);
+            let above = y
+                .checked_sub(s.h)
+                .map(|ay| Rect::new(x.saturating_sub(half_w), ay, s.w, s.h));
+            // The sides across the line first: beside a vertical line, a label
+            // stands at the right or left; beside a horizontal line, below or
+            // above.
+            let sides: Vec<Option<Rect>> = match straight_at(cells, k) {
+                Some(Axis::Down) => vec![Some(right), left],
+                Some(Axis::Across) => vec![Some(below), above],
+                None => vec![Some(right), left, Some(below), above],
+            };
+            let first = (place == Place::Middle).then_some(on);
+            first.into_iter().chain(sides.into_iter().flatten())
+        })
+        .chain(last)
+}
+
+/// The rectangle of size `s` centered on route cell `(x, y)`
+fn on_route((x, y): (usize, usize), s: Size) -> Rect {
+    let half_w = (s.w.saturating_sub(1)) / 2;
+    let half_h = (s.h.saturating_sub(1)) / 2;
+    Rect::new(x.saturating_sub(half_w), y.saturating_sub(half_h), s.w, s.h)
 }
 
 #[cfg(test)]
@@ -158,6 +175,6 @@ mod tests {
     fn an_end_label_stands_beside_the_route_near_the_end() {
         let cells: Vec<(usize, usize)> = (0..9).map(|y| (5, y)).collect();
         let first = candidates(&cells, Place::End, Size::new(2, 1)).next();
-        assert_eq!(first, Some(Rect::new(6, 7, 2, 1)));
+        assert_eq!(first, Some(Rect::new(6, 8, 2, 1)));
     }
 }
