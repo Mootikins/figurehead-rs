@@ -904,3 +904,26 @@ fn a_node_id_that_starts_with_acc_descr_does_not_open_a_block() {
     let db = parse("flowchart LR\n  accDescrX --> B{x\n  C --> D\n");
     assert!(db.get_node("C").is_some());
 }
+
+#[test]
+fn a_quote_that_takes_lines_of_other_statements_does_not_lose_them() {
+    use figurehead::core::Diagnostics;
+    use figurehead::plugins::Orchestrator;
+    let input = "flowchart TD\n  A[\"open\n  B-->C\n  D[\"x\"]-->E\n";
+    let mut diagnostics = Diagnostics::default();
+    let output = Orchestrator::with_all_plugins()
+        .process_with(input, &mut diagnostics)
+        .unwrap();
+    for id in ['B', 'C', 'x', 'E'] {
+        assert!(output.contains(id), "{id}:\n{output}");
+    }
+    let skips: Vec<String> = diagnostics
+        .items()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        skips,
+        ["Line 2: 'A[\"open': not a valid flowchart statement"]
+    );
+}

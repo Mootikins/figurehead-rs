@@ -69,7 +69,23 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
         // The subgraphs that are open, innermost last. A list, not recursion,
         // so that a deep nest does not use the stack.
         let mut open: Vec<OpenSubgraph> = Vec::new();
-        for (line, statement_text) in extract_statements(input) {
+        // A quote can take the next lines up to a later quote, as in Mermaid.
+        // If the statement is then not valid, the quote has no real end: read
+        // the lines alone, so that a quote does not hide other statements.
+        let statements = extract_statements(input)
+            .into_iter()
+            .flat_map(|(line, text)| {
+                if text.contains('\n') && chumsky.parse_statement(&text).is_err() {
+                    split_logical_lines(&text, false)
+                        .into_iter()
+                        .map(|(number, part)| (line + number - 1, part.trim().to_string()))
+                        .filter(|(_, part)| !part.is_empty())
+                        .collect()
+                } else {
+                    vec![(line, text)]
+                }
+            });
+        for (line, statement_text) in statements {
             let statement = match chumsky.parse_statement(&statement_text) {
                 Ok(Statement::SubgraphEnd) if open.is_empty() => Err(()),
                 result => result.map_err(|_| ()),
@@ -151,10 +167,11 @@ impl Parser<FlowchartDatabase> for FlowchartParser {
 }
 
 /// Split input into lines, treating unquoted `;` as a statement separator.
-/// A quoted string continues on the next lines if a closing quote follows,
-/// as in Mermaid. Without a closing quote, the line end ends the statement.
-/// Each line has the number of the input line where it starts.
-fn split_logical_lines(input: &str) -> Vec<(usize, String)> {
+/// If `multiline`, a quoted string continues on the next lines when a closing
+/// quote follows, as in Mermaid. Else, and without a closing quote, the line
+/// end ends the statement. Each line has the number of the input line where
+/// it starts.
+fn split_logical_lines(input: &str, multiline: bool) -> Vec<(usize, String)> {
     let mut lines = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
@@ -165,7 +182,7 @@ fn split_logical_lines(input: &str) -> Vec<(usize, String)> {
         match c {
             '"' => {
                 in_quotes = !in_quotes;
-                closed = in_quotes && input[index + 1..].contains('"');
+                closed = multiline && in_quotes && input[index + 1..].contains('"');
                 current.push(c);
             }
             ';' if !in_quotes => {
@@ -200,7 +217,7 @@ fn extract_statements(input: &str) -> Vec<(usize, String)> {
 
     let normalized_input = normalize_inline_labels(input);
 
-    for (number, line) in split_logical_lines(&normalized_input) {
+    for (number, line) in split_logical_lines(&normalized_input, true) {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with("%%") {
             continue;
@@ -591,7 +608,7 @@ mod tests {
 
     #[test]
     fn test_split_logical_lines_quote_aware() {
-        let lines = split_logical_lines("A[\"a;b\"] --> B; C --> D\nE");
+        let lines = split_logical_lines("A[\"a;b\"] --> B; C --> D\nE", true);
         let lines: Vec<(usize, &str)> = lines.iter().map(|(n, l)| (*n, l.as_str())).collect();
         assert_eq!(
             lines,
