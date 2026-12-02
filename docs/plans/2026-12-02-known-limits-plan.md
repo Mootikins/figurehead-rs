@@ -23,10 +23,10 @@ Ranks and order are fixed before routes. Only gaps grow, so each round makes the
 2. For each failure, grow one gap:
    - **Middle label does not fit:** grow the first rank gap that the edge spans, along the rank axis, by the label size on that axis plus 2.
    - **Start or end label does not fit:** grow the node gap next to that port by the label size plus 2.
-   - **No free route:** grow the first rank gap that the edge spans by 2 (one free lane).
+   - **No free route:** grow the rank gap where the search failed by 2. The route stage gives this place as `Stuck::segment`: segment `k` goes from terminal `k` to terminal `k + 1` (the start end, each lane run, the end). The conflict is often in the gap before the end, not in the first gap. A segment with no rank gap (a self loop, an edge to a note) grows the node gap next to its start port by 2.
    - **A route enters through a group title:** grow the title side of the group by the title width plus 2, so that a port is free beside the title.
-3. Compute coordinates again. Go to step 1.
-4. Stop after `edges + labels` rounds. Then give each failed edge a straight route, and put one `Violation` for each failure in `Layout::violations`. Do not loop.
+3. Compute coordinates again. Route again only the edges whose gaps grew. Go to step 1.
+4. Stop when a round grows no gap, or after `edges + labels` rounds. Then give each failed edge a straight route, and put one `Violation` for each failure in `Layout::violations`.
 
 An `Own` group (see 2.1) runs this loop alone, before its parent sees its size. A parent edge never routes inside an `Own` group, so a parent round never opens a child again.
 

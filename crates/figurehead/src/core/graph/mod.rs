@@ -24,7 +24,7 @@ mod tree;
 
 pub(crate) use check::{check, Rule};
 pub(crate) use place::{place, Placement};
-pub(crate) use route::{route, Boxes, Occupied, Routed};
+pub(crate) use route::{route, Boxes, Occupied, Routed, Stuck};
 
 use super::{Direction, Rect};
 

@@ -133,8 +133,25 @@ pub(crate) struct Routed {
     pub routes: Vec<Option<Route>>,
     /// One `Path` violation for each edge without a legal route
     pub violations: Vec<Violation>,
+    /// Where the search of each edge without a legal route failed, in the
+    /// order of `violations`
+    pub stuck: Vec<Stuck>,
     /// The cells that the boxes and the routes take
     pub occupied: Occupied,
+}
+
+/// The part of an edge where the route stage found no path.
+///
+/// A route has one segment more than its lane runs: segment `k` goes from
+/// terminal `k` to terminal `k + 1`. Terminal 0 is the start end, terminal
+/// `k` (for `1 <= k <= lanes`) is lane run `k - 1`, and the last terminal is
+/// the end. Thus segment 0 is the gap after the start end, and segment
+/// `lanes` is the gap before the end. The retry of item B5 grows the gap of
+/// that segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stuck {
+    pub edge: EdgeId,
+    pub segment: usize,
 }
 
 /// The cells that the boxes and the routes take, for the label stage. The
@@ -178,6 +195,7 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
 
     let mut routes = Vec::with_capacity(edges.len());
     let mut violations = Vec::new();
+    let mut stuck = Vec::new();
     for (e, edge) in edges.iter().enumerate() {
         if !edge.visible {
             routes.push(None);
@@ -190,11 +208,15 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
             grid: &grid,
             edge: e,
         };
-        let cells = search.edge_cells(&runs[e]).unwrap_or_else(|| {
+        let cells = search.edge_cells(&runs[e]).unwrap_or_else(|segment| {
             violations.push(Violation {
                 rule: Rule::Path,
                 item: Item::Edge(EdgeId(e)),
                 other: None,
+            });
+            stuck.push(Stuck {
+                edge: EdgeId(e),
+                segment,
             });
             search.direct()
         });
@@ -208,6 +230,7 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
     Routed {
         routes,
         violations,
+        stuck,
         occupied: Occupied { statics, grid },
     }
 }
@@ -522,14 +545,16 @@ impl Search<'_> {
 
     /// The route of the edge: from the start ports through each lane run
     /// to the end ports
-    fn edge_cells(&self, runs: &[Run]) -> Option<Vec<(usize, usize)>> {
+    /// The route of the edge, or the segment where no search found a path
+    /// (see `Stuck`)
+    fn edge_cells(&self, runs: &[Run]) -> Result<Vec<(usize, usize)>, usize> {
         let edge = self.this();
         let start_mark = edge.marks.start.then_some(edge.from);
         let end_mark = edge.marks.end.then_some(edge.to);
         let mut starts = self.ports(edge.from, edge.to, true, start_mark);
         let mut cells: Vec<(usize, usize)> = Vec::new();
         let mut used: HashSet<(usize, usize)> = HashSet::new();
-        for run in runs {
+        for (segment, run) in runs.iter().enumerate() {
             let goal = Terminal {
                 cell: run.cells[0],
                 dir: run.dir,
@@ -544,7 +569,7 @@ impl Search<'_> {
             };
             let path = match path {
                 Some(path) => path,
-                None => self.find(&starts, &[goal], &used)?,
+                None => self.find(&starts, &[goal], &used).ok_or(segment)?,
             };
             append(&mut cells, &mut used, path);
             append(&mut cells, &mut used, run.cells.clone());
@@ -579,11 +604,12 @@ impl Search<'_> {
                         .collect();
                     self.find(&starts, &goals, &HashSet::new())
                 })
-                .min_by_key(Vec::len);
+                .min_by_key(Vec::len)
+                .ok_or(0);
         }
-        let path = self.find(&starts, &goals, &used)?;
+        let path = self.find(&starts, &goals, &used).ok_or(runs.len())?;
         append(&mut cells, &mut used, path);
-        Some(cells)
+        Ok(cells)
     }
 
     /// The straight path from `from` to the goal, in the direction of the
@@ -1146,6 +1172,14 @@ mod tests {
         // grows the gap to that size.
         let mut g = g;
         g.edges.iter_mut().for_each(|e| e.marks.end = true);
+        // At rank gap 2, the arrows have no room in the gap before the end:
+        // the route stage says so, so that the retry grows that gap.
+        let boxes = Boxes::new(&g, super::super::place(&g)).grown(MARGIN);
+        let routed = route(&boxes, &g.edges);
+        assert!(!routed.stuck.is_empty());
+        for s in &routed.stuck {
+            assert_eq!(s.segment, boxes.lanes[s.edge.0].len(), "{s:?}");
+        }
         g.spacing.rank_gap = 3;
         assert_eq!(layout(&g).violations, []);
     }
