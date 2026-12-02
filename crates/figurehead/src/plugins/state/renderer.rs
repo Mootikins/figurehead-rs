@@ -1253,17 +1253,10 @@ impl StateRenderer {
         }
         let channel_end = next_channel;
 
-        // Calculate canvas size with extra space for arrows, labels, and
-        // edge channels (right side for vertical layouts, below for
-        // horizontal ones)
-        let extra_height = layout.transitions.len() * 2;
-        let (width, height) = if orientation.is_horizontal() {
-            (layout.width + 24, layout.height + side_edges.len() * 2 + 4)
-        } else {
-            (channel_end + 24, layout.height + extra_height + 2)
-        };
-
-        let mut canvas = AsciiCanvas::new(width, height);
+        // The canvas grows when an edge or a label goes outside the states.
+        // Space for each side edge before the drawing can use gigabytes,
+        // because many side edges are short.
+        let mut canvas = AsciiCanvas::new(layout.width, layout.height);
 
         // Draw states
         for state in &layout.states {
