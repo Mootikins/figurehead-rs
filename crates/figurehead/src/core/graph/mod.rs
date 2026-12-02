@@ -1,0 +1,308 @@
+//! The graph core: the shared layout of boxes and the edges between them.
+//!
+//! A plugin describes its diagram as a [`Graph`]: node sizes in cells,
+//! groups, edges and label sizes. The core returns a [`Layout`]: a rectangle
+//! for each node and group, and a route of cells for each edge. The core
+//! does not know text or glyphs.
+//!
+//! All ids are positions in the lists of the graph. The lists of a layout
+//! have the same order and the same lengths as the lists of its graph.
+//!
+//! [`check`] states the rules R1 to R6 that each layout must obey.
+
+mod check;
+
+pub(crate) use check::{check, Rule};
+
+use super::{Direction, Rect};
+
+/// A width and a height in cells
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Size {
+    pub w: usize,
+    pub h: usize,
+}
+
+impl Size {
+    pub fn new(w: usize, h: usize) -> Self {
+        Self { w, h }
+    }
+}
+
+/// The position of a node in [`Graph::nodes`].
+///
+/// The three id types are separate types, so that the compiler stops a
+/// node index that is used as a group index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct NodeId(pub usize);
+
+/// The position of a group in [`Graph::groups`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct GroupId(pub usize);
+
+/// The position of an edge in [`Graph::edges`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct EdgeId(pub usize);
+
+/// One side of a rectangle
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Side {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+/// One value for each side of a rectangle
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Sides<T> {
+    pub top: T,
+    pub right: T,
+    pub bottom: T,
+    pub left: T,
+}
+
+impl<T> Sides<T> {
+    pub fn get(&self, side: Side) -> &T {
+        match side {
+            Side::Top => &self.top,
+            Side::Right => &self.right,
+            Side::Bottom => &self.bottom,
+            Side::Left => &self.left,
+        }
+    }
+}
+
+/// A range of cells along one side of a node: `start..end`.
+///
+/// The offsets count from the left column (top and bottom sides) or from
+/// the top row (left and right sides) of the node rectangle. A route can
+/// attach only next to a cell in the span. An empty span closes the side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Span {
+    pub fn contains(self, offset: usize) -> bool {
+        (self.start..self.end).contains(&offset)
+    }
+}
+
+impl Sides<Span> {
+    /// The usual ports of a box with a border: each side without its two
+    /// corner cells
+    pub fn inside_corners(size: Size) -> Self {
+        let across = Span {
+            start: 1,
+            end: size.w.saturating_sub(1),
+        };
+        let down = Span {
+            start: 1,
+            end: size.h.saturating_sub(1),
+        };
+        Self {
+            top: across,
+            right: down,
+            bottom: across,
+            left: down,
+        }
+    }
+}
+
+/// The gaps of a layout, in cells
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Spacing {
+    /// The gap between two nodes in one rank
+    pub node_gap: usize,
+    /// The gap between two ranks
+    pub rank_gap: usize,
+    /// The gap between a group border and its members
+    pub padding: usize,
+}
+
+/// A box of a known size
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Node {
+    pub size: Size,
+    /// The innermost group that holds the node
+    pub group: Option<GroupId>,
+    pub ports: Sides<Span>,
+    /// A note: the core puts it on this side of the target node
+    pub beside: Option<(NodeId, Side)>,
+}
+
+/// How a group arranges its members
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GroupFlow {
+    /// The members take part in the layout of the parent
+    Shared,
+    /// The core lays out the members alone, then puts one box in the parent
+    Own(Direction),
+    /// The child groups stand side by side, with a divider column between
+    /// two of them (concurrent state regions)
+    Row,
+}
+
+/// A box around nodes and other groups
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Group {
+    pub parent: Option<GroupId>,
+    /// The size of the title text. A zero size means no title
+    pub title: Size,
+    pub flow: GroupFlow,
+}
+
+/// One end of an edge
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    Node(NodeId),
+    /// The edge stops at the border of the group
+    Group(GroupId),
+}
+
+/// The three labels of an edge: at the start, in the middle, at the end.
+///
+/// The type parameter is a [`Size`] in a graph and a [`Rect`] in a layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EdgeLabels<T> {
+    pub start: Option<T>,
+    pub middle: Option<T>,
+    pub end: Option<T>,
+}
+
+// A derive would ask for `T: Default`, and `Rect` has no default.
+impl<T> Default for EdgeLabels<T> {
+    fn default() -> Self {
+        Self {
+            start: None,
+            middle: None,
+            end: None,
+        }
+    }
+}
+
+impl<T> EdgeLabels<T> {
+    /// The three places in order. A `None` is a place without a label
+    pub fn places(&self) -> [Option<&T>; 3] {
+        [self.start.as_ref(), self.middle.as_ref(), self.end.as_ref()]
+    }
+}
+
+/// The line style of an edge, as a key that the plugin chooses.
+///
+/// The core does not know solid, dotted or thick lines. It only compares
+/// two keys, to apply the shared-cells rule (R6). A plugin gives one number
+/// to each of its line styles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StyleClass(pub u8);
+
+/// Which ends of an edge hold a mark, such as an arrow head.
+///
+/// A struct with names is clearer than the `(bool, bool)` of the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Marks {
+    pub start: bool,
+    pub end: bool,
+}
+
+/// A line from one end to another
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Edge {
+    pub from: End,
+    pub to: End,
+    pub labels: EdgeLabels<Size>,
+    pub style: StyleClass,
+    pub marks: Marks,
+    /// False: the edge affects the placement, but it gets no route
+    pub visible: bool,
+}
+
+/// The input of the core
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Graph {
+    pub direction: Direction,
+    pub nodes: Vec<Node>,
+    pub groups: Vec<Group>,
+    pub edges: Vec<Edge>,
+    pub spacing: Spacing,
+}
+
+/// The place of a group in a layout
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GroupBox {
+    /// The rectangle, with its border
+    pub rect: Rect,
+    /// The cells of the title text, on the border or inside the rectangle.
+    /// A group without a title has a rectangle of zero size here
+    pub title: Rect,
+    /// The divider columns of a `Row` group. Empty for the other flows
+    pub dividers: Vec<usize>,
+}
+
+/// The cells of one edge.
+///
+/// `cells[0]` is next to the `from` end, and the last cell is next to the
+/// `to` end, also when `reversed` is true. Each cell is `(x, y)`. A route
+/// does not enter a node: its end cells are one cell outside the border,
+/// as the endpoints of the router are. The drawing stage can then put a
+/// junction on the border cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Route {
+    pub cells: Vec<(usize, usize)>,
+    pub labels: EdgeLabels<Rect>,
+    /// True if the placement turned the edge to break a cycle
+    pub reversed: bool,
+}
+
+/// The output of the core
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Layout {
+    pub size: Size,
+    pub nodes: Vec<Rect>,
+    pub groups: Vec<GroupBox>,
+    /// `None` for an invisible edge
+    pub edges: Vec<Option<Route>>,
+    pub violations: Vec<Violation>,
+}
+
+/// The part of a graph that a [`Violation`] is about
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Item {
+    Node(NodeId),
+    Group(GroupId),
+    Edge(EdgeId),
+}
+
+impl std::fmt::Display for Item {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Item::Node(id) => write!(f, "node {}", id.0),
+            Item::Group(id) => write!(f, "group {}", id.0),
+            Item::Edge(id) => write!(f, "edge {}", id.0),
+        }
+    }
+}
+
+/// A broken rule of a layout.
+///
+/// The fields are data, not text, so that a test can compare them. The
+/// plugin writes the `Display` text into its diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Violation {
+    pub rule: Rule,
+    pub item: Item,
+    /// The second part, if the rule is about two parts
+    pub other: Option<Item>,
+}
+
+impl std::fmt::Display for Violation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {}", self.rule, self.item)?;
+        if let Some(other) = self.other {
+            write!(f, " and {other}")?;
+        }
+        Ok(())
+    }
+}
