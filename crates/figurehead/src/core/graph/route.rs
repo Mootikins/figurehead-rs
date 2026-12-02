@@ -36,6 +36,7 @@
 //! other routes, so many edges to one end give n² cells in the output.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use super::router::{self, Dir, Endpoint, Pass};
 use super::{
@@ -422,10 +423,28 @@ struct Statics {
     /// The blocks in each tile of `TILE` x `TILE` cells, for a lookup that
     /// does not depend on the number of boxes in a row or a column
     tiles: HashMap<(usize, usize), Vec<usize>>,
-    /// Vertical lines `(x, rows)`, sorted by x
+    /// Vertical lines `(x, first row, end row)`, sorted. The lines of one
+    /// column do not overlap (R3), so a binary search finds the lines of a
+    /// window in each column.
     columns: Vec<(usize, usize, usize)>,
-    /// Horizontal lines `(y, columns)`, sorted by y
+    /// Horizontal lines `(y, first column, end column)`, sorted in the same
+    /// way
     rows: Vec<(usize, usize, usize)>,
+}
+
+/// The lines of `lines` (sorted, see `Statics::columns`) at positions
+/// `at`, that reach into `span`
+fn lines_in(
+    lines: &[(usize, usize, usize)],
+    at: Range<usize>,
+    span: Range<usize>,
+) -> impl Iterator<Item = &(usize, usize, usize)> {
+    at.flat_map(move |p| {
+        let lo = lines.partition_point(|l| (l.0, l.2) <= (p, span.start));
+        lines[lo..]
+            .iter()
+            .take_while(move |l| l.0 == p && l.1 < span.end)
+    })
 }
 
 impl Statics {
@@ -491,15 +510,11 @@ impl Statics {
                 }
             }
         };
-        let lo = self.columns.partition_point(|c| c.0 < window.x);
-        for &(x, y0, y1) in self.columns[lo..]
-            .iter()
-            .take_while(|c| c.0 < window.right())
-        {
+        let (xs, ys) = (window.x..window.right(), window.y..window.bottom());
+        for &(x, y0, y1) in lines_in(&self.columns, xs.clone(), ys.clone()) {
             paint(x, x + 1, y0, y1, Fixed::CrossAcross);
         }
-        let lo = self.rows.partition_point(|r| r.0 < window.y);
-        for &(y, x0, x1) in self.rows[lo..].iter().take_while(|r| r.0 < window.bottom()) {
+        for &(y, x0, x1) in lines_in(&self.rows, ys, xs) {
             paint(x0, x1, y, y + 1, Fixed::CrossDown);
         }
         if window.w > 0 && window.h > 0 {
@@ -1202,6 +1217,30 @@ mod tests {
         assert!(!routed.occupied.is_free((1, 1)));
         assert!(!routed.occupied.is_free(route[0]));
         assert!(routed.occupied.is_free((0, 3)));
+    }
+
+    #[test]
+    fn the_borders_of_stacked_groups_are_not_free() {
+        // Three groups in one column, one node in each, in a chain.
+        let g = graph(
+            Direction::TopDown,
+            vec![
+                node(5, 3, Some(0)),
+                node(5, 3, Some(1)),
+                node(5, 3, Some(2)),
+            ],
+            (0..3).map(|_| group(None, Size::new(0, 0))).collect(),
+            edges(&[(0, 1), (1, 2)]),
+        );
+        let boxes = Boxes::new(&g, super::super::place(&g));
+        let routed = route(&boxes, &g.edges);
+        for b in &boxes.groups {
+            let r = b.rect;
+            assert!(!routed.occupied.is_free((r.x, r.y + 1)), "{r:?}");
+            assert!(!routed.occupied.is_free((r.right() - 1, r.y + 1)), "{r:?}");
+            assert!(!routed.occupied.is_free((r.x + 1, r.y)), "{r:?}");
+            assert!(routed.occupied.is_free((r.x, r.bottom())), "{r:?}");
+        }
     }
 
     #[test]
