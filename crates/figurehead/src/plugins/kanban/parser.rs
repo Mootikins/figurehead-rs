@@ -96,7 +96,7 @@ fn strip_quotes(text: &str) -> &str {
     t
 }
 
-/// Split `s` on top-level commas, respecting single and double quotes
+/// Split `s` on top-level commas and line ends, respecting single and double quotes
 fn split_top_level_commas(s: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
@@ -107,7 +107,7 @@ fn split_top_level_commas(s: &str) -> Vec<&str> {
             Some(_) => {}
             None => match c {
                 '\'' | '"' => quote = Some(c),
-                ',' => {
+                ',' | '\n' => {
                     parts.push(&s[start..i]);
                     start = i + 1;
                 }
@@ -245,8 +245,9 @@ impl KanbanParser {
         let mut auto_id = 0usize;
 
         let source = Source::new(input);
-        for SourceLine { text: line, .. } in source.lines() {
-            let trimmed = line.trim();
+        let mut lines = source.lines().peekable();
+        while let Some(SourceLine { text: line, .. }) = lines.next() {
+            let mut trimmed = line.trim();
 
             if !seen_header {
                 let header = trimmed.split_whitespace().next().unwrap_or("");
@@ -257,6 +258,26 @@ impl KanbanParser {
                 anyhow::bail!(
                     "kanban diagrams must start with the 'kanban' keyword, found: {trimmed}"
                 );
+            }
+
+            // A `@{ ... }` block can continue on more lines. A line with less
+            // indentation ends a block that has no `}`.
+            let joined;
+            if let Some(at) = trimmed
+                .find("@{")
+                .filter(|&at| find_metadata_end(&trimmed[at + 2..]).is_none())
+            {
+                let mut text = trimmed.to_string();
+                let indent = indent_of(line);
+                while let Some(next) = lines.next_if(|next| indent_of(next.text) >= indent) {
+                    text.push('\n');
+                    text.push_str(next.text.trim());
+                    if find_metadata_end(&text[at + 2..]).is_some() {
+                        break;
+                    }
+                }
+                joined = text;
+                trimmed = &joined;
             }
 
             let indent = indent_of(line);
@@ -358,6 +379,25 @@ mod tests {
         assert_eq!(card.ticket.as_deref(), Some("MC-2037"));
         assert_eq!(card.assigned.as_deref(), Some("knsv"));
         assert_eq!(card.priority.as_deref(), Some("High"));
+    }
+
+    #[test]
+    fn test_metadata_on_more_lines() {
+        let b = parse(
+            "kanban\n  todo[Todo]\n    t1[Task one]@{\n      ticket: 42\n      priority: 'High, very'\n    }\n    t2[Task two]@{ assigned: knsv,\n      ticket: 7 }\n  done[Done]\n",
+        );
+        let titles: Vec<_> = b.columns.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, ["Todo", "Done"]);
+        let cards = &b.columns[0].cards;
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].ticket.as_deref(), Some("42"));
+        assert_eq!(cards[0].priority.as_deref(), Some("High, very"));
+        assert_eq!(cards[1].assigned.as_deref(), Some("knsv"));
+        assert_eq!(cards[1].ticket.as_deref(), Some("7"));
+
+        let b = parse("kanban\n  t[T]\n    c[C]@{ ticket: 1\n  d[D]\n");
+        assert_eq!(b.columns.len(), 2);
+        assert_eq!(b.columns[0].cards[0].ticket.as_deref(), Some("1"));
     }
 
     #[test]

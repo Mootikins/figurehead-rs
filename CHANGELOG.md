@@ -92,6 +92,9 @@ examples from the official mermaid syntax docs render successfully.
 - A flowchart Markdown string ("`...`") can continue on more lines, as in
   Mermaid. Each line of the string is a line of the label. Figurehead removes
   the indentation and the blank lines in a Markdown string.
+- A kanban `@{ ... }` block can continue on more lines. A line end separates
+  two keys, as a comma does. Before, each line of the block became a card or
+  a column.
 - A byte order mark at the start of the input has no effect. Before, it could
   stop the detection of some types, such as pie, and a flowchart ignored `LR`.
 - All parsers read frontmatter, directives and comment lines with the same
