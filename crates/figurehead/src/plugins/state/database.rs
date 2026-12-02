@@ -62,6 +62,9 @@ enum EndpointPlacement {
 #[derive(Debug, Default)]
 pub struct StateDatabase {
     states: Vec<NodeData>,
+    /// The position of each state in `states`. Only `push_state` adds to
+    /// `states`, because a scan of `states` for each transition is slow.
+    state_positions: HashMap<String, usize>,
     transitions: Vec<EdgeData>,
     has_start: bool,
     has_end: bool,
@@ -92,24 +95,36 @@ impl StateDatabase {
         Self::default()
     }
 
+    /// Add a state that is not in `states`
+    fn push_state(&mut self, state: NodeData) {
+        self.state_positions
+            .insert(state.id.clone(), self.states.len());
+        self.states.push(state);
+    }
+
+    fn own_state_mut(&mut self, id: &str) -> Option<&mut NodeData> {
+        let &index = self.state_positions.get(id)?;
+        self.states.get_mut(index)
+    }
+
     /// Add a state
     pub fn add_state(&mut self, state: NodeData) -> Result<()> {
         // Don't add duplicates
-        if !self.states.iter().any(|s| s.id == state.id) {
-            self.states.push(state);
+        if self.state_index(&state.id).is_none() {
+            self.push_state(state);
         }
         Ok(())
     }
 
     /// Ensure a state exists (creates implicit state if needed)
     fn ensure_state_internal(&mut self, id: &str) -> Result<()> {
-        if !self.states.iter().any(|s| s.id == id) {
+        if self.state_index(id).is_none() {
             let shape = if id == START_TERMINAL || id == END_TERMINAL {
                 NodeShape::Terminal
             } else {
                 NodeShape::Rectangle
             };
-            self.states.push(NodeData::with_shape(id, id, shape));
+            self.push_state(NodeData::with_shape(id, id, shape));
         }
         Ok(())
     }
@@ -129,7 +144,7 @@ impl StateDatabase {
     /// True when `id` is declared in this database's own state list or
     /// anywhere in its nested tree (concurrent regions and composites)
     fn subtree_contains(&self, id: &str) -> bool {
-        self.states.iter().any(|s| s.id == id)
+        self.state_index(id).is_some()
             || self.regions.iter().any(|r| r.subtree_contains(id))
             || self.composites.iter().any(|(_, c)| c.subtree_contains(id))
     }
@@ -138,7 +153,7 @@ impl StateDatabase {
     /// state list declares `id`; `None` when `id` is undeclared in the
     /// subtree
     fn owning_db_mut(&mut self, id: &str) -> Option<&mut StateDatabase> {
-        if self.states.iter().any(|s| s.id == id) {
+        if self.state_index(id).is_some() {
             return Some(self);
         }
         if let Some(idx) = self.regions.iter().position(|r| r.subtree_contains(id)) {
@@ -154,12 +169,11 @@ impl StateDatabase {
     /// id against the full nested tree
     pub fn set_state_label(&mut self, id: &str, label: &str) -> Result<()> {
         if !self.subtree_contains(id) {
-            self.states
-                .push(NodeData::with_shape(id, label, NodeShape::Rectangle));
+            self.push_state(NodeData::with_shape(id, label, NodeShape::Rectangle));
             return Ok(());
         }
         let db = self.owning_db_mut(id).expect("state exists in subtree");
-        if let Some(state) = db.states.iter_mut().find(|s| s.id == id) {
+        if let Some(state) = db.own_state_mut(id) {
             state.label = label.to_string();
         }
         Ok(())
@@ -169,7 +183,7 @@ impl StateDatabase {
     pub fn set_kind(&mut self, id: &str, kind: StateKind) -> Result<()> {
         self.ensure_state_internal(id)?;
         if kind == StateKind::Choice {
-            if let Some(state) = self.states.iter_mut().find(|s| s.id == id) {
+            if let Some(state) = self.own_state_mut(id) {
                 state.shape = NodeShape::Diamond;
             }
         }
@@ -231,7 +245,7 @@ impl StateDatabase {
         // Mirror onto the NodeData so downstream consumers (e.g. the CLI
         // colorizer) see classes the same way the flowchart plugin exposes
         // them
-        if let Some(node) = db.states.iter_mut().find(|s| s.id == state_id) {
+        if let Some(node) = db.own_state_mut(state_id) {
             if !node.classes.iter().any(|c| c == class_name) {
                 node.classes.push(class_name.to_string());
             }
@@ -251,7 +265,7 @@ impl StateDatabase {
             .or_default()
             .merge(&style);
         // Mirror onto the NodeData (flowchart-style exposure)
-        if let Some(node) = db.states.iter_mut().find(|s| s.id == state_id) {
+        if let Some(node) = db.own_state_mut(state_id) {
             node.inline_style
                 .get_or_insert_with(StyleDefinition::default)
                 .merge(&style);
@@ -320,9 +334,9 @@ impl StateDatabase {
 
     /// Find a state in this database or (recursively) its concurrent regions
     pub fn find_state(&self, id: &str) -> Option<&NodeData> {
-        self.states
-            .iter()
-            .find(|s| s.id == id)
+        self.state_positions
+            .get(id)
+            .map(|&index| &self.states[index])
             .or_else(|| self.regions.iter().find_map(|r| r.find_state(id)))
     }
 
@@ -364,7 +378,7 @@ impl StateDatabase {
         if id == START_TERMINAL || id == END_TERMINAL {
             return EndpointPlacement::Local;
         }
-        if self.states.iter().any(|s| s.id == id) {
+        if self.state_index(id).is_some() {
             return EndpointPlacement::Local;
         }
         if let Some(idx) = self.regions.iter().position(|r| r.subtree_contains(id)) {
@@ -489,12 +503,13 @@ impl StateDatabase {
 
     /// Get state index (for layout)
     pub fn state_index(&self, id: &str) -> Option<usize> {
-        self.states.iter().position(|s| s.id == id)
+        self.state_positions.get(id).copied()
     }
 
     /// Clear all data
     pub fn clear_all(&mut self) {
         self.states.clear();
+        self.state_positions.clear();
         self.transitions.clear();
         self.kinds.clear();
         self.composites.clear();
@@ -564,6 +579,27 @@ mod tests {
         db.add_state(NodeData::new("Idle", "Idle")).unwrap();
         db.add_state(NodeData::new("Idle", "Idle")).unwrap();
         assert_eq!(db.state_count(), 1);
+    }
+
+    #[test]
+    fn each_way_to_add_a_state_finds_it_again() {
+        let mut db = StateDatabase::new();
+        for round in 0..2 {
+            db.add_state(NodeData::new("A", "A")).unwrap();
+            db.ensure_state("B").unwrap();
+            db.set_state_label("C", "first").unwrap();
+            db.set_state_label("C", "second").unwrap();
+            db.add_transition(EdgeData::new("A", "D")).unwrap();
+            db.add_transition(EdgeData::new("D", "B")).unwrap();
+            db.apply_class("D", "k").unwrap();
+            let ids: Vec<&str> = db.states().iter().map(|s| s.id.as_str()).collect();
+            assert_eq!(ids, ["A", "B", "C", "D"], "round {round}");
+            assert_eq!(db.state_index("D"), Some(3));
+            assert_eq!(db.find_state("C").unwrap().label, "second");
+            assert_eq!(db.find_state("D").unwrap().classes, ["k"]);
+            db.clear_all();
+            assert_eq!(db.state_index("A"), None);
+        }
     }
 
     #[test]
