@@ -87,8 +87,8 @@ examples from the official mermaid syntax docs render successfully.
   It shows the warnings about the dropped input. A warning about input that
   Mermaid accepts, for example a duplicate commit ID, does not make it fail.
   `convert` continues to skip a bad statement. The user's log output does
-  not change during `validate`. `validate` prints an invalid diagram error one
-  time, not two times.
+  not change during `validate`. `validate` prints each error one time, on
+  stdout, not again on stderr.
 - Each WARN log line about dropped input now has the field `skipped=true`.
 - Known limit: `validate` cannot find a dropped line in sequence, gitGraph,
   timeline, journey, kanban and info diagrams.

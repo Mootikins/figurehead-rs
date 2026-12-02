@@ -577,7 +577,7 @@ impl FigureheadApp {
             }
             Err(_) => {
                 println!("✗ Could not detect diagram type");
-                Err(anyhow!("Unknown diagram type"))
+                Err(anyhow::Error::new(Reported))
             }
         }
     }

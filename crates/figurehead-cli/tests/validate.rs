@@ -151,3 +151,20 @@ fn validate_prints_the_error_one_time() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(text.matches("@@@ nonsense").count(), 1, "{text}");
 }
+
+#[test]
+fn validate_prints_each_failure_one_time_on_stdout() {
+    let cases = [
+        (
+            "pie\n \"a\": 1\n bogus\n",
+            "✗ Invalid pie diagram: Line 3: invalid pie statement: 'bogus'\n",
+        ),
+        ("hello\n", "✗ Could not detect diagram type\n"),
+    ];
+    for (input, stdout) in cases {
+        let output = run("validate", input, &["--log-level", "error"]);
+        assert_eq!(output.status.code(), Some(1), "{input}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), stdout);
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{input}");
+    }
+}
