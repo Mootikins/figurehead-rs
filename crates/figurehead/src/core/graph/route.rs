@@ -761,6 +761,7 @@ impl Statics {
                 continue;
             }
             blocks.push(b.title);
+            blocks.extend(super::check::title_band(b));
             for (x, y) in [
                 (r.x, r.y),
                 (r.right() - 1, r.y),
@@ -2802,8 +2803,10 @@ mod tests {
         let blocks: Vec<Rect> = out
             .nodes
             .iter()
-            .chain(out.groups.iter().map(|b| &b.title))
-            .map(|&r| shift(r))
+            .copied()
+            .chain(out.groups.iter().map(|b| b.title))
+            .chain(out.groups.iter().filter_map(super::super::check::title_band))
+            .map(shift)
             .collect();
         let free =
             |x: usize, y: usize| x < w && y < h && !blocks.iter().any(|b| b.contains_point(x, y));

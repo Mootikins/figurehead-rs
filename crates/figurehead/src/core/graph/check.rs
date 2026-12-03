@@ -217,6 +217,14 @@ fn interior(r: &Rect) -> Rect {
     )
 }
 
+/// The rows of a title of more rows below the top border, across the
+/// group inside its border: a state composite has its title row and its
+/// divider row there. No route and no box goes into them.
+pub(crate) fn title_band(b: &GroupBox) -> Option<Rect> {
+    let inside = interior(&b.rect);
+    (b.title.h > 1 && inside.w > 0).then(|| Rect::new(inside.x, inside.y, inside.w, b.title.h - 1))
+}
+
 /// The cells of each divider column of a group, inside its border
 fn dividers(b: &GroupBox) -> impl Iterator<Item = Rect> + '_ {
     // From below the title rows to the bottom border
@@ -274,6 +282,7 @@ fn check_boxes(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) {
         // The title and the dividers have the key of the group itself, so
         // the sweep does not compare them with each other.
         parts[i].push((b.title, item));
+        parts[i].extend(title_band(b).map(|t| (t, item)));
         parts[i].extend(dividers(b).map(|d| (d, item)));
     }
 
@@ -445,6 +454,9 @@ fn check_cells(layout: &Layout, visits: &Visits, found: &mut Vec<Violation>) {
             add(found, Rule::GroupFrame, item, Some(Item::Group(GroupId(g))));
         };
         visits.inside(b.title).for_each(&mut breach);
+        if let Some(band) = title_band(b) {
+            visits.inside(band).for_each(&mut breach);
+        }
         if r.w == 0 || r.h == 0 {
             continue;
         }
@@ -590,13 +602,13 @@ fn check_labels(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec
     let nodes = layout.nodes.iter().enumerate();
     let mut parts: Vec<(Rect, Part)> = nodes
         .map(|(n, r)| (*r, Part::Box(Item::Node(NodeId(n)))))
-        .chain(
-            layout
-                .groups
-                .iter()
-                .enumerate()
-                .map(|(g, b)| (b.title, Part::Box(Item::Group(GroupId(g))))),
-        )
+        .chain(layout.groups.iter().enumerate().flat_map(|(g, b)| {
+            let part = Part::Box(Item::Group(GroupId(g)));
+            [Some(b.title), title_band(b)]
+                .into_iter()
+                .flatten()
+                .map(move |r| (r, part))
+        }))
         .chain(
             labels
                 .iter()
@@ -1118,6 +1130,28 @@ mod tests {
             .edges
             .push(route(&path(&[(14, 1), (14, 0), (4, 0), (4, 1)])));
         assert_eq!(rules(&graph, &layout), [Rule::GroupFrame]);
+    }
+
+    /// Review of B15, item I2: a title of more rows (a state composite: the
+    /// title row and the divider row below the border) blocks those rows
+    /// across the group. Edge 2 goes from C into the group in row 2, to A.
+    #[test]
+    fn r5_a_route_through_a_title_row() {
+        for (rows, broken) in [(1, false), (3, true)] {
+            let (mut graph, mut layout) = group();
+            graph.groups[0].title = Size::new(3, rows);
+            layout.groups[0].title = Rect::new(2, 0, 3, rows);
+            layout.nodes[0] = Rect::new(2, 4, 5, 3);
+            layout.edges[0] = route(&line((4, 7), (4, 8)));
+            graph.edges.push(edge(n(2), n(0), 1));
+            layout.edges.push(route(&path(&[(11, 2), (7, 2), (7, 5)])));
+            let found = rules(&graph, &layout);
+            assert_eq!(
+                found.contains(&Rule::GroupFrame),
+                broken,
+                "{rows}: {found:?}"
+            );
+        }
     }
 
     // R6

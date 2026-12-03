@@ -174,8 +174,9 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
                 let title = graph::padded_size(&state.label);
                 groups.push(Group {
                     parent: group,
-                    // The title row and the row of the divider below it
-                    title: Size::new(title.w, 2),
+                    // The top border, the title row and the divider row: no
+                    // route crosses the last two (see `check::title_band`)
+                    title: Size::new(title.w, 3),
                     flow: if child.has_regions() {
                         GroupFlow::Row
                     } else {
@@ -519,5 +520,27 @@ mod tests {
             "{:?}",
             placed.problems
         );
+    }
+
+    /// Review of B15, item I2 (demo/state.html#7): no route goes through
+    /// the title row or the divider row of a composite state.
+    #[test]
+    fn no_route_crosses_the_title_or_the_divider_of_a_composite() {
+        let placed = layout(
+            &parsed(
+                "stateDiagram-v2\n  state Active {\n    Idle\n  }\n  Inactive --> Idle: ACT\n  Active --> Active: LOG\n",
+            ),
+            1,
+        );
+        let out = placed.layout.as_ref().unwrap();
+        for b in &out.groups {
+            let r = b.rect;
+            let band = |&(x, y): &(usize, usize)| {
+                x > r.x && x + 1 < r.right() && (r.y + 1..=r.y + 2).contains(&y)
+            };
+            for route in out.edges.iter().flatten() {
+                assert!(!route.cells.iter().any(band), "{r:?} {:?}", route.cells);
+            }
+        }
     }
 }
