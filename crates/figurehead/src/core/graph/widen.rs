@@ -13,9 +13,9 @@ use super::{
 /// `slack` is the room a side needs besides its lines: the two corner
 /// cells and one free cell (3) for ER and class, whose labels stand beside
 /// the lines; 1 for a flowchart, so that a box with one line keeps its
-/// size. With `share`, the lines that can share a trunk at one side (not
-/// alone, the same style and the same mark at that end, no end label)
-/// count as one line.
+/// size. With `share`, the lines that can share a trunk at one side (see
+/// `Edge::shares`: not alone and no label; the same style and the same
+/// mark at that end) count as one line.
 pub(crate) fn layout_widened(
     graph: &mut Graph,
     slack: usize,
@@ -96,7 +96,7 @@ fn widen(
         // and the same end), so each loop counts at both of its sides.
         let looped = from == to;
         for (v, side, label, mark, start) in ends {
-            if share && !edge.alone && !looped && label.is_none() {
+            if share && edge.shares() && !looped {
                 let trunk = (v, side, edge.style.0, mark, start);
                 if trunks.contains(&trunk) {
                     continue;

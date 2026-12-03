@@ -378,6 +378,15 @@ pub(crate) struct Edge {
     pub alone: bool,
 }
 
+impl Edge {
+    /// True if the route may share cells with another route (R6): the
+    /// edge is not `alone` and has no label. A label on a shared trunk
+    /// would read as the label of each line of the trunk.
+    pub fn shares(&self) -> bool {
+        !self.alone && self.labels.places().iter().all(Option::is_none)
+    }
+}
+
 /// The input of the core
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Graph {

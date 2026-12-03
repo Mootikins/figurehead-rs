@@ -511,7 +511,7 @@ impl Grid {
             .or_insert_with(|| Vec::with_capacity(1));
         let same = |c: &&mut Class| {
             (c.to, c.style, c.straight, c.mark, c.alone)
-                == (edge.to, edge.style.0, straight, mark, edge.alone)
+                == (edge.to, edge.style.0, straight, mark, !edge.shares())
         };
         let class = match classes.iter_mut().position(|c| same(&c)) {
             Some(k) => &mut classes[k],
@@ -519,7 +519,7 @@ impl Grid {
                 classes.push(Class {
                     to: edge.to,
                     style: edge.style.0,
-                    alone: edge.alone,
+                    alone: !edge.shares(),
                     straight,
                     mark,
                     edges: Vec::with_capacity(1),
@@ -1044,7 +1044,7 @@ impl Search<'_> {
 
     /// True if terminal `t` is the end cell (or with `start`, the start
     /// cell) of another route that this edge can share: the same target
-    /// (or source), style and mark, and neither edge alone. The other edge
+    /// (or source), style and mark, and both edges share (see `Edge::shares`). The other edge
     /// is a sibling: both go to the next rank, in the order of the ranks,
     /// and their other ends are in one rank (as the subclasses of a UML
     /// tree).
@@ -1076,7 +1076,7 @@ impl Search<'_> {
         // A trunk ends in a mark: one arrow or one triangle for the tree. A
         // fan of lines without a mark keeps its own ports.
         t.mark.is_some()
-            && !this.alone
+            && this.shares()
             && near(self.edge)
             && self.grid.visits.get(&t.cell).is_some_and(|classes| {
                 classes.iter().any(|c| {
@@ -1151,7 +1151,7 @@ impl Search<'_> {
                 let crossing = matches!((straight, c.straight), (Some(a), Some(b)) if a != b);
                 let same_from = c.others_from(edge.from, self.edge, edge.from);
                 let shared = !c.alone
-                    && !edge.alone
+                    && edge.shares()
                     && c.style == edge.style.0
                     && c.mark == mark
                     && if c.to == edge.to {
@@ -1682,7 +1682,7 @@ impl Search<'_> {
             // same style, and the same target or the same source, not both.
             let same_from = c.others_from(this.from, self.edge, this.from);
             let shared = !c.alone
-                && !this.alone
+                && this.shares()
                 && c.style == this.style.0
                 && c.mark == mark
                 && if c.to == this.to {
@@ -1991,6 +1991,37 @@ mod tests {
         let out = good(&g);
         let end = |e: usize| *cells(&out, e).last().unwrap();
         assert_eq!(end(0), end(1), "{:?} {:?}", cells(&out, 0), cells(&out, 1));
+    }
+
+    /// Review of B16, item I1 (b16-labels.mmd): a line with a label never
+    /// joins a trunk, so that its label stays with its own line.
+    #[test]
+    fn lines_with_labels_do_not_join_one_trunk() {
+        for place in 0..3 {
+            let mut list = edges(&[(1, 0), (2, 0)]);
+            for e in &mut list {
+                e.marks.end = Some(MarkKind(0));
+                let label = Some(Size::new(3, 1));
+                match place {
+                    0 => e.labels.middle = label,
+                    1 => e.labels.start = label,
+                    _ => e.labels.end = label,
+                }
+            }
+            let g = graph(Direction::TopDown, vec![node(9, 3, None); 3], vec![], list);
+            let out = good(&g);
+            let shared = cells(&out, 0)
+                .iter()
+                .filter(|c| cells(&out, 1).contains(c))
+                .count();
+            assert_eq!(
+                shared,
+                0,
+                "{place}: {:?} {:?}",
+                cells(&out, 0),
+                cells(&out, 1)
+            );
+        }
     }
 
     /// As `edges_into_one_node_join_one_trunk`, with the mark at the
@@ -2457,8 +2488,11 @@ mod tests {
         let (plain, grouped) = (make(false), make(true));
         let (a, b) = (layout(&plain), layout(&grouped));
         let fails = |out: &Layout| out.violations.len();
+        // One more: the line to the outside node shares no trunk with a
+        // labelled loop (review of B16, item I1), and the group has less
+        // room for the labels than the plain layout.
         assert!(
-            fails(&b) <= fails(&a),
+            fails(&b) <= fails(&a) + 1,
             "{:?} > {:?}",
             b.violations,
             a.violations

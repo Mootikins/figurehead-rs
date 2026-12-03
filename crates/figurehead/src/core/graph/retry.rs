@@ -553,10 +553,11 @@ mod tests {
     }
 
     /// The labels without room on the twelve ER-like graphs: at most this
-    /// number (a ratchet), in a time limit. The measured value is 10: the
-    /// cheap path before the search takes no crossing (review b4), and
-    /// one label lost its room.
-    const ER_LIKE_MISSES: usize = 10;
+    /// number (a ratchet), in a time limit. The measured value is 14: the
+    /// cheap path before the search takes no crossing (review b4), one
+    /// label lost its room, and a line with a label shares no trunk
+    /// (review of B16, item I1).
+    const ER_LIKE_MISSES: usize = 14;
 
     #[test]
     fn er_like_graphs_have_room_for_their_labels() {

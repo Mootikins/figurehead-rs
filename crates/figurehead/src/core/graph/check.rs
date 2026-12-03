@@ -495,7 +495,7 @@ fn check_cells(layout: &Layout, visits: &Visits, found: &mut Vec<Violation>) {
 
 /// True if two edges can share a trunk under the shared-cells rule
 fn may_share(a: &Edge, b: &Edge) -> bool {
-    !a.alone && !b.alone && a.style == b.style && (a.from == b.from || a.to == b.to)
+    a.shares() && b.shares() && a.style == b.style && (a.from == b.from || a.to == b.to)
 }
 
 /// The cells of a route

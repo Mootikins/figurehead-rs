@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Graph core: a box with no line into it stands one rank before its
   nearest target, not in the first rank. Its lines are short and cross
   fewer lines (flowchart demo 6 and 7: 17 crossings to 8).
+- Graph core: a line with a label (a middle, start or end label) shares no
+  cell with another line, so that its label reads as the label of that
+  line only. A box grows for its labelled lines.
 - Graph core: lines from sibling boxes into one box (or out of one box)
   with the same style and the same mark join one trunk and one mark. The
   inheritance lines of a class diagram draw as one UML tree, and the lines

@@ -262,8 +262,9 @@ pub(super) fn rank_units(graph: &Graph, tree: &Tree) -> Ranked {
                 let cells = shared.entry((edge.to, edge.style.0, r, home)).or_default();
                 // The edges go in the order of their sources, so an edge
                 // from the same source is the last one of a cell.
-                // An edge that is alone shares no lane cell.
-                let open = (!edge.alone)
+                // An edge that does not share (see `Edge::shares`) has its own lane cell.
+                let open = edge
+                    .shares()
                     .then(|| cells.iter_mut().find(|c| c.1.last() != Some(&edge.from)))
                     .flatten();
                 match open {
@@ -275,7 +276,7 @@ pub(super) fn rank_units(graph: &Graph, tree: &Tree) -> Ranked {
                         lane_rank.push(r);
                         lane_home.push(home);
                         let unit = count + lane_rank.len() - 1;
-                        if !edge.alone {
+                        if edge.shares() {
                             cells.push((unit, vec![edge.from]));
                         }
                         unit
