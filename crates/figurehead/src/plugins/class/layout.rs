@@ -528,6 +528,44 @@ mod tests {
             .with_type("int")
             .with_classifier(Classifier::Static);
         assert_eq!(format_member(&member), "-count: int$");
+        let formatted = format_member(
+            &Member::attribute("name")
+                .with_visibility(Visibility::Public)
+                .with_type("string"),
+        );
+        assert_eq!(formatted, "+name: string");
+        let method = format_member(
+            &Member::method("calc")
+                .with_visibility(Visibility::Private)
+                .with_params("")
+                .with_classifier(Classifier::Abstract),
+        );
+        assert_eq!(method, "-calc()*");
+    }
+
+    #[test]
+    fn test_format_member_with_params_and_return() {
+        let method = format_member(
+            &Member::method("deposit")
+                .with_visibility(Visibility::Public)
+                .with_params("amount")
+                .with_type("bool"),
+        );
+        assert_eq!(method, "+deposit(amount) : bool");
+    }
+
+    #[test]
+    fn test_class_width_accommodates_members() {
+        let mut db = ClassDatabase::new();
+        let mut class = Class::new("X");
+        class.add_attribute(
+            Member::attribute("veryLongAttributeName").with_type("VeryLongTypeName"),
+        );
+        db.add_class(class).unwrap();
+        let result = layout(&db);
+        // " veryLongAttributeName: VeryLongTypeName" (a space for the missing
+        // visibility), the padding and the borders
+        assert_eq!(result.classes[0].rect.w, 40 + 4);
     }
 
     #[test]
@@ -535,6 +573,7 @@ mod tests {
         assert_eq!(translate_generics("List~int~"), "List<int>");
         assert_eq!(translate_generics("List~List~int~~"), "List<List<int>>");
         assert_eq!(translate_generics("Map~K, V~"), "Map<K, V>");
+        assert_eq!(translate_generics("plain"), "plain");
     }
 
     fn two(direction: Option<ClassDirection>) -> ClassLayoutResult {
