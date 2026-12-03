@@ -120,19 +120,26 @@ pub(crate) fn layout(database: &RequirementDatabase) -> RequirementLayoutResult 
         .iter()
         .filter_map(|r| Some((index(&r.source)?, index(&r.target)?, r.kind.label())))
         .collect();
+    let direction = match database.direction() {
+        Direction::TopBottom => Flow::TopDown,
+        Direction::BottomTop => Flow::BottomUp,
+        Direction::LeftRight => Flow::LeftRight,
+        Direction::RightLeft => Flow::RightLeft,
+    };
     let graph = Graph {
-        direction: match database.direction() {
-            Direction::TopBottom => Flow::TopDown,
-            Direction::BottomTop => Flow::BottomUp,
-            Direction::LeftRight => Flow::LeftRight,
-            Direction::RightLeft => Flow::RightLeft,
-        },
+        direction,
         nodes: contents
             .iter()
-            .map(|(_, _, size)| graph::Node {
+            .map(|(_, fields, size)| graph::Node {
                 size: *size,
                 group: None,
-                ports: Sides::off_corners(*size),
+                // A box with fields has a divider below its name (row 3).
+                ports: Sides::off_dividers(
+                    *size,
+                    direction,
+                    true,
+                    if fields.is_empty() { &[] } else { &[3] },
+                ),
                 beside: None,
             })
             .collect(),

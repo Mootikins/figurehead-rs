@@ -258,6 +258,9 @@ test_entity - satisfies -> test_req
         arrow.is_some_and(|y| y == label || y + 1 == label),
         "expected side-by-side boxes:\n{output}"
     );
+    // Review of B15: the arrow meets test_req on a side row, not on its
+    // divider row (no `▶├`).
+    assert!(!output.contains("▶├"), "{output}");
 }
 
 #[test]
