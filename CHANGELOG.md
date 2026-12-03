@@ -258,6 +258,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   different width when the drawn text was read again, so a border could
   move.
 
+### Fixed known limits of 0.5.0
+
+Each line names a known limit of 0.5.0 that this version fixes. An input
+of each kind was tested.
+
+- Dense flowchart, class, ER and C4 graphs: the graph core places each
+  route and each label by the layout rules, and it gives a layout warning
+  for each label without room. A label without room still covers other
+  lines, or it is a footnote below the drawing (see "Known limits").
+- `tests/layout_invariants.rs` has no ignored test.
+- A subgraph title no longer covers an edge that enters through the top
+  border.
+- The labels of a state split no longer overlap.
+- A state note is kept if its state is in a composite state and the
+  `note` line is outside the composite block.
+- Deep nests are fast: 1000 levels of composite states take 0.15 s, and
+  2000 levels take 0.6 s (release).
+- Flowchart supports a quoted label on more than one line. Class supports
+  nested generics in a class name, such as `class Box~List~T~~`.
+- If copies of one state transition have different labels, each label
+  shows.
+
+### Known limits
+
+- In a dense graph, a label without room covers other lines, or it is a
+  footnote below the drawing. Each such label gives a layout warning.
+- Large flowcharts are slow (release build): 500 nodes take 1.2 s, 500
+  nodes in subgraphs take 2.7 s, and 2000 nodes take 18 s and 850 MB of
+  memory. 2000 levels of composite states use 760 MB. A program that
+  renders untrusted input must limit the input size.
+- `validate` cannot find a dropped line in sequence, gitGraph, timeline,
+  journey, kanban and info diagrams.
+- For a repeated gitGraph commit ID, Figurehead warns as Mermaid does, but
+  it draws the commit at a different place.
+- A terminal that shows a joined emoji or a VS16 emoji (such as ❤️) in 2
+  cells can show the border after it in a different column.
+
 ## [0.5.0] - 2026-12-02
 
 This version adds 18 diagram types and changes the public API. Figurehead
