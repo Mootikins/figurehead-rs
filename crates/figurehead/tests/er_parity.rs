@@ -574,3 +574,21 @@ fn many_parallel_relationships_keep_labels_whole_and_lines_below() {
     rows.dedup();
     assert_eq!(rows.len(), 6, "two labels share a row in:\n{out}");
 }
+
+#[test]
+fn a_fan_of_four_relationships_has_no_crossing() {
+    // The Mermaid demo er.html#4: four relationships from Person to four
+    // boxes below it, with long labels
+    let out = render(
+        "erDiagram\n  p[Person] {\n    string firstName\n    string lastName\n  }\n  \
+         a[\"Customer Account\"] {\n    string email\n  }\n  \
+         b[\"Customer Account Secondary\"] {\n    string email\n  }\n  \
+         c[\"Customer Account Tertiary\"] {\n    string email\n  }\n  \
+         d[\"Customer Account Nth\"] {\n    string email\n  }\n  \
+         p ||--o| a : \"has<br />one\"\n  \
+         p ||--o| b : \"has<br />one<br />two\"\n  \
+         p ||--o| c : \"has<br />one<br />two<br />three\"\n  \
+         p ||--o| d : \"has<br />one<br />two<br />three<br />...<br />Nth\"\n",
+    );
+    assert_eq!(out.matches('┼').count(), 0, "in:\n{out}");
+}

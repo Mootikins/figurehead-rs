@@ -262,7 +262,25 @@ pub(crate) fn route_with(
     let mut routes: Vec<Option<Route>> = vec![None; edges.len()];
     let mut stuck = Vec::new();
     let mut done = vec![false; edges.len()];
-    let order = first.iter().copied().chain(0..edges.len());
+    // The other edges go from the longest distance across the ranks to the
+    // shortest. In a fan, the outer route then takes the outer port and the
+    // first turn (see `router::route`), and the inner routes turn below it,
+    // without a crossing.
+    let across_x = matches!(boxes.direction, Direction::TopDown | Direction::BottomUp);
+    let center = |end: End| {
+        let r = match end {
+            End::Node(v) => boxes.nodes[v.0],
+            End::Group(g) => boxes.groups[g.0].rect,
+        };
+        if across_x {
+            2 * r.x + r.w
+        } else {
+            2 * r.y + r.h
+        }
+    };
+    let mut rest: Vec<usize> = (0..edges.len()).collect();
+    rest.sort_by_key(|&e| std::cmp::Reverse(center(edges[e].from).abs_diff(center(edges[e].to))));
+    let order = first.iter().copied().chain(rest);
     for e in order {
         if std::mem::replace(&mut done[e], true) || !edges[e].visible {
             continue;
@@ -1597,10 +1615,10 @@ mod tests {
                 })
                 .collect()
         };
-        let shared = |alone: bool| {
+        let shared = |alone: bool, w: usize| {
             let g = graph(
                 Direction::TopDown,
-                vec![node(5, 3, None); 5],
+                vec![node(w, 3, None); 5],
                 vec![],
                 edges(alone),
             );
@@ -1612,8 +1630,10 @@ mod tests {
                     .any(|b| a.cells.iter().any(|c| b.cells.contains(c)))
             })
         };
-        assert!(shared(false));
-        assert!(!shared(true));
+        // Three ports on a side: four edges share them.
+        assert!(shared(false, 5));
+        // Alone edges need a port each, and then they need no crossing.
+        assert!(!shared(true, 13));
     }
 
     /// Each of 100 plain random graphs with a fixed seed has a legal route

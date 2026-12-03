@@ -15,6 +15,13 @@ use std::collections::{BinaryHeap, HashMap};
 /// Cost added for every 90 degree turn in a route
 pub const TURN_COST: u32 = 5;
 
+/// The most that a run across the start direction adds to a step, for its
+/// distance to the starts (see `route`)
+const EARLY: usize = 7;
+
+/// The cost of one step, in the units of the search (see `route`)
+const STEP: u32 = 64;
+
 /// Travel direction on the grid
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dir {
@@ -115,6 +122,34 @@ pub fn route(
         return None;
     }
 
+    // Costs are in 1/64 of a step. Of two paths with the same steps and
+    // turns, the one whose runs across the start direction are nearer to
+    // the starts costs less: the route turns early. In a fan from one box,
+    // the route stage routes the outer edges first; they turn early, and
+    // the inner routes turn below them, without a crossing.
+    let down = starts.first().is_some_and(|s| !s.dir.is_horizontal());
+    let mut near: Vec<usize> = starts
+        .iter()
+        .map(|s| if down { s.y } else { s.x })
+        .collect();
+    near.sort_unstable();
+    near.dedup();
+    let early = |x: usize, y: usize, d: Dir| -> u32 {
+        if d.is_horizontal() != down {
+            return 0;
+        }
+        let at = if down { y } else { x };
+        let k = near.partition_point(|&v| v < at);
+        let gap = [k.checked_sub(1), Some(k)]
+            .into_iter()
+            .flatten()
+            .filter_map(|i| near.get(i))
+            .map(|&v| v.abs_diff(at))
+            .min()
+            .unwrap_or(0);
+        gap.min(EARLY) as u32
+    };
+
     let mut dist: HashMap<usize, u32> = HashMap::new();
     let mut prev: HashMap<usize, usize> = HashMap::new();
     let mut heap: BinaryHeap<Reverse<(u32, usize)>> = BinaryHeap::new();
@@ -124,9 +159,10 @@ pub fn route(
             continue;
         }
         let id = state(s.x, s.y, s.dir);
-        if s.cost < *dist.get(&id).unwrap_or(&u32::MAX) {
-            dist.insert(id, s.cost);
-            heap.push(Reverse((s.cost, id)));
+        let cost = s.cost * STEP;
+        if cost < *dist.get(&id).unwrap_or(&u32::MAX) {
+            dist.insert(id, cost);
+            heap.push(Reverse((cost, id)));
         }
     }
 
@@ -146,8 +182,8 @@ pub fn route(
         if let Some((nx, ny)) = d.step(x, y) {
             if nx < width && ny < height {
                 let step_cost = match passable(nx, ny, d) {
-                    Pass::Free => Some(1),
-                    Pass::Cross(k) => Some(1 + k),
+                    Pass::Free => Some(STEP + early(nx, ny, d)),
+                    Pass::Cross(k) => Some((1 + k) * STEP + early(nx, ny, d)),
                     Pass::Blocked => None,
                 };
                 if let Some(k) = step_cost {
@@ -177,7 +213,7 @@ pub fn route(
                 if goal_set.contains_key(&nid) {
                     continue;
                 }
-                let nc = cost + TURN_COST;
+                let nc = cost + TURN_COST * STEP;
                 if nc < *dist.get(&nid).unwrap_or(&u32::MAX) {
                     dist.insert(nid, nc);
                     prev.insert(nid, id);
