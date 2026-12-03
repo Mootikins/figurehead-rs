@@ -467,7 +467,12 @@ impl Grid {
         straight: Option<Axis>,
         mark: Option<CellMark>,
     ) {
-        let classes = self.visits.entry(cell).or_default();
+        // Most cells hold one class with one edge: a capacity of one keeps
+        // the grid of a large layout small (the default is four).
+        let classes = self
+            .visits
+            .entry(cell)
+            .or_insert_with(|| Vec::with_capacity(1));
         let same = |c: &&mut Class| {
             (c.to, c.style, c.straight, c.mark, c.alone)
                 == (edge.to, edge.style.0, straight, mark, edge.alone)
@@ -481,8 +486,8 @@ impl Grid {
                     alone: edge.alone,
                     straight,
                     mark,
-                    edges: Vec::new(),
-                    froms: Vec::new(),
+                    edges: Vec::with_capacity(1),
+                    froms: Vec::with_capacity(1),
                 });
                 classes.last_mut().expect("pushed")
             }

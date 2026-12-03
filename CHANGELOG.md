@@ -50,6 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The graph layout (flowchart, ER, class, requirement, C4) has a work budget.
+  The route searches of one layout visit at most one search state for each
+  four cells of the first layout plus 500 for each edge. When the budget is
+  spent, each failed line keeps its fallback route and a Layout warning. A
+  flowchart of 2000 nodes now takes about 2.6 s in a release build, not 68 s.
+  A route tries a straight, L or Z path before the search, so some lines
+  take another path.
+
 - Flowcharts use the graph core for the layout. Edges do not go through
   nodes, a dotted and a thick edge do not share a line, and an edge label
   does not cover another label or a line. A quoted link text on two lines

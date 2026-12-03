@@ -452,6 +452,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
     let mut ranks = placed.ranks.clone();
     let mut margin = route::MARGIN;
     let mut boxes = Boxes::new(graph, placed).grown(margin);
+    router::set_budget(work_budget(boxes.size, edges.len()));
     let mut routed = route(&boxes, edges);
     let (mut labels, mut unplaced) =
         place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
@@ -462,7 +463,8 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
     let mut before: (Vec<Stuck>, Vec<Unplaced>) = (Vec::new(), Vec::new());
     let mut older: (Vec<Stuck>, Vec<Unplaced>) = (Vec::new(), Vec::new());
     for _ in 0..edges.len() + label_count {
-        if routed.stuck.is_empty() && unplaced.is_empty() {
+        // The work budget is spent: the failed edges keep their fallbacks.
+        if (routed.stuck.is_empty() && unplaced.is_empty()) || router::spent() {
             break;
         }
         let add = retry::growth(
@@ -561,8 +563,26 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             }
         }
     }
-    best.layout(edges)
+    let out = best.layout(edges);
+    router::set_budget(u64::MAX);
+    out
 }
+
+/// The search states that the route searches of one layout may visit
+/// together: one for each `CELLS_PER_WORK` cells of the first layout and
+/// `EDGE_WORK` for each edge, at least `MIN_WORK`, so that no input runs
+/// for minutes. A failed edge after that gets its
+/// fallback route and a Violation.
+fn work_budget(size: Size, edges: usize) -> u64 {
+    (size.w as u64 * size.h as u64 / CELLS_PER_WORK + EDGE_WORK * edges as u64).max(MIN_WORK)
+}
+
+/// The cells of the first layout for each search state of the budget
+const CELLS_PER_WORK: u64 = 4;
+/// The least work budget: a small layout never meets the budget
+const MIN_WORK: u64 = 2_000_000;
+/// The search states for each edge
+const EDGE_WORK: u64 = 500;
 
 /// The failures of one round. A label without a fallback row of its own
 /// counts two times, so a round that gives it a row is better.
@@ -614,10 +634,12 @@ pub(crate) fn layout_placed(
     .grown(margin);
     // One round, with the same end as the last round of `layout`
     // (`Best::finish`), so that the two paths cannot differ there.
+    router::set_budget(work_budget(boxes.size, edges.len()));
     let routed = route(&boxes, edges);
     let (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
     let best = Best::of(&boxes, &routed, &labels, &unplaced);
     let (out, (x0, y0)) = best.finish(edges).trimmed_by();
+    router::set_budget(u64::MAX);
     (out, (margin - x0, margin - y0))
 }
 

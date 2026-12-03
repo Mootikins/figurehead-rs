@@ -206,6 +206,11 @@ pub fn route_turning(
 
     let mut found: Option<usize> = None;
     while let Some(Reverse((f, id))) = heap.pop() {
+        // The work budget of the layout (see `budget`): a search stops when
+        // it is spent, and the edge gets its fallback.
+        if !spend() {
+            break;
+        }
         let cost = sc.dist(id);
         if f > cost + bound(id) {
             continue;
@@ -279,6 +284,29 @@ pub fn route_turning(
     cells
 }
 
+/// Set the work budget of a layout: the number of search states that all
+/// route searches together may visit. `u64::MAX` is no limit.
+pub fn set_budget(states: u64) {
+    BUDGET.with(|b| b.set(states));
+}
+
+/// True if the budget still has room for one more state (and spend it)
+pub fn spend() -> bool {
+    BUDGET.with(|b| {
+        let left = b.get();
+        if left == 0 {
+            return false;
+        }
+        b.set(left - 1);
+        true
+    })
+}
+
+/// True if the work budget is spent
+pub fn spent() -> bool {
+    BUDGET.with(|b| b.get() == 0)
+}
+
 /// The arrays of a search, kept from search to search
 #[derive(Default)]
 struct Scratch {
@@ -324,6 +352,8 @@ impl Scratch {
 }
 
 thread_local! {
+    /// The search states that the layout may still visit
+    static BUDGET: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
     static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
 }
 
