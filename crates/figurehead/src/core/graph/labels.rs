@@ -107,11 +107,12 @@ pub(crate) fn place_labels(
     }
     // After all labels with room, a label without room gets a fallback:
     // beside its own line (or centered on it), in a row with no other
-    // fallback label. It can cover other routes, but not a box or a label.
-    // The rows go from the start of the route, so their order follows the
-    // order of the edges. A label without such a row stands beside its line
-    // at the middle and can cover anything; the retry grows its gap.
-    let mut rows: Vec<usize> = Vec::new();
+    // fallback label near it (`near_in_row`). It can cover other routes,
+    // but not a box or a label. The rows go from the start of the route,
+    // so their order follows the order of the edges. A label without such
+    // a row gets a footnote marker, and the retry grows its gap.
+    // The fallback rectangles so far. A row is taken only near them.
+    let mut rows: Vec<Rect> = Vec::new();
     let mut notes = 0;
     for u in &mut unplaced {
         let Some(route) = &routes[u.edge] else {
@@ -121,24 +122,34 @@ pub(crate) fn place_labels(
         let ends = [cells[0], cells[cells.len() - 1]];
         let s = u.size;
         let anchors: Vec<usize> = match u.place {
-            Place::Middle => (1..cells.len().saturating_sub(1)).collect(),
+            Place::Middle => (0..cells.len()).collect(),
             Place::Start => (0..cells.len().min(NEAR_END + 1)).collect(),
             Place::End => (cells.len().saturating_sub(NEAR_END + 1)..cells.len())
                 .rev()
                 .collect(),
         };
+        // After the line, before it (ending next to it), or centered on it
         let beside = |&(x, y): &(usize, usize)| {
-            let y = y.saturating_sub((s.h.saturating_sub(1)) / 2);
-            [Rect::new(x + 1, y, s.w, s.h), on_route((x, y), s)]
+            let top = y.saturating_sub((s.h.saturating_sub(1)) / 2);
+            [
+                Some(Rect::new(x + 1, top, s.w, s.h)),
+                x.checked_sub(s.w).map(|x| Rect::new(x, top, s.w, s.h)),
+                Some(on_route((x, y), s)),
+            ]
         };
+        // A fallback can stand outside the layout, which then grows.
         let fits = |r: &Rect| {
-            r.right() <= size.w
-                && r.bottom() <= size.h
-                && !placed.overlaps(r)
-                && (r.y..r.bottom()).all(|y| !rows.contains(&y))
-                && cells_of(r).all(|c| !ends.contains(&c) && occupied.is_open(c))
+            !placed.overlaps(r)
+                && !rows.iter().any(|o| near_in_row(o, r))
+                && cells_of(r).all(|c| {
+                    c.0 >= size.w || c.1 >= size.h || (!ends.contains(&c) && occupied.is_open(c))
+                })
         };
-        let found = anchors.iter().flat_map(|&k| beside(&cells[k])).find(fits);
+        let found = anchors
+            .iter()
+            .flat_map(|&k| beside(&cells[k]))
+            .flatten()
+            .find(fits);
         u.row = found.is_some();
         // Without such a row: a footnote marker `[n]` beside the route, on
         // free cells (it covers no route), and the text in a list below
@@ -200,12 +211,18 @@ pub(crate) fn place_labels(
             )
         });
         if u.row {
-            rows.extend(rect.y..rect.bottom());
+            rows.push(rect);
         }
         placed.add(rect);
         *out[u.edge].at_mut(u.place) = Some(rect);
     }
     (out, unplaced)
+}
+
+/// True if two rectangles share a row and stand less than 2 columns apart
+/// (or overlap) in it: two fallback labels so near need rows of their own.
+fn near_in_row(a: &Rect, b: &Rect) -> bool {
+    a.y < b.bottom() && b.y < a.bottom() && a.x < b.right() + 2 && b.x < a.right() + 2
 }
 
 /// The side of a tile of the label index
