@@ -184,40 +184,11 @@ impl RequirementLayoutAlgorithm {
             })
             .collect();
         let placed = graph::label_texts(&out, &labels, 1);
-        let mut problems: Vec<(String, String)> = placed
-            .problems
-            .iter()
-            .map(|p| {
-                let text = &p.text;
-                let reason = match p.note {
-                    Some(n) => {
-                        format!("the label '{text}' has no room, so it is footnote [{n}] below the drawing")
-                    }
-                    None => format!("the label '{text}' has no room, so it covers other lines"),
-                };
-                (rel_text(p.edge.0), reason)
-            })
-            .collect();
-        problems.extend(
-            out.violations
-                .iter()
-                .filter(|v| v.rule != graph::Rule::Label)
-                .map(|v| {
-                    let part = match v.item {
-                        Item::Edge(e) => rel_text(e.0),
-                        Item::Node(n) => nodes[n.0].name().to_string(),
-                        Item::Group(g) => format!("group {}", g.0),
-                    };
-                    let reason = match v.rule {
-                        graph::Rule::Path => {
-                            "the relationship has no free route, so its line can cross other lines"
-                                .to_string()
-                        }
-                        rule => format!("the layout breaks the rule {rule:?}"),
-                    };
-                    (part, reason)
-                }),
-        );
+        let problems = graph::problems(&out, &placed, |item| match item {
+            Item::Edge(e) => rel_text(e.0),
+            Item::Node(n) => nodes[n.0].name().to_string(),
+            Item::Group(g) => format!("group {}", g.0),
+        });
         let positioned = nodes
             .iter()
             .zip(contents)

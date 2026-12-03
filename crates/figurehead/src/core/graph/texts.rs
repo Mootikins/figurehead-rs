@@ -2,7 +2,7 @@
 //! footnotes, and the reason for each label without room. Each plugin
 //! with edge labels uses it, so the footnote rules are in one place.
 
-use super::{EdgeId, EdgeLabels, Layout, Place};
+use super::{EdgeId, EdgeLabels, Item, Layout, Place, Rule};
 
 /// The label texts of a layout, ready to draw
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,4 +97,39 @@ pub(crate) fn with_footnotes(mut drawing: String, footnotes: &[String]) -> Strin
         drawing.push_str(note);
     }
     drawing
+}
+
+/// The layout failures as `(part, reason)` pairs, with the default English
+/// text: each label without room, then each other broken rule. `name`
+/// gives the name of an edge, a node or a group, for example `A to B`.
+pub(crate) fn problems(
+    layout: &Layout,
+    texts: &LabelTexts,
+    name: impl Fn(Item) -> String,
+) -> Vec<(String, String)> {
+    let labels = texts.problems.iter().map(|p| {
+        let text = &p.text;
+        let reason = match p.note {
+            Some(n) => {
+                format!("the label '{text}' has no room, so it is footnote [{n}] below the drawing")
+            }
+            None => format!("the label '{text}' has no room, so it covers other lines"),
+        };
+        (name(Item::Edge(p.edge)), reason)
+    });
+    let others = layout
+        .violations
+        .iter()
+        .filter(|v| v.rule != Rule::Label)
+        .map(|v| {
+            let reason = match v.rule {
+                Rule::Path => {
+                    "the relationship has no free route, so its line can cross other parts"
+                        .to_string()
+                }
+                rule => format!("the layout breaks the rule {rule:?}"),
+            };
+            (name(v.item), reason)
+        });
+    labels.chain(others).collect()
 }

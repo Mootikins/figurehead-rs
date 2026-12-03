@@ -9,7 +9,7 @@ use tracing::{debug, span, Level};
 use super::database::{Attribute, ErDatabase, ErDirection};
 use crate::core::graph::{
     self, End, Graph, Item, Marks, Node, NodeId, Route, Side, Sides, Size, Spacing, Span,
-    StyleClass, Violation,
+    StyleClass,
 };
 use crate::core::{pad_text, text_cells, Direction, Rect};
 
@@ -219,28 +219,11 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
     let rel_text = |e: usize| format!("{} to {}", rels[e].0.from, rels[e].0.to);
     // ER pads each label with one space at each side.
     let placed = graph::label_texts(&out, &texts, 1);
-    let mut problems: Vec<(String, String)> = placed
-        .problems
-        .iter()
-        .map(|p| {
-            let text = &p.text;
-            let reason = match p.note {
-                Some(n) => {
-                    format!(
-                        "the label '{text}' has no room, so it is footnote [{n}] below the drawing"
-                    )
-                }
-                None => format!("the label '{text}' has no room, so it covers other lines"),
-            };
-            (rel_text(p.edge.0), reason)
-        })
-        .collect();
-    problems.extend(
-        out.violations
-            .iter()
-            .filter(|v| v.rule != graph::Rule::Label)
-            .map(|v| problem(v, &rel_text, |n| db.entities()[n].name.clone())),
-    );
+    let problems = graph::problems(&out, &placed, |item| match item {
+        Item::Edge(e) => rel_text(e.0),
+        Item::Node(n) => db.entities()[n.0].name.clone(),
+        Item::Group(g) => format!("group {}", g.0),
+    });
     let entities = boxes
         .into_iter()
         .zip(&out.nodes)
@@ -330,29 +313,6 @@ fn widen(graph: &mut Graph, out: &graph::Layout, direction: ErDirection) -> bool
         }
     }
     grew
-}
-
-/// The part and the reason of one layout failure
-fn problem(
-    v: &Violation,
-    rel_text: &impl Fn(usize) -> String,
-    entity: impl Fn(usize) -> String,
-) -> (String, String) {
-    let part = match v.item {
-        Item::Edge(e) => rel_text(e.0),
-        Item::Node(n) => entity(n.0),
-        Item::Group(g) => format!("group {}", g.0),
-    };
-    let reason = match v.rule {
-        graph::Rule::Label => {
-            "a label of the relationship has no room, so it can cover other parts".to_string()
-        }
-        graph::Rule::Path => {
-            "the relationship has no free route, so its line can cross other parts".to_string()
-        }
-        rule => format!("the layout breaks the rule {rule:?}"),
-    };
-    (part, reason)
 }
 
 #[cfg(test)]
