@@ -127,18 +127,39 @@ pub(crate) fn check(graph: &Graph, layout: &Layout) -> Vec<Violation> {
     found
 }
 
-/// The innermost group that holds both ends of `edge`, if any
+/// The innermost group that holds both ends of `edge`, if any. An edge
+/// between a group and a member ends inside its border, so that group
+/// holds it; a self loop of a group goes around it, in its parent.
 pub(crate) fn holder(graph: &Graph, edge: &Edge) -> Option<GroupId> {
+    holder_in(
+        edge,
+        |h| graph.groups.get(h.0).and_then(|g| g.parent),
+        |v| graph.group_of(v),
+        |end, g| graph.inside(end, g),
+        graph.groups.len(),
+    )
+}
+
+/// `holder`, with the parent of each group, the group of each node, the
+/// `inside` test and the number of groups
+pub(crate) fn holder_in(
+    edge: &Edge,
+    parent: impl Fn(GroupId) -> Option<GroupId>,
+    group_of: impl Fn(NodeId) -> Option<GroupId>,
+    inside: impl Fn(End, GroupId) -> bool,
+    groups: usize,
+) -> Option<GroupId> {
     let mut at = match edge.from {
-        End::Node(v) => graph.group_of(v),
-        End::Group(h) => graph.groups.get(h.0).and_then(|g| g.parent),
+        End::Node(v) => group_of(v),
+        End::Group(h) if edge.to == End::Group(h) => parent(h),
+        End::Group(h) => Some(h),
     };
-    for _ in 0..=graph.groups.len() {
+    for _ in 0..=groups {
         let g = at?;
-        if graph.inside(edge.to, g) {
+        if inside(edge.to, g) || (edge.to == End::Group(g) && edge.from != edge.to) {
             return Some(g);
         }
-        at = graph.groups.get(g.0).and_then(|h| h.parent);
+        at = parent(g);
     }
     None
 }

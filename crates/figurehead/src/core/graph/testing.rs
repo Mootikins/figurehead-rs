@@ -102,6 +102,9 @@ pub(super) struct Shape {
     pub labels: bool,
     /// Each edge shares no cell (`Edge::alone`)
     pub alone: bool,
+    /// Random flows of the groups: Shared, Own (with a random direction)
+    /// or Row
+    pub flows: bool,
 }
 
 impl Shape {
@@ -114,11 +117,41 @@ impl Shape {
         invisible: true,
         labels: false,
         alone: false,
+        flows: false,
     };
 }
 
 /// A random graph with the limits of `shape`
 pub(super) fn graphs_with(shape: Shape) -> BoxedStrategy<Graph> {
+    let graphs = labelled(shape);
+    if !shape.flows {
+        return graphs;
+    }
+    // The flows come after the graph, so that the graphs without flows
+    // stay the same graphs for one seed.
+    graphs
+        .prop_flat_map(|g| {
+            let count = g.groups.len();
+            (
+                Just(g),
+                prop::collection::vec((0usize..6, 0usize..4), count),
+            )
+        })
+        .prop_map(|(mut g, flows)| {
+            for (group, (kind, d)) in g.groups.iter_mut().zip(flows) {
+                group.flow = match kind {
+                    0..=2 => GroupFlow::Shared,
+                    3 | 4 => GroupFlow::Own(DIRECTIONS[d]),
+                    _ => GroupFlow::Row,
+                };
+            }
+            g
+        })
+        .boxed()
+}
+
+/// A random graph with the limits of `shape`, with labels if it asks
+fn labelled(shape: Shape) -> BoxedStrategy<Graph> {
     let graphs = unlabelled(shape);
     if !shape.labels {
         return graphs.boxed();

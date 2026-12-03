@@ -135,18 +135,14 @@ impl Boxes {
     /// The box of the innermost group that holds both ends of `edge`: the
     /// route and the labels of the edge stay inside it (R8)
     pub fn wall(&self, edge: &Edge) -> Option<Rect> {
-        let mut at = match edge.from {
-            End::Node(v) => self.node_group[v.0],
-            End::Group(h) => self.group_parent[h.0],
-        };
-        for _ in 0..=self.groups.len() {
-            let g = at?;
-            if self.inside(edge.to, g) {
-                return Some(self.groups[g.0].rect);
-            }
-            at = self.group_parent[g.0];
-        }
-        None
+        let g = super::check::holder_in(
+            edge,
+            |h| self.group_parent[h.0],
+            |v| self.node_group[v.0],
+            |end, g| self.inside(end, g),
+            self.groups.len(),
+        )?;
+        Some(self.groups[g.0].rect)
     }
 
     /// True if `end` is inside group `g` (see `Graph::inside`)
@@ -2087,6 +2083,7 @@ mod tests {
         invisible: false,
         labels: false,
         alone: false,
+        flows: false,
     };
 
     /// Plain random graphs: one style, an arrow at the end of each edge, and
@@ -2100,6 +2097,7 @@ mod tests {
         invisible: false,
         labels: false,
         alone: false,
+        flows: false,
     };
 
     /// Roomy graphs with random labels
@@ -2653,6 +2651,31 @@ mod tests {
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(128))]
+
+        /// Review b4, item I2: the same rules with nested groups of the
+        /// three flows (Shared, Own with a random direction, Row), so that
+        /// the layout of `own.rs` meets random graphs too
+        #[test]
+        fn each_broken_rule_with_group_flows_names_a_reported_edge(
+            g in prop_oneof![
+                graphs_with(Shape { flows: true, ..Shape::ANY }),
+                graphs_with(Shape { flows: true, ..LABELLED }),
+                graphs_with(Shape { flows: true, ..ROOMY }),
+            ]
+        ) {
+            let out = layout(&g);
+            let failed: Vec<Item> = out.violations.iter().map(|v| v.item).collect();
+            for v in check(&g, &out) {
+                let named = failed.contains(&v.item) || v.other.is_some_and(|o| failed.contains(&o));
+                prop_assert!(named, "{:?}", v);
+            }
+            prop_assert_eq!(hidden_labels(&g, &out), 0);
+            for r in out.edges.iter().flatten() {
+                let inside = r.cells.iter().any(|&(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
+                prop_assert!(!inside, "fallback {} {:?}", r.fallback, r.cells);
+            }
+            prop_assert_eq!(layout(&g), out);
+        }
 
         /// The stage reports each edge that it cannot route: each broken
         /// rule names such an edge. The graphs come from two families:

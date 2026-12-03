@@ -169,7 +169,10 @@ pub(crate) fn place_labels(
         // Without such a row: a footnote marker `[n]` beside the route, on
         // free cells (it covers no route), and the text in a list below
         // the drawing (the plugin draws the list).
-        let marker = || {
+        // `strict`: inside the group of the edge (R8). A marker outside it
+        // is better than a label on a box, so the last try leaves it.
+        let marker = |strict: bool| {
+            let within = |e: usize, r: &Rect| !strict || within(e, r);
             let m = Size::new((notes + 1).to_string().len() + 2, 1);
             // A marker can stand outside the layout, which then grows. It
             // takes free cells; if none are free, cells of other routes.
@@ -214,7 +217,7 @@ pub(crate) fn place_labels(
         };
         let found = match found {
             Some(rect) => Some(rect),
-            None => marker().inspect(|_| {
+            None => marker(true).or_else(|| marker(false)).inspect(|_| {
                 notes += 1;
                 u.note = Some(notes);
             }),
