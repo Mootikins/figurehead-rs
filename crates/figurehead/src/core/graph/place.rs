@@ -35,7 +35,7 @@ use super::notes::{foot, Foot, NoteList};
 use super::order::order_units;
 use super::rank::{rank_units, Ranked};
 use super::tree::Tree;
-use super::{Direction, End, Graph, GroupBox, NodeId, Rect, Side, Sides, Size};
+use super::{Direction, End, Graph, GroupBox, GroupId, NodeId, Rect, Side, Sides, Size};
 
 /// The result of the placement stage
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +246,42 @@ fn measure(parts: &Parts, pos: &[usize]) -> Widths {
                 break;
             }
             if title_rank(c) == Some(r) {
+                spacer[c] = Some(r);
+            }
+        }
+    }
+
+    // So does a line from outside a group to a member in its title rank:
+    // it crosses the title border right above the member (plan rule 1.2).
+    // With title room, the member is not under the title, and the line
+    // meets it straight.
+    let end_rank = |end: End| match end {
+        End::Node(v) if graph.note(v).is_none() => Some(rank[v.0]),
+        End::Node(_) => None,
+        End::Group(g) => {
+            ranked
+                .spans
+                .get(g.0)
+                .copied()
+                .flatten()
+                .map(|s| if frame.back { s.1 } else { s.0 })
+        }
+    };
+    for e in &graph.edges {
+        for (end, other) in [(e.from, e.to), (e.to, e.from)] {
+            let End::Node(v) = end else { continue };
+            let (Some(r), Some(o)) = (end_rank(end), end_rank(other)) else {
+                continue;
+            };
+            // The other end is beyond the title border of the rank
+            if (frame.back && o <= r) || (!frame.back && o >= r) {
+                continue;
+            }
+            for c in tree.up(tree.home[v.0]).take_while(|&c| c != top) {
+                let g = GroupId(c);
+                if title_rank(c) != Some(r) || graph.inside(other, g) || other == End::Group(g) {
+                    break;
+                }
                 spacer[c] = Some(r);
             }
         }
@@ -802,8 +838,10 @@ mod tests {
         let placed = place(&g);
         assert_eq!(violations(&g, &placed), []);
         let b = &placed.groups[0];
-        assert_eq!(b.rect.w, 13); // the title (9) and 2 cells on each side
         assert_eq!(b.title, Rect::new(b.rect.x + 2, b.rect.y, 9, 1));
+        // The line from node 0 enters node 1 in the title rank: node 1 is
+        // not under the title (plan rule 1.2).
+        assert!(placed.nodes[1].x > b.title.right(), "{:?}", placed.nodes);
         assert!(before(Direction::TopDown, &placed.nodes[0], &b.rect));
     }
 

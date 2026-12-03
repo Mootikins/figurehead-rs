@@ -165,6 +165,20 @@ pub(super) fn layout(graph: &Graph, flat: fn(&Graph, usize) -> Layout) -> Option
     let mut index = vec![usize::MAX; top];
     let mut boxed = vec![usize::MAX; top];
 
+    // The `Own` groups that a line of the parent part meets, and those with
+    // a self loop (it goes around the box)
+    let mut met = vec![false; top];
+    let mut looped = vec![false; top];
+    for (e, edge) in graph.edges.iter().enumerate() {
+        for end in [edge.from, edge.to] {
+            if let End::Group(h) = end {
+                if flows[h.0].is_some() && edge_part[e] == part_of[h.0] {
+                    met[h.0] = true;
+                    looped[h.0] |= edge.from == edge.to;
+                }
+            }
+        }
+    }
     let mut parts: Vec<Option<Part>> = (0..=top).map(|_| None).collect();
     let mut notes = 0;
     for &c in &order {
@@ -217,9 +231,14 @@ pub(super) fn layout(graph: &Graph, flat: fn(&Graph, usize) -> Layout) -> Option
                 Err(g) => {
                     let inner = parts[g].as_ref().map(|p| &p.layout);
                     let size = inner.map_or(Size::default(), |l| l.size);
-                    // A line to the group meets its border, but not on the
-                    // title or the space before it.
-                    let mut ports = Sides::off_corners(size);
+                    // A line to the group meets its border on the sides that
+                    // face the ranks (all sides for a self loop), but not on
+                    // the title or the space before it.
+                    let mut ports = if looped[g] {
+                        Sides::off_corners(size)
+                    } else {
+                        Sides::rank_sides(size, direction)
+                    };
                     if let Some(b) = inner.and_then(|l| l.groups.first()) {
                         if b.title.w > 0 && b.title.y == b.rect.y {
                             ports.top.start = ports.top.start.max(b.title.right() + 1);
@@ -243,7 +262,14 @@ pub(super) fn layout(graph: &Graph, flat: fn(&Graph, usize) -> Layout) -> Option
                 } else {
                     group_in(tree.parent[g])
                 },
-                title: graph.groups[g].title,
+                // A group that a line of the parent meets gets 3 more title
+                // columns, so that its top border has free cells beside the
+                // title (plan rule 1.2). The title gets its size back below.
+                title: if g == c && met[c] && graph.groups[g].title.w > 0 {
+                    Size::new(graph.groups[g].title.w + 3, graph.groups[g].title.h)
+                } else {
+                    graph.groups[g].title
+                },
                 flow: GroupFlow::Shared,
             })
             .collect();
@@ -269,7 +295,12 @@ pub(super) fn layout(graph: &Graph, flat: fn(&Graph, usize) -> Layout) -> Option
         // The footnotes count on over the parts, in the order of the work
         // list, so that each marker has its final width when its part
         // finds room for it.
-        let layout = flat(&sub, notes);
+        let mut layout = flat(&sub, notes);
+        if c != top {
+            if let Some(b) = layout.groups.first_mut() {
+                b.title.w = b.title.w.min(graph.groups[c].title.w);
+            }
+        }
         notes += layout.fallbacks.iter().filter(|f| f.note.is_some()).count();
         parts[c] = Some(Part {
             layout,
@@ -420,6 +451,97 @@ mod tests {
         assert_eq!(check(&g, &out), []);
         assert_eq!(out.nodes[0].y, out.nodes[1].y);
         assert!(out.violations.is_empty(), "{:?}", out.violations);
+    }
+
+    /// Review b4, item I3 (b12-border.mmd): X above a Shared group S with
+    /// a title; the edge X -> a enters a from the top, straight, not
+    /// beside the title and around a.
+    #[test]
+    fn a_line_into_a_member_under_the_title_enters_from_the_top() {
+        // The ports face the ranks, as in a flowchart.
+        let ranked = |group| super::super::Node {
+            ports: super::super::Sides::rank_sides(Size::new(5, 3), Direction::TopDown),
+            ..node(5, 3, group)
+        };
+        let g = graph(
+            Direction::TopDown,
+            vec![ranked(Some(0)), ranked(Some(0)), ranked(None)],
+            vec![group(None, Size::new(4, 1))],
+            vec![edge(n(0), n(1)), edge(n(2), n(0))],
+        );
+        let out = layout(&g);
+        assert_eq!(check(&g, &out), []);
+        let route = out.edges[1].as_ref().expect("a route");
+        let last = route.cells[route.cells.len() - 1];
+        assert_eq!(
+            last.1 + 1,
+            out.nodes[0].y,
+            "{:?} {:?}",
+            route.cells,
+            out.nodes
+        );
+    }
+
+    /// Review b4, item I3 (b12-owntitle.mmd): a line to an Own group with
+    /// a long title meets its top border, beside the title.
+    #[test]
+    fn a_line_to_an_own_group_with_a_long_title_meets_the_top() {
+        let mut s = own(None, Direction::LeftRight);
+        s.title = Size::new(26, 1);
+        let g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, Some(0)), node(5, 3, Some(0)), node(5, 3, None)],
+            vec![s],
+            vec![edge(n(0), n(1)), edge(n(2), End::Group(GroupId(0)))],
+        );
+        let out = layout(&g);
+        assert_eq!(check(&g, &out), []);
+        let route = out.edges[1].as_ref().expect("a route");
+        let last = route.cells[route.cells.len() - 1];
+        assert_eq!(
+            last.1 + 1,
+            out.groups[0].rect.y,
+            "{:?} {:?}",
+            route.cells,
+            out.groups
+        );
+    }
+
+    /// Review b4, item I3 (docs/flowchart.md#96): in a TB group, a line
+    /// from the Own group B1 to the Own group B2 below it meets B2 on its
+    /// top border, not on its left side.
+    #[test]
+    fn a_line_between_own_groups_meets_the_rank_side() {
+        let g = graph(
+            Direction::LeftRight,
+            vec![
+                node(4, 3, Some(1)),
+                node(4, 3, Some(1)),
+                node(4, 3, Some(2)),
+                node(4, 3, Some(2)),
+            ],
+            vec![
+                own(None, Direction::TopDown),
+                own(Some(0), Direction::RightLeft),
+                own(Some(0), Direction::BottomUp),
+            ],
+            vec![
+                edge(n(0), n(1)),
+                edge(n(2), n(3)),
+                edge(End::Group(GroupId(1)), End::Group(GroupId(2))),
+            ],
+        );
+        let out = layout(&g);
+        assert_eq!(check(&g, &out), []);
+        let route = out.edges[2].as_ref().expect("a route");
+        let last = route.cells[route.cells.len() - 1];
+        assert_eq!(
+            last.1 + 1,
+            out.groups[2].rect.y,
+            "{:?} {:?}",
+            route.cells,
+            out.groups
+        );
     }
 
     /// `depth` groups, each in the one before, each with one node. The

@@ -136,6 +136,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because they do not agree on these widths.
 ### Fixed
 
+- Graph layout: a line from outside a group to a member in its first rank
+  no longer goes around the member to avoid the group title: the member
+  stands beside the title, and the line meets it straight (plan rule 1.2).
+  A line to a subgraph with its own direction meets the border on the side
+  that faces the ranks, and a long title leaves free cells beside it.
+
 - Graph layout: a line between two members of a group (a subgraph, a
   namespace) and its labels stay inside the group. Before, a self loop or a
   label could go out over the border and come back. A group now grows
