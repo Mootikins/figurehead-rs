@@ -512,7 +512,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             }
         }
     }
-    best.layout()
+    best.layout(edges)
 }
 
 /// The failures of one round. A label without a fallback row of its own
@@ -548,15 +548,23 @@ impl Best {
         }
     }
 
-    fn layout(self) -> Layout {
+    fn layout(self, edges: &[Edge]) -> Layout {
+        // The fallback routes of the best round get a route that enters no
+        // box. Then the labels find their places again.
+        let mut routes = self.routes;
+        let (labels, unplaced) = if routes.iter().flatten().any(|r| r.fallback) {
+            let occupied = route::route_fallbacks(&self.boxes, edges, &mut routes);
+            place_labels(edges, &routes, &occupied, self.boxes.size)
+        } else {
+            (self.labels, self.unplaced)
+        };
         let mut violations = self.violations;
-        violations.extend(self.unplaced.iter().map(|u| Violation {
+        violations.extend(unplaced.iter().map(|u| Violation {
             rule: Rule::Label,
             item: Item::Edge(EdgeId(u.edge)),
             other: None,
         }));
-        let mut routes = self.routes;
-        for (route, labels) in routes.iter_mut().zip(self.labels) {
+        for (route, labels) in routes.iter_mut().zip(labels) {
             if let Some(route) = route {
                 route.labels = labels;
             }
@@ -567,8 +575,7 @@ impl Best {
             groups: self.boxes.groups,
             edges: routes,
             violations,
-            fallbacks: self
-                .unplaced
+            fallbacks: unplaced
                 .iter()
                 .map(|u| Fallback {
                     edge: EdgeId(u.edge),

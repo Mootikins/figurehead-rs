@@ -47,7 +47,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use super::router::{self, Dir, Endpoint, Pass};
+use super::router::{self, Dir, Endpoint, Pass, RectMask};
 use super::{
     inside, mark_at, straight_at, Axis, CellMark, Direction, Edge, EdgeId, EdgeLabels, End, Graph,
     GroupBox, GroupId, Item, NodeId, Placement, Rect, Route, Rule, Side, Sides, Size, Span,
@@ -303,7 +303,9 @@ pub(crate) fn route_with(
                     edge: EdgeId(e),
                     segment,
                 });
-                (search.around().unwrap_or_else(|| search.direct()), true)
+                // The search of `route_fallbacks` replaces it after the
+                // last round of the retry.
+                (search.direct(), true)
             }
         };
         grid.add_route(edges, e, &cells, &runs[e]);
@@ -335,6 +337,67 @@ pub(crate) fn route_with(
         stuck,
         occupied: Occupied { statics, grid },
     }
+}
+
+/// Give each fallback route (see `Route::fallback`) a route that never
+/// enters a box (see `Search::around`), after the last round of the retry.
+/// The result has the cells of all routes, for the label stage.
+pub(crate) fn route_fallbacks(
+    boxes: &Boxes,
+    edges: &[Edge],
+    routes: &mut [Option<Route>],
+) -> Occupied {
+    let statics = Statics::new(boxes);
+    let mut grid = Grid {
+        visits: HashMap::new(),
+    };
+    let runs: Vec<Vec<Run>> = edges
+        .iter()
+        .enumerate()
+        .map(|(e, edge)| bridged(lane_runs(boxes, edge, &boxes.lanes[e]), &statics))
+        .collect();
+    for (e, edge) in edges.iter().enumerate() {
+        if edge.visible {
+            for run in &runs[e] {
+                grid.add_run(edges, e, run);
+            }
+        }
+    }
+    for (e, route) in routes.iter().enumerate() {
+        if let Some(route) = route.as_ref().filter(|r| !r.fallback) {
+            grid.add_route(edges, e, &route.cells, &runs[e]);
+        }
+    }
+    let failed: Vec<usize> = (0..routes.len())
+        .filter(|&e| routes[e].as_ref().is_some_and(|r| r.fallback))
+        .collect();
+    if !failed.is_empty() {
+        let size = statics.size;
+        let fixed = statics.raster(Rect::new(0, 0, size.w, size.h));
+        let nodes = RectMask::new(boxes.nodes.iter().copied());
+        for &e in &failed {
+            let search = Search {
+                edges,
+                boxes,
+                statics: &statics,
+                grid: &grid,
+                edge: e,
+            };
+            let found = search.around(&fixed, &nodes);
+            let edge = &edges[e];
+            let route = routes[e].as_mut().expect("a fallback route");
+            if let Some(cells) = found {
+                route.toward = (
+                    box_side(boxes, edge.from, edge.to, cells[0]),
+                    box_side(boxes, edge.to, edge.from, cells[cells.len() - 1]),
+                );
+                route.cells = cells;
+            }
+            // The next fallback routes go around this one.
+            grid.add_route(edges, e, &route.cells, &runs[e]);
+        }
+    }
+    Occupied { statics, grid }
 }
 
 impl Axis {
@@ -905,24 +968,28 @@ impl Search<'_> {
     /// A route for an edge with no legal route: it can cross and run on
     /// other routes, but it never enters a box, a title or a group corner.
     /// The margin of the layout is free, so a route can go around the
-    /// outside. `None` only if no port is free.
-    fn around(&self) -> Option<Vec<(usize, usize)>> {
+    /// outside. If no such route exists, a second search blocks only the
+    /// nodes (`nodes`) and can end on each cell beside the two boxes.
+    ///
+    /// `fixed` is the raster of the whole layout. The search runs in a
+    /// window around the two boxes, which doubles until a route fits or
+    /// the window holds the layout.
+    fn around(&self, fixed: &[Fixed], nodes: &RectMask) -> Option<Vec<(usize, usize)>> {
         let edge = self.this();
         let size = self.statics.size;
-        let fixed = self.statics.raster(Rect::new(0, 0, size.w, size.h));
-        let point = |t: &Terminal| router::Endpoint {
+        let point = |t: &Terminal| Endpoint {
             x: t.cell.0,
             y: t.cell.1,
             dir: t.dir,
             cost: 0,
         };
         // A box without ports (too small) uses each cell beside its sides.
-        let beside = |end: End, start: bool| -> Vec<router::Endpoint> {
+        let beside = |end: End, start: bool| -> Vec<Endpoint> {
             let r = end_rect(self.boxes, end);
             let mut out = Vec::new();
             let mut add = |x: usize, y: usize, out_dir: Dir| {
                 let dir = if start { out_dir } else { out_dir.opposite() };
-                out.push(router::Endpoint { x, y, dir, cost: 0 });
+                out.push(Endpoint { x, y, dir, cost: 0 });
             };
             for x in r.x..r.right() {
                 if let Some(y) = r.y.checked_sub(1) {
@@ -957,7 +1024,7 @@ impl Search<'_> {
         // then joins it there.
         let ends: HashSet<(usize, usize)> =
             starts.iter().chain(&goals).map(|e| (e.x, e.y)).collect();
-        let passable = |x: usize, y: usize, d: Dir| {
+        let strict = |x: usize, y: usize, d: Dir| {
             let on_route = || !ends.contains(&(x, y)) && self.grid.visits.contains_key(&(x, y));
             match fixed[y * size.w + x] {
                 Fixed::Blocked => Pass::Blocked,
@@ -970,32 +1037,64 @@ impl Search<'_> {
                 Fixed::CrossAcross | Fixed::CrossDown => Pass::Blocked,
             }
         };
-        router::route(size.w, size.h, &starts, &goals, &passable).or_else(|| {
-            // Without such a path: any cell outside the nodes, so that the
-            // line can run on other routes, group borders and titles, but
-            // never in a node.
-            let in_node =
-                |x: usize, y: usize| self.boxes.nodes.iter().any(|n| n.contains_point(x, y));
-            let loose = |x: usize, y: usize, _: Dir| {
-                if in_node(x, y) {
-                    Pass::Blocked
-                } else {
-                    Pass::Free
-                }
+        let loose = |x: usize, y: usize, _: Dir| {
+            if nodes.contains(x, y) {
+                Pass::Blocked
+            } else {
+                Pass::Free
+            }
+        };
+        // Each cell beside the boxes is a terminal of the second search.
+        let all = |ts: &[Endpoint], end: End, start: bool| -> Vec<Endpoint> {
+            ts.iter().copied().chain(beside(end, start)).collect()
+        };
+        let (starts2, goals2) = (all(&starts, edge.from, true), all(&goals, edge.to, false));
+        let (a, b) = (
+            end_rect(self.boxes, edge.from),
+            end_rect(self.boxes, edge.to),
+        );
+        let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+        let (x1, y1) = (a.right().max(b.right()), a.bottom().max(b.bottom()));
+        let mut grow = 4;
+        loop {
+            let wx = x0.saturating_sub(grow);
+            let wy = y0.saturating_sub(grow);
+            let window = Rect::new(
+                wx,
+                wy,
+                (x1 + grow).min(size.w) - wx,
+                (y1 + grow).min(size.h) - wy,
+            );
+            let local = |ts: &[Endpoint]| -> Vec<Endpoint> {
+                ts.iter()
+                    .filter(|t| window.contains_point(t.x, t.y))
+                    .map(|t| Endpoint {
+                        x: t.x - wx,
+                        y: t.y - wy,
+                        ..*t
+                    })
+                    .collect()
             };
-            // Each cell beside the boxes is a terminal too.
-            let starts: Vec<_> = starts
-                .iter()
-                .copied()
-                .chain(beside(edge.from, true))
-                .collect();
-            let goals: Vec<_> = goals
-                .iter()
-                .copied()
-                .chain(beside(edge.to, false))
-                .collect();
-            router::route(size.w, size.h, &starts, &goals, &loose)
-        })
+            let global = |cells: Vec<(usize, usize)>| {
+                cells.into_iter().map(|(x, y)| (x + wx, y + wy)).collect()
+            };
+            let (w, h) = (window.w, window.h);
+            let found = router::route(w, h, &local(&starts), &local(&goals), &|x, y, d| {
+                strict(x + wx, y + wy, d)
+            })
+            .or_else(|| {
+                router::route(w, h, &local(&starts2), &local(&goals2), &|x, y, d| {
+                    loose(x + wx, y + wy, d)
+                })
+            });
+            if let Some(cells) = found {
+                return Some(global(cells));
+            }
+            if w == size.w && h == size.h {
+                return None;
+            }
+            grow *= 2;
+        }
     }
 
     /// A route that ignores the rules, for an edge with no legal route and
@@ -2041,6 +2140,42 @@ mod tests {
             },
         };
         assert_eq!(hidden_labels(&g, &layout(&g)), 0);
+    }
+
+    /// The fallback search of item B7 was slow: a chain of 4000 nodes
+    /// with 60 self loops on node 0 took 42 s
+    #[test]
+    fn many_fallback_routes_are_fast() {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let cases = [(1000, 0), (1000, 30), (2000, 30), (4000, 30), (4000, 60)];
+            let times: Vec<_> = cases
+                .iter()
+                .map(|&(count, loops)| {
+                    let mut list: Vec<Edge> = (1..count).map(|i| edge(n(i - 1), n(i))).collect();
+                    list.extend((0..loops).map(|_| edge(n(0), n(0))));
+                    let g = graph(
+                        Direction::TopDown,
+                        vec![node(5, 3, None); count],
+                        vec![],
+                        list,
+                    );
+                    let t = std::time::Instant::now();
+                    let out = layout(&g);
+                    let routes = out.edges.iter().flatten();
+                    let inside = routes
+                        .flat_map(|r| &r.cells)
+                        .any(|&(x, y)| out.nodes.iter().any(|b| b.contains_point(x, y)));
+                    assert!(!inside, "{count} nodes, {loops} loops");
+                    (count, loops, t.elapsed())
+                })
+                .collect();
+            let _ = done.send(times);
+        });
+        let times = wait
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the chains take less than 120 s");
+        eprintln!("fallback times {times:?}");
     }
 
     /// Each of 100 plain random graphs with a fixed seed has a legal route
