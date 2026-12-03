@@ -11,16 +11,18 @@
 //! 7. [`position`]: the column of each unit.
 //! 6. [`ports`]: the port cell of each edge end.
 //! 8. [`channels`]: the tracks of the horizontal runs in each gap.
+//! 9. and 10. [`paths`]: the rows, and the cells of each route.
 //!
 //! The numbers are the stages of the plan. The ports come after the
 //! columns here: a port goes to the side of its far end, so it needs the
-//! columns. The other stages come in later phases.
+//! columns. Labels and groups come in later phases.
 
 mod acyclic;
 mod channels;
 mod frame;
 mod normalize;
 mod order;
+mod paths;
 mod ports;
 mod position;
 mod rank;
@@ -28,13 +30,34 @@ mod rank;
 mod testing;
 
 use acyclic::acyclic;
+use channels::channels;
 use normalize::normalize;
 use order::order;
+use paths::paths;
+use ports::ports;
 use position::{position, Positioned};
 use rank::rank;
 
-use crate::core::graph::{Graph, Node, Sides, Size, Span};
+use crate::core::graph::{reported, End, Graph, Layout, Node, Sides, Size, Span};
 use frame::Frame;
+
+/// True if the layered layout can lay out `graph`: no group, no note, no
+/// label, no self loop and no edge to a group.
+// shortcut: phases P3 and P4 add the labels, the groups, the notes and the self loops.
+pub(crate) fn supports(graph: &Graph) -> bool {
+    graph.groups.is_empty()
+        && graph.nodes.iter().all(|n| n.beside.is_none())
+        && graph.edges.iter().all(|e| {
+            matches!((e.from, e.to), (End::Node(a), End::Node(b)) if a != b)
+                && e.labels.places().iter().all(Option::is_none)
+        })
+}
+
+/// Lay out a graph that the layered layout `supports`. Each broken rule
+/// of the result is in its violations.
+pub(crate) fn layout(graph: &Graph) -> Layout {
+    reported(paths(channels(ports(positioned(graph), graph)), graph))
+}
 
 /// Grow each box whose rank side has fewer port cells than its edges
 /// need (see `ports::need`), as `graph::layout_widened` does. `ports`
@@ -65,7 +88,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
     }
 }
 
-/// Stages 1 to 7 for the nodes and the plain edges of `graph`
+/// Stages 1 to 7
 fn positioned(graph: &Graph) -> Positioned {
     position(order(normalize(rank(acyclic(graph)))))
 }
@@ -74,7 +97,8 @@ fn positioned(graph: &Graph) -> Positioned {
 mod tests {
     use super::testing::{graph, sized};
     use super::*;
-    use crate::core::graph::{order_crossings, Size};
+    use crate::core::graph::{check, order_crossings, MarkKind, StyleClass};
+    use crate::core::Direction;
     use proptest::prelude::*;
     use std::time::Instant;
 
@@ -111,6 +135,55 @@ mod tests {
                 }
             }
             prop_assert!(seen.iter().all(|&s| s == 1));
+        }
+    }
+
+    /// A random graph without groups and labels, in each direction, with
+    /// boxes of several sizes, invisible edges and several looks
+    fn any_graph() -> impl Strategy<Value = Graph> {
+        let node = (3usize..12, 3usize..6).prop_map(|(w, h)| Size::new(w, h));
+        let edge = (0usize..20, 0usize..20, 0u8..2, any::<bool>(), 0u8..5);
+        (
+            prop::collection::vec(node, 1..20),
+            prop::collection::vec(edge, 0..50),
+            0usize..4,
+        )
+            .prop_map(|(sizes, edges, d)| {
+                let n = sizes.len();
+                let pairs: Vec<_> = edges.iter().map(|e| (e.0 % n, e.1 % n)).collect();
+                let mut g = sized(&sizes, &pairs);
+                g.direction = [
+                    Direction::TopDown,
+                    Direction::BottomUp,
+                    Direction::LeftRight,
+                    Direction::RightLeft,
+                ][d];
+                for node in &mut g.nodes {
+                    node.ports = Sides::rank_sides(node.size, g.direction);
+                }
+                for (e, &(_, _, style, arrow, seen)) in g.edges.iter_mut().zip(&edges) {
+                    e.style = StyleClass(style);
+                    e.marks.end = arrow.then_some(MarkKind(1));
+                    e.visible = seen > 0;
+                }
+                g.edges.retain(|e| e.from != e.to);
+                g
+            })
+    }
+
+    proptest! {
+        /// The layout of each graph that the layered layout supports
+        /// obeys the rules R1 to R8.
+        #[test]
+        fn the_layout_obeys_the_rules(graph in any_graph()) {
+            prop_assert!(supports(&graph));
+            let mut graph = graph;
+            let direction = graph.direction;
+            widen(&mut graph, |_, size| Sides::rank_sides(size, direction));
+            let out = layout(&graph);
+            prop_assert_eq!(&out.violations, &Vec::new());
+            prop_assert_eq!(check(&graph, &out), Vec::new());
+            prop_assert_eq!(&out, &layout(&graph));
         }
     }
 
@@ -168,46 +241,56 @@ mod tests {
             .filter(|p| p.extension().is_some_and(|x| x == "mmd"))
             .collect();
         files.sort();
-        println!("| file | nodes | edges | units | ranks | crossings | old crossings | old ms | acyclic ms | simplex ms | normalize ms | order ms | position ms | total ms |");
-        println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        println!("| file | nodes | edges | units | crossings | old crossings | broken rules | size | simplex ms | order ms | P1 ms | P2 ms | check ms |");
+        println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
         for f in files {
-            let graph = corpus_graph(&std::fs::read_to_string(&f).unwrap());
-            let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
-            let t = Instant::now();
+            let mut graph = corpus_graph(&std::fs::read_to_string(&f).unwrap());
+            for node in &mut graph.nodes {
+                node.ports = Sides::rank_sides(node.size, graph.direction);
+            }
             let old = order_crossings(&graph);
-            let old_ms = ms(t);
-            let t = Instant::now();
+            let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+            let start = Instant::now();
             let dag = acyclic(&graph);
-            let t1 = ms(t);
             let t = Instant::now();
             let ranked = rank(dag);
-            let t2 = ms(t);
-            let t = Instant::now();
+            let simplex = ms(t);
             let layered = normalize(ranked);
-            let t3 = ms(t);
             let t = Instant::now();
             let ordered = order(layered);
-            let t4 = ms(t);
-            let t = Instant::now();
+            let order_ms = ms(t);
             let p = position(ordered);
-            let t5 = ms(t);
-            let l = &p.ordered.layered;
+            let p1 = ms(start);
+            let (crossings, units) = (p.ordered.crossings, p.x.len());
+            let t = Instant::now();
+            let pp = ports(p, &graph);
+            let t6 = ms(t);
+            let t = Instant::now();
+            let ch = channels(pp);
+            let t8 = ms(t);
+            let t = Instant::now();
+            let out = paths(ch, &graph);
+            let t10 = ms(t);
+            let t = Instant::now();
+            let broken = check(&graph, &out);
+            let check_ms = ms(t);
+            let p2 = t6 + t8 + t10;
             println!(
-                "| {} | {} | {} | {} | {} | {} | {} | {:.0} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |",
+                "| {} | {} | {} | {} | {} | {} | {} | {}x{} | {:.1} | {:.1} | {:.1} | {:.1} | {:.0} |",
                 f.file_stem().unwrap().to_string_lossy(),
                 graph.nodes.len(),
                 graph.edges.len(),
-                l.rank.len(),
-                l.ranks,
-                p.ordered.crossings,
+                units,
+                crossings,
                 old,
-                old_ms,
-                t1,
-                t2,
-                t3,
-                t4,
-                t5,
-                t1 + t2 + t3 + t4 + t5
+                broken.len() + out.violations.len(),
+                out.size.w,
+                out.size.h,
+                simplex,
+                order_ms,
+                p1,
+                p2,
+                check_ms
             );
         }
     }
