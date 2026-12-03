@@ -307,6 +307,9 @@ fn a_state_nest_of_1000_levels_parses_and_drops_on_a_small_stack() {
     }
     input.push_str("A --> B\n");
     input.push_str(&"}\n".repeat(depth));
+    // Two statements at the top level that look up states in the whole
+    // nest (review b4, B13 item I2)
+    input.push_str("A --> B : top\nnote right of A : n\n");
     std::thread::Builder::new()
         .stack_size(256 * 1024)
         .spawn(move || {
@@ -317,6 +320,10 @@ fn a_state_nest_of_1000_levels_parses_and_drops_on_a_small_stack() {
                 at = at.composite(&format!("S{k}")).expect("a nested composite");
             }
             assert!(at.find_state("A").is_some());
+            // The top-level transition and note go into the innermost
+            // composite, where A and B are.
+            assert_eq!(at.transition_count(), 2);
+            assert_eq!(at.notes().len(), 1);
             drop(db);
         })
         .unwrap()
