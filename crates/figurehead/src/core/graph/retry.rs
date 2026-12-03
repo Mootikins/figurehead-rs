@@ -162,10 +162,18 @@ pub(super) fn growth(
         grow(gaps.clone(), along + 2);
         // The labels without a fallback row of their own need a row each
         // (their height along the ranks).
+        // In TB the fallback rows of one gap stack along the ranks, so their
+        // heights add up. In LR the rows go across the ranks: the gap needs
+        // only the widest label, not the sum (the sum made a gap of 14
+        // labels 200 columns wide).
         if !u.row {
             for g in gaps {
                 if let Some(r) = rowless.get_mut(g) {
-                    *r += along;
+                    *r = if ranks.across {
+                        (*r).max(along)
+                    } else {
+                        *r + along
+                    };
                 }
             }
         }
