@@ -773,6 +773,27 @@ impl Best {
             (self.labels, self.unplaced)
         };
         let mut violations = self.violations;
+        // A fallback route that leaves the group of its edge (R8): the
+        // plugin then says that the line leaves its group.
+        for (e, route) in routes.iter().enumerate() {
+            let Some(route) = route.as_ref().filter(|r| r.fallback) else {
+                continue;
+            };
+            let Some(g) = self.boxes.holder(&edges[e]) else {
+                continue;
+            };
+            let r = self.boxes.groups[g.0].rect;
+            let out = |&(x, y): &(usize, usize)| {
+                x <= r.x || y <= r.y || x + 1 >= r.right() || y + 1 >= r.bottom()
+            };
+            if route.cells.iter().any(out) {
+                violations.push(Violation {
+                    rule: Rule::LeavesGroup,
+                    item: Item::Edge(EdgeId(e)),
+                    other: Some(Item::Group(g)),
+                });
+            }
+        }
         violations.extend(unplaced.iter().map(|u| Violation {
             rule: Rule::Label,
             item: Item::Edge(EdgeId(u.edge)),

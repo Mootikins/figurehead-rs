@@ -135,14 +135,19 @@ impl Boxes {
     /// The box of the innermost group that holds both ends of `edge`: the
     /// route and the labels of the edge stay inside it (R8)
     pub fn wall(&self, edge: &Edge) -> Option<Rect> {
-        let g = super::check::holder_in(
+        Some(self.groups[self.holder(edge)?.0].rect)
+    }
+
+    /// The innermost group that holds both ends of `edge` (see
+    /// `check::holder`)
+    pub fn holder(&self, edge: &Edge) -> Option<GroupId> {
+        super::check::holder_in(
             edge,
             |h| self.group_parent[h.0],
             |v| self.node_group[v.0],
             |end, g| self.inside(end, g),
             self.groups.len(),
-        )?;
-        Some(self.groups[g.0].rect)
+        )
     }
 
     /// True if `end` is inside group `g` (see `Graph::inside`)
@@ -2338,6 +2343,47 @@ mod tests {
         assert!(notes <= 6, "{notes} footnotes");
     }
 
+    /// Review b4, B12 fixes round 2, minor 2: a fallback route that leaves
+    /// the group of its edge has the reason that it leaves the group.
+    #[test]
+    fn a_fallback_that_leaves_its_group_says_so() {
+        use super::super::{label_texts, problems, Rule};
+        use proptest::strategy::ValueTree;
+        use proptest::test_runner::TestRunner;
+        let mut runner = TestRunner::deterministic();
+        let strategy = graphs_with(Shape {
+            flows: true,
+            ..Shape::ANY
+        });
+        let (g, out, e) = (0..3000)
+            .find_map(|_| {
+                let g = strategy.new_tree(&mut runner).unwrap().current();
+                let out = layout(&g);
+                let v = out
+                    .violations
+                    .iter()
+                    .find(|v| v.rule == Rule::LeavesGroup)?;
+                let Item::Edge(e) = v.item else { return None };
+                Some((g, out, e))
+            })
+            .expect("a fallback that leaves its group in 3000 graphs");
+        let texts = vec![EdgeLabels::default(); g.edges.len()];
+        let placed = label_texts(&out, &texts, 0);
+        let reasons: Vec<String> = problems(&out, &placed, |item| format!("{item:?}"))
+            .into_iter()
+            .filter(|(part, _)| *part == format!("{:?}", Item::Edge(e)))
+            .map(|(_, reason)| reason)
+            .collect();
+        assert!(
+            reasons.iter().any(|r| r.contains("leaves the group")),
+            "{reasons:?}"
+        );
+        assert!(
+            !reasons.iter().any(|r| r.contains("can cross other parts")),
+            "{reasons:?}"
+        );
+    }
+
     /// Four edges from one node with one style share a trunk, unless they
     /// are alone
     #[test]
@@ -2734,31 +2780,54 @@ mod tests {
         assert_eq!(failed, 0, "plain graphs with a failed edge");
     }
 
-    /// True if each cell beside the box of `end` is in another box or
-    /// outside the layout: then no route can reach the box without
-    /// entering a box (a note between two notes and its target, with no
-    /// gap)
-    fn enclosed(out: &Layout, end: End) -> bool {
-        let End::Node(v) = end else { return false };
-        let r = out.nodes[v.0];
-        let mut ring = Vec::new();
-        for x in r.x..r.right() {
-            ring.push((x, r.y.wrapping_sub(1)));
-            ring.push((x, r.bottom()));
+    /// True if a path of free cells (in the layout, in no box) joins a
+    /// cell beside the box of `from` to a cell beside the box of `to`. If
+    /// not, no route can join them without entering a box: for example a
+    /// note between other boxes with no gap, or a node in a pocket of
+    /// boxes.
+    fn reachable(out: &Layout, from: End, to: End) -> bool {
+        let rect = |end: End| match end {
+            End::Node(v) => out.nodes[v.0],
+            End::Group(g) => out.groups[g.0].rect,
+        };
+        let (w, h) = (out.size.w, out.size.h);
+        let free = |x: usize, y: usize| {
+            x < w && y < h && !out.nodes.iter().any(|n| n.contains_point(x, y))
+        };
+        let ring = |r: Rect| {
+            let mut cells = Vec::new();
+            for x in r.x..r.right() {
+                cells.push((x, r.y.wrapping_sub(1)));
+                cells.push((x, r.bottom()));
+            }
+            for y in r.y..r.bottom() {
+                cells.push((r.x.wrapping_sub(1), y));
+                cells.push((r.right(), y));
+            }
+            cells
+        };
+        let goals = ring(rect(to));
+        let mut seen = vec![false; w * h];
+        let mut stack: Vec<(usize, usize)> = ring(rect(from))
+            .into_iter()
+            .filter(|&(x, y)| free(x, y))
+            .collect();
+        while let Some((x, y)) = stack.pop() {
+            if std::mem::replace(&mut seen[y * w + x], true) {
+                continue;
+            }
+            if goals.contains(&(x, y)) {
+                return true;
+            }
+            let next = [
+                (x.wrapping_sub(1), y),
+                (x + 1, y),
+                (x, y.wrapping_sub(1)),
+                (x, y + 1),
+            ];
+            stack.extend(next.into_iter().filter(|&(x, y)| free(x, y)));
         }
-        for y in r.y..r.bottom() {
-            ring.push((r.x.wrapping_sub(1), y));
-            ring.push((r.right(), y));
-        }
-        ring.into_iter().all(|(x, y)| {
-            x >= out.size.w
-                || y >= out.size.h
-                || out
-                    .nodes
-                    .iter()
-                    .enumerate()
-                    .any(|(k, n)| k != v.0 && n.contains_point(x, y))
-        })
+        false
     }
 
     proptest! {
@@ -2786,7 +2855,7 @@ mod tests {
                 let Some(r) = r else { continue };
                 let inside = r.cells.iter().any(|&(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
                 let edge = &g.edges[e];
-                prop_assert!(!inside || enclosed(&out, edge.from) || enclosed(&out, edge.to), "fallback {} {:?}", r.fallback, r.cells);
+                prop_assert!(!inside || !reachable(&out, edge.from, edge.to), "fallback {} {:?}", r.fallback, r.cells);
             }
             prop_assert_eq!(layout(&g), out);
         }
@@ -2817,7 +2886,7 @@ mod tests {
                 let Some(r) = r else { continue };
                 let inside = r.cells.iter().any(|&(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
                 let edge = &g.edges[e];
-                prop_assert!(!inside || enclosed(&out, edge.from) || enclosed(&out, edge.to), "fallback {} {:?}", r.fallback, r.cells);
+                prop_assert!(!inside || !reachable(&out, edge.from, edge.to), "fallback {} {:?}", r.fallback, r.cells);
             }
             prop_assert_eq!(layout(&g), out);
         }

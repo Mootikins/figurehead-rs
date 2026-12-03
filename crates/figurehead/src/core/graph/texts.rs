@@ -128,12 +128,24 @@ pub(crate) fn problems(
         };
         (name(Item::Edge(p.edge)), reason)
     });
+    // A line without a route that leaves its group has one reason: it
+    // leaves the group.
+    let leaves = |item: Item| {
+        layout
+            .violations
+            .iter()
+            .any(|v| v.rule == Rule::LeavesGroup && v.item == item)
+    };
     let others = layout
         .violations
         .iter()
-        .filter(|v| v.rule != Rule::Label)
+        .filter(|v| v.rule != Rule::Label && v.rule != Rule::LeavesGroup)
         .map(|v| {
             let reason = match v.rule {
+                Rule::Path if leaves(v.item) => {
+                    "the relationship has no free route inside its group, so its line leaves the group"
+                        .to_string()
+                }
                 Rule::Path => {
                     "the relationship has no free route, so its line can cross other parts"
                         .to_string()
