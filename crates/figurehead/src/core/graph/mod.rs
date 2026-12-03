@@ -557,8 +557,10 @@ impl Best {
         let size = self.boxes.size;
         for u in &self.unplaced {
             if let Some(route) = routes[u.edge].as_mut() {
-                let rect = fallback_label(&route.cells, u, size);
-                *route.labels.at_mut(u.place) = Some(rect);
+                let slot = route.labels.at_mut(u.place);
+                if slot.is_none() {
+                    *slot = Some(fallback_label(&route.cells, u, size));
+                }
             }
         }
         Layout {

@@ -8,8 +8,8 @@ use tracing::{debug, span, Level};
 
 use super::database::{Attribute, ErDatabase, ErDirection};
 use crate::core::graph::{
-    self, End, Graph, Item, Marks, Node, NodeId, Route, Sides, Size, Spacing, Span, StyleClass,
-    Violation,
+    self, End, Graph, Item, Marks, Node, NodeId, Route, Side, Sides, Size, Spacing, Span,
+    StyleClass, Violation,
 };
 use crate::core::{pad_text, text_cells, Direction, Rect};
 
@@ -200,7 +200,14 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
             .collect(),
         spacing: SPACING,
     };
-    let out = graph::layout(&graph);
+    let mut graph = graph;
+    let mut out = graph::layout(&graph);
+    // A box gets wider (or higher) when the lines at one side and their
+    // cardinalities need more room than its text gives. Then the layout
+    // runs again.
+    if widen(&mut graph, &out, db.direction()) {
+        out = graph::layout(&graph);
+    }
     debug_assert!(
         reports_each_broken_rule(&graph, &out),
         "a broken layout rule without a violation"
@@ -255,6 +262,65 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         height: out.size.h,
         problems,
     }
+}
+
+/// Make each box large enough across the sides where its lines meet it:
+/// for each line, the line, its label at that end and one free cell before
+/// and after the label.
+/// The result is true if a box grew.
+fn widen(graph: &mut Graph, out: &graph::Layout, direction: ErDirection) -> bool {
+    let down = matches!(direction, ErDirection::TB | ErDirection::BT);
+    // The side of box `v` that faces box `w`: from their places, so that a
+    // line that went around the box in this layout counts at the right side.
+    let facing = |v: usize, w: usize, toward: Side| {
+        let (a, b) = (out.nodes[v], out.nodes[w]);
+        let (a, b) = if down { (a.y, b.y) } else { (a.x, b.x) };
+        match (a.cmp(&b), down) {
+            (std::cmp::Ordering::Less, true) => Side::Bottom,
+            (std::cmp::Ordering::Greater, true) => Side::Top,
+            (std::cmp::Ordering::Less, false) => Side::Right,
+            (std::cmp::Ordering::Greater, false) => Side::Left,
+            (std::cmp::Ordering::Equal, _) => toward,
+        }
+    };
+    let mut need = vec![[0usize; 4]; graph.nodes.len()];
+    for (edge, route) in graph.edges.iter().zip(&out.edges) {
+        let Some(route) = route else { continue };
+        let (End::Node(from), End::Node(to)) = (edge.from, edge.to) else {
+            continue;
+        };
+        let ends = [
+            (
+                from.0,
+                facing(from.0, to.0, route.toward.0),
+                edge.labels.start,
+            ),
+            (to.0, facing(to.0, from.0, route.toward.1), edge.labels.end),
+        ];
+        for (v, side, label) in ends {
+            let across = label.map_or(0, |l| match side {
+                Side::Top | Side::Bottom => l.w,
+                Side::Left | Side::Right => l.h,
+            });
+            need[v][side as usize] += 2 + across;
+        }
+    }
+    let mut grew = false;
+    for (node, need) in graph.nodes.iter_mut().zip(need) {
+        let mut size = node.size;
+        size.w = size
+            .w
+            .max(need[Side::Top as usize].max(need[Side::Bottom as usize]) + 1);
+        size.h = size
+            .h
+            .max(need[Side::Left as usize].max(need[Side::Right as usize]) + 1);
+        if size != node.size {
+            node.size = size;
+            node.ports = ports(size, direction);
+            grew = true;
+        }
+    }
+    grew
 }
 
 /// The part and the reason of one layout failure

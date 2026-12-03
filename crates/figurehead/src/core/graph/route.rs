@@ -180,6 +180,11 @@ impl Occupied {
         fixed.first() == Some(&Fixed::Free) && !self.grid.visits.contains_key(&cell)
     }
 
+    /// True if no box, border or title is in `cell`. A route can be there.
+    pub fn is_open(&self, cell: (usize, usize)) -> bool {
+        self.statics.raster(Rect::new(cell.0, cell.1, 1, 1)).first() == Some(&Fixed::Free)
+    }
+
     /// True if no box, border, title or route of another edge is in `cell`
     pub fn is_free_for(&self, cell: (usize, usize), edge: usize) -> bool {
         let fixed = self.statics.raster(Rect::new(cell.0, cell.1, 1, 1));
@@ -734,6 +739,9 @@ impl Search<'_> {
         let start_mark = edge.marks.start.map(|m| (edge.from, m));
         let end_mark = edge.marks.end.map(|m| (edge.to, m));
         let mut starts = self.ports(edge.from, edge.to, true, start_mark);
+        if edge.alone {
+            self.spread(&mut starts, edge.labels.start);
+        }
         let mut cells: Vec<(usize, usize)> = Vec::new();
         let mut used: HashSet<(usize, usize)> = HashSet::new();
         for (segment, run) in runs.iter().enumerate() {
@@ -763,6 +771,9 @@ impl Search<'_> {
             }];
         }
         let mut goals = self.ports(edge.to, edge.from, false, end_mark);
+        if edge.alone {
+            self.spread(&mut goals, edge.labels.end);
+        }
         if start_mark.is_some() && end_mark.is_some() && edge.from != edge.to {
             // One cell cannot hold two marks (R4). A self loop has its start
             // and its goal on different sides already.
@@ -953,6 +964,33 @@ impl Search<'_> {
         }
         out.retain(|t| t.cell.0 < self.statics.size.w && t.cell.1 < self.statics.size.h);
         out
+    }
+
+    /// Keep the ports of an edge that is alone apart from other routes: no
+    /// other route within the size of the end label plus one cell, along
+    /// the side. Then the label has room beside the line. If no port is so
+    /// far apart, all ports stay.
+    fn spread(&self, ports: &mut Vec<Terminal>, label: Option<Size>) {
+        let apart = |t: &Terminal| {
+            let Some(side) = t.side else { return true };
+            let along_x = matches!(side, Side::Top | Side::Bottom);
+            let gap = 1 + label.map_or(0, |l| if along_x { l.w } else { l.h });
+            let (x, y) = t.cell;
+            (1..=gap).all(|d| {
+                let near = if along_x {
+                    [x.checked_sub(d).map(|x| (x, y)), Some((x + d, y))]
+                } else {
+                    [y.checked_sub(d).map(|y| (x, y)), Some((x, y + d))]
+                };
+                near.into_iter()
+                    .flatten()
+                    .all(|c| !self.grid.visits.contains_key(&c))
+            })
+        };
+        let kept: Vec<Terminal> = ports.iter().filter(|t| apart(t)).cloned().collect();
+        if !kept.is_empty() {
+            *ports = kept;
+        }
     }
 
     /// The cheapest path from a start to a goal that obeys the rules. The

@@ -477,3 +477,32 @@ fn label_does_not_overwrite_connector_corner() {
         out
     );
 }
+
+/// The words of a drawing: the text between spaces and line glyphs
+fn words(out: &str) -> Vec<&str> {
+    out.split(|c: char| c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c))
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+#[test]
+fn parallel_relationships_keep_their_labels_apart() {
+    let out = render("erDiagram\n  A ||--o{ B : r1\n  A ||--o{ B : r2\n  A ||--o{ B : r3\n");
+    let mut found = words(&out);
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        ["0..N", "0..N", "0..N", "1", "1", "1", "A", "B", "r1", "r2", "r3"],
+        "in:\n{out}"
+    );
+}
+
+#[test]
+fn relationships_from_one_entity_do_not_share_a_line() {
+    let out = render(
+        "erDiagram\n  P ||--o| A : x\n  P }o--o| B : y\n  P |o--o| C : z\n  P }|--o| D : w\n",
+    );
+    let p = out.lines().position(|l| l.contains(" P ")).unwrap();
+    let border = out.lines().nth(p + 1).unwrap();
+    assert_eq!(border.matches('┬').count(), 4, "in:\n{out}");
+}

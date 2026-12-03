@@ -78,12 +78,7 @@ pub(crate) fn place_labels(
             match candidates(&route.cells, place, label).find(free) {
                 Some(rect) => {
                     placed.add(rect);
-                    let slot = match place {
-                        Place::Start => &mut out[e].start,
-                        Place::Middle => &mut out[e].middle,
-                        Place::End => &mut out[e].end,
-                    };
-                    *slot = Some(rect);
+                    *out[e].at_mut(place) = Some(rect);
                 }
                 None => unplaced.push(Unplaced {
                     edge: e,
@@ -91,6 +86,27 @@ pub(crate) fn place_labels(
                     size: label,
                 }),
             }
+        }
+    }
+    // After all labels with room: a label without room can cover routes,
+    // but not a box or another label. It stays a failure.
+    for u in &unplaced {
+        let Some(route) = &routes[u.edge] else {
+            continue;
+        };
+        let open = |r: &Rect| {
+            r.right() <= size.w
+                && r.bottom() <= size.h
+                && !placed.overlaps(r)
+                && cells_of(r).all(|c| {
+                    c != route.cells[0]
+                        && c != route.cells[route.cells.len() - 1]
+                        && occupied.is_open(c)
+                })
+        };
+        if let Some(rect) = candidates(&route.cells, u.place, u.size).find(open) {
+            placed.add(rect);
+            *out[u.edge].at_mut(u.place) = Some(rect);
         }
     }
     (out, unplaced)
