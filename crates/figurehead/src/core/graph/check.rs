@@ -25,7 +25,8 @@ pub(crate) enum Rule {
     /// cells at its end. It
     /// shares no cell with a node, a group border, a title, a divider,
     /// another label or another route. A label can cover its own route, as
-    /// an inline flowchart label does.
+    /// an inline flowchart label does. Two labels in one row keep 1 free
+    /// cell between them.
     Label,
     /// R3. Each node and title has the requested size. Each member is inside
     /// its group, clear of the border. The boxes, the title and the
@@ -620,7 +621,17 @@ fn check_labels(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec
         (Part::Label(_, e), Part::Box(other)) | (Part::Box(other), Part::Label(_, e)) => {
             add(found, Rule::Label, Item::Edge(EdgeId(e)), Some(other));
         }
-        (Part::Label(_, e), Part::Label(_, f)) => {
+        (Part::Label(..), Part::Label(..)) | (Part::Box(_), Part::Box(_)) => {}
+    });
+    // Two labels keep 1 free cell between them in a row: each label with
+    // one more column on its right overlaps no other label.
+    let mut spaced: Vec<(Rect, Part)> = labels
+        .iter()
+        .enumerate()
+        .map(|(k, &(r, e))| (Rect::new(r.x, r.y, r.w + 1, r.h), Part::Label(k, e)))
+        .collect();
+    sweep(&mut spaced, |a, b| {
+        if let (Part::Label(_, e), Part::Label(_, f)) = (a, b) {
             add(
                 found,
                 Rule::Label,
@@ -628,7 +639,6 @@ fn check_labels(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec
                 Some(Item::Edge(EdgeId(f))),
             );
         }
-        (Part::Box(_), Part::Box(_)) => {}
     });
 }
 
@@ -963,6 +973,20 @@ mod tests {
             Rect::new(3, 4, 2, 1),
         );
         assert_eq!(rules(&graph, &layout), [Rule::Label]);
+    }
+
+    /// Review of B15: two labels in one row keep 1 free cell between
+    /// them, so that their texts stand apart.
+    #[test]
+    fn r2_two_labels_side_by_side_without_a_free_cell() {
+        for (x, broken) in [(6, true), (7, false)] {
+            let (mut graph, mut layout) = columns();
+            let s = Size::new(3, 1);
+            middle_label(&mut graph, &mut layout, 0, s, Rect::new(3, 4, 3, 1));
+            middle_label(&mut graph, &mut layout, 1, s, Rect::new(x, 4, 3, 1));
+            let found = rules(&graph, &layout);
+            assert_eq!(found.contains(&Rule::Label), broken, "{x}: {found:?}");
+        }
     }
 
     #[test]

@@ -96,7 +96,7 @@ pub(crate) fn place_labels(
                 within(e, r)
                     && r.right() <= size.w
                     && r.bottom() <= size.h
-                    && !placed.overlaps(r)
+                    && !placed.near(r)
                     && cells_of(r).all(|c| {
                         c != route.cells[0]
                             && c != route.cells[route.cells.len() - 1]
@@ -154,7 +154,7 @@ pub(crate) fn place_labels(
         // A fallback can stand outside the layout, which then grows.
         let fits = |r: &Rect| {
             within(u.edge, r)
-                && !placed.overlaps(r)
+                && !placed.near(r)
                 && !rows.iter().any(|o| near_in_row(o, r))
                 && cells_of(r).all(|c| {
                     c.0 >= size.w || c.1 >= size.h || (!ends.contains(&c) && occupied.is_open(c))
@@ -179,12 +179,12 @@ pub(crate) fn place_labels(
             let outside = |c: (usize, usize)| c.0 >= size.w || c.1 >= size.h;
             let free = |r: &Rect| {
                 within(u.edge, r)
-                    && !placed.overlaps(r)
+                    && !placed.near(r)
                     && cells_of(r).all(|c| outside(c) || occupied.is_free(c))
             };
             let open = |r: &Rect| {
                 within(u.edge, r)
-                    && !placed.overlaps(r)
+                    && !placed.near(r)
                     && cells_of(r)
                         .all(|c| outside(c) || (!ends.contains(&c) && occupied.is_open(c)))
             };
@@ -272,6 +272,12 @@ impl Placed {
         for t in Self::tiles_of(&r) {
             self.tiles.entry(t).or_default().push(k);
         }
+    }
+
+    /// True if `r` overlaps a placed label, or stands in its row with no
+    /// free cell between them (R2)
+    fn near(&self, r: &Rect) -> bool {
+        self.overlaps(&Rect::new(r.x.saturating_sub(1), r.y, r.w + 2, r.h))
     }
 
     fn overlaps(&self, r: &Rect) -> bool {

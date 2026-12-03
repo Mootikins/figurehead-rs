@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Graph core: two labels in one row keep at least 3 columns between
+  their texts (1 free cell between the padded labels). Before, two texts
+  could stand 2 columns apart (`1  0..N`).
 - Requirement: in LR and RL a line no longer meets a box on its divider
   row (the divider became `├`).
 - State diagrams: no line goes through the title row or the divider row
