@@ -106,6 +106,37 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
 - Consider edge routing and node spacing
 - Handle text width with unicode-width crate
 
+### Graph Diagrams
+Flowchart, class, ER, state, C4 and requirement diagrams are graph diagrams.
+They use the graph core in `src/core/graph/`. Use it for a new diagram of
+boxes and lines too.
+
+1. **Build a `Graph`**: a `Node` for each box (its `Size` and its ports), a
+   `Group` for each frame, and an `Edge` for each line (its ends, its label
+   sizes, its style and its marks). Measure each label with `padded_size`.
+2. **Choose the ports** with a `Sides` helper: `off_corners`, `rank_sides`,
+   `inside_corners`, or `off_dividers` for a box with divider rows. A line
+   meets a box only at a port.
+3. **Choose the flow of each group**: `Shared` (the members are part of the
+   parent layout), `Own(direction)` (the core lays out the members alone),
+   or `Row` (the child groups stand side by side, with dividers). A line
+   across the border of an `Own` group makes the group `Shared`.
+4. **A note** is a node with `beside: Some((target, side))`, and an edge to
+   its target.
+5. **Lay out**: call `layout(&graph)`, or `layout_widened` if a box must
+   grow for its lines. Then call `debug_assert_sound(&graph, &layout)`.
+6. **Draw**: draw the boxes and the frames, then `draw_routes` with the
+   `EdgeGlyphs` of each line. `label_texts` gives the place of each label
+   text, and `with_footnotes` adds the footnotes of the labels without room.
+7. **Report**: send `problems(&layout, &texts, name)` to
+   `diagnostics.layout(...)`. A line or a label that the layout cannot
+   place must give a problem. It must never go missing in silence.
+
+`check()` tests each layout against the rules R1 to R8 (see `check::Rule`).
+The trim of unused growth rejects a change that gives more problems, more
+footnotes or more crossings. Do not draw a route or a corner glyph in a
+plugin: `draw_routes` does that.
+
 ### Rendering
 - Start with basic ASCII output
 - Consider terminal colors with crossterm
