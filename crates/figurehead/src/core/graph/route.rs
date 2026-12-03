@@ -1326,7 +1326,9 @@ impl Search<'_> {
                 .collect()
         };
         let ends = (&local(starts)[..], &local(goals)[..]);
-        let path = router::route_turning(window.w, window.h, ends, &passable, true)?;
+        // A straight, L or Z path first; the search only if none is legal
+        let path = router::simple(window.w, window.h, ends, &passable)
+            .or_else(|| router::route_turning(window.w, window.h, ends, &passable, true))?;
         Some(
             path.into_iter()
                 .map(|(x, y)| (x + window.x, y + window.y))

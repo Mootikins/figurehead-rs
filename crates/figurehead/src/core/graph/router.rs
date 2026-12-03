@@ -384,6 +384,137 @@ pub fn dir_between(from: (usize, usize), to: (usize, usize)) -> Dir {
     }
 }
 
+/// The most start and goal pairs that `simple` tries
+const SIMPLE_PAIRS: usize = 24;
+/// The most turn places of a Z path that `simple` tries for one pair
+const SIMPLE_TURNS: usize = 8;
+
+/// A cheap path before the search: a straight path, an L path (one turn)
+/// or a Z path (two turns, the middle run near the start),
+/// from a start to a goal, under the same rules as [`route_turning`], on
+/// free cells only (no crossing). The first legal one wins. `None` if none is legal; then the caller runs the
+/// search.
+pub fn simple(
+    width: usize,
+    height: usize,
+    (starts, goals): (&[Endpoint], &[Endpoint]),
+    passable: &dyn Fn(usize, usize, Dir) -> Pass,
+) -> Option<Vec<(usize, usize)>> {
+    let inside = |e: &&Endpoint| e.x < width && e.y < height;
+    let starts: Vec<&Endpoint> = starts
+        .iter()
+        .filter(inside)
+        .filter(|s| passable(s.x, s.y, s.dir) == Pass::Free)
+        .collect();
+    let goals: Vec<&Endpoint> = goals
+        .iter()
+        .filter(inside)
+        .filter(|g| passable(g.x, g.y, g.dir) == Pass::Free)
+        .collect();
+    let mut pairs: Vec<(usize, &Endpoint, &Endpoint)> = starts
+        .iter()
+        .flat_map(|&s| {
+            goals
+                .iter()
+                .map(move |&g| (s.x.abs_diff(g.x) + s.y.abs_diff(g.y), s, g))
+        })
+        .collect();
+    pairs.sort_by_key(|p| (p.0, p.1.x, p.1.y, p.2.x, p.2.y));
+    // Walk the runs from the start; true if the walk is legal and ends on
+    // the goal, moving in the goal direction.
+    let walk = |s: &Endpoint, g: &Endpoint, runs: &[(Dir, usize)]| -> Option<Vec<(usize, usize)>> {
+        let mut at = (s.x, s.y);
+        let mut cells = vec![at];
+        let mut last = s.dir;
+        for (i, &(d, len)) in runs.iter().enumerate() {
+            if len == 0 {
+                return None;
+            }
+            if i > 0 {
+                // A turn: free in both directions, and not on the start
+                if at == (s.x, s.y)
+                    || passable(at.0, at.1, last) != Pass::Free
+                    || passable(at.0, at.1, d) != Pass::Free
+                {
+                    return None;
+                }
+            }
+            for _ in 0..len {
+                let next = d.step(at.0, at.1)?;
+                if next.0 >= width
+                    || next.1 >= height
+                    || passable(next.0, next.1, d) == Pass::Blocked
+                {
+                    return None;
+                }
+                at = next;
+                cells.push(at);
+            }
+            last = d;
+        }
+        if at != (g.x, g.y) || last != g.dir {
+            return None;
+        }
+        let mut seen = cells.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        (seen.len() == cells.len()).then_some(cells)
+    };
+    let toward = |from: usize, to: usize, low: Dir, high: Dir| if to < from { low } else { high };
+    for &(_, s, g) in pairs.iter().take(SIMPLE_PAIRS) {
+        let (dx, dy) = (s.x.abs_diff(g.x), s.y.abs_diff(g.y));
+        let along_x = s.dir.is_horizontal();
+        let (along, across) = if along_x { (dx, dy) } else { (dy, dx) };
+        // The goal must lie ahead in the start direction.
+        let ahead = match s.dir {
+            Dir::Right => g.x > s.x,
+            Dir::Left => g.x < s.x,
+            Dir::Down => g.y > s.y,
+            Dir::Up => g.y < s.y,
+        };
+        if g.dir == s.dir {
+            if !ahead {
+                continue;
+            }
+            if across == 0 {
+                if let Some(p) = walk(s, g, &[(s.dir, along)]) {
+                    return Some(p);
+                }
+                continue;
+            }
+            let side = if along_x {
+                toward(s.y, g.y, Dir::Up, Dir::Down)
+            } else {
+                toward(s.x, g.x, Dir::Left, Dir::Right)
+            };
+            // The turn places, from the start on: a route turns early, as
+            // the search prefers (see `route_turning`), so that a fan from
+            // one box does not cross itself.
+            for k in (1..along).take(SIMPLE_TURNS) {
+                if let Some(p) = walk(s, g, &[(s.dir, k), (side, across), (s.dir, along - k)]) {
+                    return Some(p);
+                }
+            }
+        } else if g.dir.is_horizontal() != s.dir.is_horizontal() {
+            // An L path: along the start direction to the corner, then
+            // along the goal direction
+            let (first, second) = if along_x { (dx, dy) } else { (dy, dx) };
+            let goal_ahead = match g.dir {
+                Dir::Right => g.x > s.x,
+                Dir::Left => g.x < s.x,
+                Dir::Down => g.y > s.y,
+                Dir::Up => g.y < s.y,
+            };
+            if ahead && goal_ahead {
+                if let Some(p) = walk(s, g, &[(s.dir, first), (g.dir, second)]) {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
