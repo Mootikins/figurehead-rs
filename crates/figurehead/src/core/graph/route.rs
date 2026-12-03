@@ -303,7 +303,7 @@ pub(crate) fn route_with(
                     edge: EdgeId(e),
                     segment,
                 });
-                (search.direct(), true)
+                (search.around().unwrap_or_else(|| search.direct()), true)
             }
         };
         grid.add_route(edges, e, &cells, &runs[e]);
@@ -902,8 +902,104 @@ impl Search<'_> {
         Some(path)
     }
 
-    /// A route that ignores the rules, for an edge with no legal route:
-    /// from the center of one end to the center of the other
+    /// A route for an edge with no legal route: it can cross and run on
+    /// other routes, but it never enters a box, a title or a group corner.
+    /// The margin of the layout is free, so a route can go around the
+    /// outside. `None` only if no port is free.
+    fn around(&self) -> Option<Vec<(usize, usize)>> {
+        let edge = self.this();
+        let size = self.statics.size;
+        let fixed = self.statics.raster(Rect::new(0, 0, size.w, size.h));
+        let point = |t: &Terminal| router::Endpoint {
+            x: t.cell.0,
+            y: t.cell.1,
+            dir: t.dir,
+            cost: 0,
+        };
+        // A box without ports (too small) uses each cell beside its sides.
+        let beside = |end: End, start: bool| -> Vec<router::Endpoint> {
+            let r = end_rect(self.boxes, end);
+            let mut out = Vec::new();
+            let mut add = |x: usize, y: usize, out_dir: Dir| {
+                let dir = if start { out_dir } else { out_dir.opposite() };
+                out.push(router::Endpoint { x, y, dir, cost: 0 });
+            };
+            for x in r.x..r.right() {
+                if let Some(y) = r.y.checked_sub(1) {
+                    add(x, y, Dir::Up);
+                }
+                add(x, r.bottom(), Dir::Down);
+            }
+            for y in r.y..r.bottom() {
+                if let Some(x) = r.x.checked_sub(1) {
+                    add(x, y, Dir::Left);
+                }
+                add(r.right(), y, Dir::Right);
+            }
+            out.retain(|e| e.x < size.w && e.y < size.h);
+            out
+        };
+        let terminals = |end: End, other: End, start: bool| {
+            let ports: Vec<_> = self
+                .ports(end, other, start, None)
+                .iter()
+                .map(point)
+                .collect();
+            if ports.is_empty() {
+                beside(end, start)
+            } else {
+                ports
+            }
+        };
+        let starts = terminals(edge.from, edge.to, true);
+        let goals = terminals(edge.to, edge.from, false);
+        // A port can be on another route or on a group border: the line
+        // then joins it there.
+        let ends: HashSet<(usize, usize)> =
+            starts.iter().chain(&goals).map(|e| (e.x, e.y)).collect();
+        let passable = |x: usize, y: usize, d: Dir| {
+            let on_route = || !ends.contains(&(x, y)) && self.grid.visits.contains_key(&(x, y));
+            match fixed[y * size.w + x] {
+                Fixed::Blocked => Pass::Blocked,
+                // A terminal on a group border: the line starts there.
+                _ if ends.contains(&(x, y)) => Pass::Free,
+                Fixed::Free if on_route() => Pass::Cross(CROSS_COST),
+                Fixed::Free => Pass::Free,
+                Fixed::CrossAcross if Axis::of(d) == Axis::Across => Pass::Cross(CROSS_COST),
+                Fixed::CrossDown if Axis::of(d) == Axis::Down => Pass::Cross(CROSS_COST),
+                Fixed::CrossAcross | Fixed::CrossDown => Pass::Blocked,
+            }
+        };
+        router::route(size.w, size.h, &starts, &goals, &passable).or_else(|| {
+            // Without such a path: any cell outside the nodes, so that the
+            // line can run on other routes, group borders and titles, but
+            // never in a node.
+            let in_node =
+                |x: usize, y: usize| self.boxes.nodes.iter().any(|n| n.contains_point(x, y));
+            let loose = |x: usize, y: usize, _: Dir| {
+                if in_node(x, y) {
+                    Pass::Blocked
+                } else {
+                    Pass::Free
+                }
+            };
+            // Each cell beside the boxes is a terminal too.
+            let starts: Vec<_> = starts
+                .iter()
+                .copied()
+                .chain(beside(edge.from, true))
+                .collect();
+            let goals: Vec<_> = goals
+                .iter()
+                .copied()
+                .chain(beside(edge.to, false))
+                .collect();
+            router::route(size.w, size.h, &starts, &goals, &loose)
+        })
+    }
+
+    /// A route that ignores the rules, for an edge with no legal route and
+    /// no free port: from the center of one end to the center of the other
     fn direct(&self) -> Vec<(usize, usize)> {
         let (a, b) = (
             end_rect(self.boxes, self.this().from),
@@ -1989,6 +2085,11 @@ mod tests {
             }
             // Each label gets a rectangle that the reader can see.
             prop_assert_eq!(hidden_labels(&g, &out), 0);
+            // No route, not even a fallback, enters a box.
+            for r in out.edges.iter().flatten() {
+                let inside = r.cells.iter().any(|&(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
+                prop_assert!(!inside, "fallback {} {:?}", r.fallback, r.cells);
+            }
             prop_assert_eq!(layout(&g), out);
         }
     }

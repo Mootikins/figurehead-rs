@@ -610,6 +610,12 @@ fn twenty_self_relationships_hide_no_label() {
             .filter(|l| words(l).windows(3).any(|w| w.join(" ") == label));
         assert_eq!(found.count(), 1, "`{label}` in:\n{out}");
     }
+    // No fallback line covers the name of the box.
+    assert_eq!(
+        words(&out).iter().filter(|w| **w == "A").count(),
+        1,
+        "in:\n{out}"
+    );
     // Twenty cardinalities `1`, and the `1` of `self relationship 1`
     let count = |w: &str| words(&out).iter().filter(|x| **x == w).count();
     assert_eq!((count("1"), count("0..N")), (21, 20), "in:\n{out}");
