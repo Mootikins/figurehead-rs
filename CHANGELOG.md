@@ -59,6 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Graph core: the trim of unused growth also takes back the rank gaps
+  that the retry grew and that the final layout does not use, if no label
+  is without room. A trim is rejected if it gives more problems, more
+  footnotes or more crossings. Some diagrams get shorter, for example the
+  concurrent states example of the state diagram docs (39 to 27 rows).
 - State diagrams: a `<br>` or the text `\n` in a transition label starts
   a new line of the label, as in Mermaid. Before, the label showed them as
   text on one long row.

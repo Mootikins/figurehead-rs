@@ -103,3 +103,19 @@ fn a_transition_label_has_a_line_for_each_break() {
         "{output}"
     );
 }
+
+/// Review b4 of B14, minor item (docs#14): the trim takes back the rank
+/// gap that the retry grew and that the labels do not use. The labels of
+/// 1 row stand side by side, so 3 rows are enough between the boxes.
+#[test]
+fn the_trim_takes_back_an_unused_rank_gap() {
+    let output = render(
+        "stateDiagram-v2\n  [*] --> Active\n  state Active {\n    [*] --> NumLockOff\n    NumLockOff --> NumLockOn : EvNumLockPressed\n    NumLockOn --> NumLockOff : EvNumLockPressed\n    --\n    [*] --> CapsLockOff\n    CapsLockOff --> CapsLockOn : EvCapsLockPressed\n    CapsLockOn --> CapsLockOff : EvCapsLockPressed\n    --\n    [*] --> ScrollLockOff\n    ScrollLockOff --> ScrollLockOn : EvScrollLockPressed\n    ScrollLockOn --> ScrollLockOff : EvScrollLockPressed\n  }\n",
+    );
+    let rows: Vec<&str> = output.lines().collect();
+    let row_of = |text: &str| rows.iter().position(|r| r.contains(text)).unwrap();
+    // The text rows of the two boxes; between them: a bottom border, the
+    // gap and a top border
+    let gap = row_of("NumLockOn") - row_of("NumLockOff") - 3;
+    assert!(gap <= 3, "gap {gap}\n{output}");
+}

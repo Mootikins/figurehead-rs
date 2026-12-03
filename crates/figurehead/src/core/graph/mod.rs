@@ -719,9 +719,10 @@ fn keep(
 }
 
 /// Remove the growth that the best round of the retry does not use (plan
-/// review b4): the room beside the nodes, and the pad cells of the groups
-/// that no route, label, box or group uses. A pad and a room grow in the
-/// retry, and a later round can make them too large.
+/// review b4): the room beside the nodes, the rank gaps, and the pad
+/// cells of the groups that no route, label, box or group uses. A pad, a
+/// room and a gap grow in the retry, and a later round can make them too
+/// large.
 ///
 /// Each attempt places the graph again with less growth; the routes move
 /// with their ends (`keep`), and the route stage tests each kept route.
@@ -729,6 +730,7 @@ fn keep(
 /// more footnotes and no more crossings than the layout before the trim
 /// (`counts`). All attempts together are at most `TRIM_TRIES`:
 /// - the room of all nodes at once: none, else half;
+/// - the growth of all rank gaps at once: none, else half;
 /// - the unused pad cells of all sides of all groups at once (the lines
 ///   next to the border, after the normal padding, with no box, group or
 ///   label, and with only routes that go straight across them), else
@@ -780,6 +782,18 @@ fn trim_pads(graph: &Graph, mut best: Best, notes_before: usize) -> Best {
         for part in [1, 2] {
             let mut next = round.clone();
             next.room.iter_mut().for_each(|v| *v -= *v / part);
+            if attempt(&mut best, &mut round, next) {
+                break;
+            }
+        }
+    }
+    // The growth of the rank gaps next: none, else half. Not with a label
+    // without room: no rule keeps its fallback place apart from the other
+    // labels, and a smaller gap can move it next to one.
+    if limit[0] == 0 && round.grow.iter().any(|&v| v > 0) {
+        for part in [1, 2] {
+            let mut next = round.clone();
+            next.grow.iter_mut().for_each(|v| *v -= *v / part);
             if attempt(&mut best, &mut round, next) {
                 break;
             }
