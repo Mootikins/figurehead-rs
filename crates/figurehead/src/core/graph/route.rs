@@ -332,6 +332,8 @@ impl Axis {
 struct Class {
     to: End,
     style: u8,
+    /// The edges do not share cells (`Edge::alone`)
+    alone: bool,
     /// `None` at an end cell or a corner
     straight: Option<Axis>,
     /// The end that the mark in this cell points to
@@ -371,7 +373,8 @@ impl Grid {
     ) {
         let classes = self.visits.entry(cell).or_default();
         let same = |c: &&mut Class| {
-            (c.to, c.style, c.straight, c.mark) == (edge.to, edge.style.0, straight, mark)
+            (c.to, c.style, c.straight, c.mark, c.alone)
+                == (edge.to, edge.style.0, straight, mark, edge.alone)
         };
         let class = match classes.iter_mut().position(|c| same(&c)) {
             Some(k) => &mut classes[k],
@@ -379,6 +382,7 @@ impl Grid {
                 classes.push(Class {
                     to: edge.to,
                     style: edge.style.0,
+                    alone: edge.alone,
                     straight,
                     mark,
                     edges: Vec::new(),
@@ -1090,7 +1094,9 @@ impl Search<'_> {
             // The shared-cells rule (R6) for each other edge of the class: the
             // same style, and the same target or the same source, not both.
             let same_from = c.others_from(this.from, self.edge, this.from);
-            let shared = c.style == this.style.0
+            let shared = !c.alone
+                && !this.alone
+                && c.style == this.style.0
                 && c.mark == mark
                 && if c.to == this.to {
                     same_from == 0
@@ -1511,6 +1517,7 @@ mod tests {
         end_marks: false,
         invisible: false,
         labels: false,
+        alone: false,
     };
 
     /// Plain random graphs: one style, an arrow at the end of each edge, and
@@ -1523,6 +1530,7 @@ mod tests {
         end_marks: true,
         invisible: false,
         labels: false,
+        alone: false,
     };
 
     /// Roomy graphs with random labels
@@ -1530,6 +1538,37 @@ mod tests {
         labels: true,
         ..ROOMY
     };
+
+    /// Four edges from one node with one style share a trunk, unless they
+    /// are alone
+    #[test]
+    fn edges_that_are_alone_share_no_cell() {
+        let edges = |alone: bool| -> Vec<Edge> {
+            (1..5)
+                .map(|t| Edge {
+                    alone,
+                    ..edge(n(0), n(t))
+                })
+                .collect()
+        };
+        let shared = |alone: bool| {
+            let g = graph(
+                Direction::TopDown,
+                vec![node(5, 3, None); 5],
+                vec![],
+                edges(alone),
+            );
+            let out = layout(&g);
+            let routes: Vec<&Route> = out.edges.iter().flatten().collect();
+            routes.iter().enumerate().any(|(k, a)| {
+                routes[k + 1..]
+                    .iter()
+                    .any(|b| a.cells.iter().any(|c| b.cells.contains(c)))
+            })
+        };
+        assert!(shared(false));
+        assert!(!shared(true));
+    }
 
     /// Each of 100 plain random graphs with a fixed seed has a legal route
     /// for each edge, after the retry (the route stage alone left 2).
@@ -1558,7 +1597,12 @@ mod tests {
         /// invisible edges). The second call gives the same layout (R7).
         #[test]
         fn each_broken_rule_names_a_reported_edge(
-            g in prop_oneof![graphs_with(ROOMY), graphs_with(Shape::ANY), graphs_with(LABELLED)]
+            g in prop_oneof![
+                graphs_with(ROOMY),
+                graphs_with(Shape::ANY),
+                graphs_with(LABELLED),
+                graphs_with(Shape { alone: true, ..LABELLED }),
+            ]
         ) {
             let out = layout(&g);
             let failed: Vec<Item> = out.violations.iter().map(|v| v.item).collect();

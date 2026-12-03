@@ -292,6 +292,10 @@ pub(crate) struct Edge {
     pub marks: Marks,
     /// False: the edge affects the placement, but it gets no route
     pub visible: bool,
+    /// True: the route shares no cell with another route, except where
+    /// two routes cross straight. A plugin sets it when each line carries
+    /// its own labels, so that a shared trunk would make them ambiguous.
+    pub alone: bool,
 }
 
 /// The input of the core

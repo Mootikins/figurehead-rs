@@ -194,6 +194,8 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
                 style: StyleClass(u8::from(!r.identifying)),
                 marks: Marks::default(),
                 visible: true,
+                // Each line carries its own cardinalities.
+                alone: true,
             })
             .collect(),
         spacing: SPACING,

@@ -38,6 +38,7 @@ pub(super) fn edge(from: End, to: End) -> Edge {
         style: StyleClass(0),
         marks: Marks::default(),
         visible: true,
+        alone: false,
     }
 }
 
@@ -99,6 +100,8 @@ pub(super) struct Shape {
     pub invisible: bool,
     /// Random labels at the start, the middle and the end of the edges
     pub labels: bool,
+    /// Each edge shares no cell (`Edge::alone`)
+    pub alone: bool,
 }
 
 impl Shape {
@@ -110,6 +113,7 @@ impl Shape {
         end_marks: false,
         invisible: true,
         labels: false,
+        alone: false,
     };
 }
 
@@ -211,6 +215,7 @@ fn unlabelled(shape: Shape) -> impl Strategy<Value = Graph> {
                                 .then_some(MarkKind(0)),
                         },
                         visible: !(shape.invisible && hidden),
+                        alone: shape.alone,
                         ..edge(end(a, kind), end(b, kind % 5))
                     })
                     .collect();
