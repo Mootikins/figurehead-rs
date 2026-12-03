@@ -36,14 +36,18 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     let rows = row;
     let node_top = |v: usize| top[l.rank[v]] + (height[l.rank[v]] - along(v)) / 2;
 
-    // The cells of each dag edge, from its upper end to its lower end
-    let mut routes: Vec<Option<Vec<(usize, usize)>>> = vec![None; l.edges.len()];
+    // The route of each dag edge. The cells of one route at a time exist:
+    // the routes keep only their corners.
+    let mut edges = vec![None; graph.edges.len()];
     let mut columns = 0;
+    let mut cells = Vec::new();
     for (k, (e, chain)) in l.edges.iter().zip(&l.chains).enumerate() {
         if !e.visible {
             continue;
         }
-        let mut cells = vec![(ported.ends[k].0, node_top(e.from) + along(e.from))];
+        // From the upper end to the lower end
+        cells.clear();
+        cells.push((ported.ends[k].0, node_top(e.from) + along(e.from)));
         for (i, &s) in channeled.steps[k].iter().enumerate() {
             let r = l.rank[chain[i]];
             let gap_top = top[r] + height[r];
@@ -60,25 +64,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             go(&mut cells, (ported.column(k, i + 1), end));
         }
         columns = cells.iter().fold(columns, |c, &(x, _)| c.max(x + 1));
-        routes[k] = Some(cells);
-    }
-
-    let mut nodes = vec![Rect::new(0, 0, 0, 0); graph.nodes.len()];
-    for (v, rect) in nodes.iter_mut().enumerate() {
-        let (wa, ha) = frame.size(graph.nodes[v].size);
-        let left = x[v] - wa / 2;
-        columns = columns.max(left + wa);
-        let a = frame.cell((left, node_top(v)), rows);
-        let b = frame.cell((left + wa - 1, node_top(v) + ha - 1), rows);
-        let size = graph.nodes[v].size;
-        *rect = Rect::new(a.0.min(b.0), a.1.min(b.1), size.w, size.h);
-    }
-
-    let mut edges = vec![None; graph.edges.len()];
-    for (e, cells) in l.edges.iter().zip(routes) {
-        let Some(cells) = cells else { continue };
-        let mut cells: Vec<(usize, usize)> =
-            cells.into_iter().map(|c| frame.cell(c, rows)).collect();
+        cells.iter_mut().for_each(|c| *c = frame.cell(*c, rows));
         let mut toward = (frame.upper, frame.lower);
         if e.reversed {
             cells.reverse();
@@ -92,6 +78,18 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             toward,
         });
     }
+
+    let mut nodes = vec![Rect::new(0, 0, 0, 0); graph.nodes.len()];
+    for (v, rect) in nodes.iter_mut().enumerate() {
+        let (wa, ha) = frame.size(graph.nodes[v].size);
+        let left = x[v] - wa / 2;
+        columns = columns.max(left + wa);
+        let a = frame.cell((left, node_top(v)), rows);
+        let b = frame.cell((left + wa - 1, node_top(v) + ha - 1), rows);
+        let size = graph.nodes[v].size;
+        *rect = Rect::new(a.0.min(b.0), a.1.min(b.1), size.w, size.h);
+    }
+
     // The routes obey the rules by construction, except at a crowded side.
     let violations = ported
         .crowded
