@@ -1,6 +1,8 @@
 //! The diagram type that each header and each text without a header selects
 
-use figurehead::core::{Detector, Diagnostic, Diagnostics, DiagramPipeline, RenderConfig};
+use figurehead::core::{
+    Detector, Diagnostic, DiagnosticKind, Diagnostics, DiagramPipeline, RenderConfig,
+};
 use figurehead::plugins::flowchart::FlowchartDetector;
 use figurehead::plugins::Orchestrator;
 
@@ -307,6 +309,7 @@ impl DiagramPipeline for SkippingPipeline {
         diagnostics: &mut Diagnostics,
     ) -> anyhow::Result<String> {
         diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::Skipped,
             line: Some(2),
             text: "bad".to_string(),
             reason: "not valid".to_string(),

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use crate::colorizer::{colorize_output, colorize_state_output, extract_styles, StyleInfo};
 use figurehead::core::logging::init_logging;
-use figurehead::core::{escape_controls, Diagnostics};
+use figurehead::core::{escape_controls, DiagnosticKind, Diagnostics};
 use figurehead::plugins::state::{StateDatabase, StateParser};
 use figurehead::plugins::{default_pipelines, Orchestrator};
 use figurehead::{prepend_title, preprocess, CharacterSet, DiamondStyle, RenderConfig};
@@ -456,8 +456,13 @@ impl FigureheadApp {
 
                 let mut diagnostics = Diagnostics::default();
                 let result = self.orchestrator.process_with(&content, &mut diagnostics);
-                let skipped: Vec<String> =
-                    diagnostics.items().iter().map(|d| d.to_string()).collect();
+                // A layout failure is not a skip: the drawing shows all input.
+                let skipped: Vec<String> = diagnostics
+                    .items()
+                    .iter()
+                    .filter(|d| d.kind == DiagnosticKind::Skipped)
+                    .map(|d| d.to_string())
+                    .collect();
                 let result = match (result, skipped.is_empty()) {
                     (Ok(output), true) => Ok(output),
                     (Ok(_), false) => Err(anyhow!(

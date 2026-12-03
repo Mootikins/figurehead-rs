@@ -129,11 +129,13 @@ Tests:
 ### 2.3 `core/diagnostics.rs` (new)
 
 ```rust
-pub struct Diagnostic { pub line: Option<usize>, pub text: String, pub reason: String }
+pub enum DiagnosticKind { Skipped, Layout }   // validate fails only on Skipped
+pub struct Diagnostic { pub kind: DiagnosticKind, pub line: Option<usize>, pub text: String, pub reason: String }
 #[derive(Default)] pub struct Diagnostics { /* private */ }
 impl Diagnostics {
     pub fn skip(&mut self, line: Option<usize>, text: &str, reason: impl Display); // also writes one warn! event
     pub fn items(&self) -> &[Diagnostic];
+    pub(crate) fn layout(&mut self, failures: impl IntoIterator<Item = (String, String)>); // one warn! event for each diagram, without skipped = true
 }
 // DiagramPipeline: `render` replaces `process`. The trait has no provided `process`.
 fn render(&self, input: &str, config: &RenderConfig, diagnostics: &mut Diagnostics) -> Result<String>;

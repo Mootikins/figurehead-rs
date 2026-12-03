@@ -1,15 +1,28 @@
-//! The parts of the input that a pipeline skips
+//! The parts of the input that a pipeline skips, and the layout failures
 //!
 //! A pipeline does not stop at each statement that it cannot use. It skips the
-//! statement and records a [`Diagnostic`] in a [`Diagnostics`] list. The caller
+//! statement and records a [`Diagnostic`] in a [`Diagnostics`] list. A layout
+//! that breaks a rule (for example, a label without room) also records a
+//! `Diagnostic`, of the kind [`DiagnosticKind::Layout`]. The caller
 //! owns the list, thus it keeps the skips that came before an error.
 //! `figurehead validate` and the WASM function `render_diagram_json` read it.
 
 use std::fmt;
 
-/// One part of the input that a pipeline skipped
+/// The kind of a [`Diagnostic`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticKind {
+    /// The pipeline skipped a part of the input. `figurehead validate` fails.
+    Skipped,
+    /// The layout breaks a rule, for example a label without room. The
+    /// drawing shows all of the input, so `figurehead validate` passes.
+    Layout,
+}
+
+/// One part of the input that a pipeline skipped, or one layout failure
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
+    pub kind: DiagnosticKind,
     /// The line number in the input (from 1), if the pipeline knows it
     pub line: Option<usize>,
     /// The skipped text. It can be empty.
@@ -63,10 +76,11 @@ impl Diagnostics {
     ///
     /// # Example
     /// ```
-    /// use figurehead::core::{Diagnostic, Diagnostics};
+    /// use figurehead::core::{Diagnostic, DiagnosticKind, Diagnostics};
     ///
     /// let mut diagnostics = Diagnostics::default();
     /// diagnostics.push(Diagnostic {
+    ///     kind: DiagnosticKind::Skipped,
     ///     line: Some(2),
     ///     text: "bad".to_string(),
     ///     reason: "not valid".to_string(),
@@ -75,6 +89,23 @@ impl Diagnostics {
     /// ```
     pub fn push(&mut self, diagnostic: Diagnostic) {
         self.items.push(diagnostic);
+    }
+
+    /// Add the layout failures of one diagram: `(text, reason)` for each.
+    /// Writes one `warn!` event for the diagram, without `skipped = true`.
+    pub(crate) fn layout(&mut self, failures: impl IntoIterator<Item = (String, String)>) {
+        let before = self.items.len();
+        self.items
+            .extend(failures.into_iter().map(|(text, reason)| Diagnostic {
+                kind: DiagnosticKind::Layout,
+                line: None,
+                text,
+                reason,
+            }));
+        let count = self.items.len() - before;
+        if count > 0 {
+            tracing::warn!(layout_failures = count, "the layout breaks {count} rules");
+        }
     }
 }
 
@@ -92,6 +123,7 @@ pub(crate) fn invalid_statement(kind: &str) -> String {
 macro_rules! skip {
     ($diagnostics:expr, $line:expr, $text:expr, $reason:expr $(,)?) => {{
         let diagnostic = $crate::core::Diagnostic {
+            kind: $crate::core::DiagnosticKind::Skipped,
             line: $line,
             text: ::std::string::ToString::to_string(&$text),
             reason: ::std::string::ToString::to_string(&$reason),
@@ -119,5 +151,14 @@ mod tests {
         skip!(diagnostics, None, "", "stray '}'");
         let text: Vec<String> = diagnostics.items().iter().map(|d| d.to_string()).collect();
         assert_eq!(text, ["Line 3: 'a b': bad statement", "stray '}'"]);
+    }
+
+    #[test]
+    fn layout_failures_have_their_own_kind() {
+        let mut diagnostics = Diagnostics::default();
+        skip!(diagnostics, None, "x", "bad");
+        diagnostics.layout([("A to B".to_string(), "no room".to_string())]);
+        let kinds: Vec<DiagnosticKind> = diagnostics.items().iter().map(|d| d.kind).collect();
+        assert_eq!(kinds, [DiagnosticKind::Skipped, DiagnosticKind::Layout]);
     }
 }

@@ -15,7 +15,7 @@ pub use database::{Attribute, Cardinality, Entity, ErDatabase, ErDirection, Rela
 pub use parser::{ErParser, ParsedEntity, Statement};
 use renderer::ErRenderer;
 
-use crate::core::{diagram_body, skip, Diagnostics, DiagramPipeline, RenderConfig};
+use crate::core::{diagram_body, Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
 use tracing::{debug, info};
 
@@ -56,9 +56,7 @@ impl DiagramPipeline for ErPipeline {
         );
 
         let layout = layout::layout(&db);
-        for (part, reason) in &layout.problems {
-            skip!(diagnostics, None, part, reason);
-        }
+        diagnostics.layout(layout.problems.iter().cloned());
         Ok(ErRenderer::new(config.style).render(&layout))
     }
 }

@@ -86,6 +86,10 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
    To skip a part of the input that is not valid, call `skip!(diagnostics, line, text, reason)`.
    The macro records a `Diagnostic` and writes one `warn!` event with `skipped = true`.
    `figurehead validate` fails for each skip. Do not write `skipped = true` yourself
+   To report a layout failure (for example, a label without room), call
+   `diagnostics.layout(failures)` one time for each diagram. It records a `Diagnostic` of the kind
+   `DiagnosticKind::Layout` for each failure, and writes one `warn!` event without `skipped = true`.
+   `figurehead validate` does not fail for a layout failure
 4. **Renderer**: draw on `AsciiCanvas`. Use `Rect` and `draw_frame` for boxes, and `text_cells` for text width
 5. **Tests**: add the headers to the detection tests, a `newtype_parity.rs` file, and a diagram in `samples/`
    with its snapshots (`UPDATE_FIXTURES=1 cargo test`)

@@ -330,3 +330,27 @@ fn validate_accepts_more_lines_that_mermaid_accepts() {
         assert!(output.status.success(), "{input}\n{stdout}");
     }
 }
+
+/// Eight relationships with long labels between two entities: the layout
+/// has no room for some labels, but it skips no input.
+const CROWDED: &str = "erDiagram\n\
+    A ||--o{ B : \"relationship number 0\"\n\
+    A ||--o{ B : \"relationship number 1\"\n\
+    A ||--o{ B : \"relationship number 2\"\n\
+    A ||--o{ B : \"relationship number 3\"\n\
+    A ||--o{ B : \"relationship number 4\"\n\
+    A ||--o{ B : \"relationship number 5\"\n\
+    A ||--o{ B : \"relationship number 6\"\n\
+    A ||--o{ B : \"relationship number 7\"\n";
+
+#[test]
+fn validate_passes_with_layout_failures() {
+    let output = run("validate", CROWDED, &[]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    let output = run("convert", CROWDED, &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // One event for the diagram, and no event of a skip
+    assert_eq!(stderr.matches("WARN").count(), 1, "{stderr}");
+    assert!(!stderr.contains("skipped=true"), "{stderr}");
+}
