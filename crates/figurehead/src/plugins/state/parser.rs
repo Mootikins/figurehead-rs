@@ -4,7 +4,7 @@
 //! (nested) states, pseudo-states (choice/fork/join), notes, class/style
 //! statements, and description statements.
 
-use super::database::{NotePosition, StateDatabase, StateKind, StateNote};
+use super::database::{NotePosition, ScopeStep, StateDatabase, StateKind, StateNote};
 use crate::core::{
     invalid_statement, preprocess, skip, Diagnostics, EdgeData, EdgeType, NodeData, NodeShape,
     Parser as CoreParser, StyleDefinition,
@@ -503,168 +503,206 @@ impl StateParser {
         }
     }
 
-    /// Parse a slice of lines into the given database (used recursively for
-    /// composite state bodies)
-    /// `first` is the line number of `lines[0]`.
+    /// Parse the lines into the database. A composite state body is a new
+    /// frame on a stack (with the path to its nested database), not a
+    /// recursion, so a deep nest needs no deep stack. The frames run in the
+    /// order of the text: a body before the lines after it.
     fn parse_lines(
         &self,
         lines: &[&str],
-        first: usize,
         database: &mut StateDatabase,
         diagnostics: &mut Diagnostics,
     ) -> Result<usize> {
+        // A frame: its lines, the line number of the first one, the next
+        // line, and the path to its database
+        struct Frame<'a> {
+            lines: &'a [&'a str],
+            first: usize,
+            next: usize,
+            path: Vec<ScopeStep>,
+        }
         let mut applied = 0usize;
-        let mut i = 0;
-        while i < lines.len() {
-            let raw = lines[i];
-            let number = Some(first + i);
-            let trimmed = raw.trim();
-            i += 1;
-
-            // Blank lines, header lines, `#` comments
-            if trimmed.is_empty() || self.is_header_line(trimmed) || trimmed.starts_with('#') {
-                continue;
-            }
-
-            let line = strip_trailing_comment(trimmed);
-            if line.is_empty() {
-                continue;
-            }
-            let lower = line.to_ascii_lowercase();
-
-            // Concurrency divider outside a composite state has no meaning;
-            // consume without corrupting surrounding statements
-            if line == "--" {
-                skip!(
-                    diagnostics,
-                    number,
-                    line,
-                    "Concurrency divider '--' outside a composite state; ignored"
-                );
-                continue;
-            }
-
-            // Multiline accessibility block: accDescr { ... }
-            if lower.starts_with("accdescr") && line.contains('{') && !line.contains('}') {
-                while i < lines.len() && !lines[i].contains('}') {
-                    i += 1;
-                }
-                i += 1; // consume closing brace line
-                continue;
-            }
-
-            // Composite state block: state Foo { ... }
-            if let Some((id, label)) = self.composite_open(line) {
-                let mut depth = 1usize;
-                let start = i;
-                while i < lines.len() && depth > 0 {
-                    let inner = strip_trailing_comment(lines[i].trim());
-                    if self.composite_open(inner).is_some() || inner.ends_with('{') {
-                        depth += 1;
-                    } else if inner == "}" {
-                        depth -= 1;
-                    }
-                    i += 1;
-                }
-                let end = if depth == 0 { i - 1 } else { i };
-                if depth > 0 {
-                    warn!(state_id = %id, "Unclosed composite state block");
-                }
-                if let Some(label) = label {
-                    database.set_state_label(&id, &label)?;
-                }
-                let child = database.composite_mut(&id)?;
-                let body = &lines[start..end];
-                trace!(state_id = %id, body_lines = body.len(), "Parsing composite state body");
-
-                // Split the body into concurrent regions at top-level `--`
-                // dividers
-                let segments = Self::split_concurrent_regions(body);
-                if segments.len() > 1 {
-                    debug!(state_id = %id, regions = segments.len(), "Concurrent regions");
-                    for (offset, segment) in segments {
-                        let region = child.add_region();
-                        let segment_first = first + start + offset;
-                        applied += self.parse_lines(segment, segment_first, region, diagnostics)?;
-                    }
-                } else {
-                    applied += self.parse_lines(body, first + start, child, diagnostics)?;
-                }
-                applied += 1;
-                continue;
-            }
-
-            // Multi-line note block: `note right of X` ... `end note`
-            if lower.starts_with("note ") {
-                match self.parse_note_line(line) {
-                    Ok(Some(stmt)) => {
-                        self.apply_statement(stmt, database)?;
-                        applied += 1;
-                        continue;
-                    }
-                    Ok(None) => {
-                        // Block note: collect body until `end note`
-                        let tail = line[4..].trim();
-                        let lower_tail = tail.to_ascii_lowercase();
-                        let target = if let Some(t) = lower_tail.strip_prefix("right of") {
-                            tail[tail.len() - t.len()..].trim().to_string()
-                        } else {
-                            let t = lower_tail.strip_prefix("left of").unwrap_or("");
-                            tail[tail.len() - t.len()..].trim().to_string()
-                        };
-                        let position = if lower_tail.starts_with("right of") {
-                            NotePosition::RightOf
-                        } else {
-                            NotePosition::LeftOf
-                        };
-                        let mut body: Vec<String> = Vec::new();
-                        while i < lines.len()
-                            && !lines[i].trim().to_ascii_lowercase().starts_with("end note")
-                        {
-                            body.push(lines[i].trim().to_string());
-                            i += 1;
-                        }
-                        i += 1; // consume `end note`
-                        let stmt = Statement::NoteInline {
-                            position,
-                            target,
-                            text: body.join(" "),
-                        };
-                        self.apply_statement(stmt, database)?;
-                        applied += 1;
-                        continue;
-                    }
-                    Err(_) => {
-                        skip!(diagnostics, number, line, invalid_statement("state note"));
-                        continue;
-                    }
-                }
-            }
-
-            // Stray closing brace (unbalanced input): skip gracefully
-            if line == "}" {
-                skip!(
-                    diagnostics,
-                    number,
-                    line,
-                    "Stray '}' outside composite state block; skipping"
-                );
-                continue;
-            }
-
-            match self.parse_statement(line) {
-                Ok(Statement::Ignored) => {
-                    trace!(line = %line, "Ignored statement");
-                }
-                Ok(stmt) => {
-                    self.apply_statement(stmt, database)?;
-                    applied += 1;
-                }
-                Err(_) => {
-                    skip!(diagnostics, number, line, invalid_statement("state"));
+        let mut frames = vec![Frame {
+            lines,
+            first: 1,
+            next: 0,
+            path: Vec::new(),
+        }];
+        'frames: while let Some(frame) = frames.last_mut() {
+            let (lines, first) = (frame.lines, frame.first);
+            let path = frame.path.clone();
+            let mut i = frame.next;
+            let database = database.scope_mut(&path);
+            while i < lines.len() {
+                let raw = lines[i];
+                let number = Some(first + i);
+                let trimmed = raw.trim();
+                i += 1;
+                // Blank lines, header lines, `#` comments
+                if trimmed.is_empty() || self.is_header_line(trimmed) || trimmed.starts_with('#') {
                     continue;
                 }
+
+                let line = strip_trailing_comment(trimmed);
+                if line.is_empty() {
+                    continue;
+                }
+                let lower = line.to_ascii_lowercase();
+
+                // Concurrency divider outside a composite state has no meaning;
+                // consume without corrupting surrounding statements
+                if line == "--" {
+                    skip!(
+                        diagnostics,
+                        number,
+                        line,
+                        "Concurrency divider '--' outside a composite state; ignored"
+                    );
+                    continue;
+                }
+
+                // Multiline accessibility block: accDescr { ... }
+                if lower.starts_with("accdescr") && line.contains('{') && !line.contains('}') {
+                    while i < lines.len() && !lines[i].contains('}') {
+                        i += 1;
+                    }
+                    i += 1; // consume closing brace line
+                    continue;
+                }
+
+                // Composite state block: state Foo { ... }
+                if let Some((id, label)) = self.composite_open(line) {
+                    let mut depth = 1usize;
+                    let start = i;
+                    while i < lines.len() && depth > 0 {
+                        let inner = strip_trailing_comment(lines[i].trim());
+                        if self.composite_open(inner).is_some() || inner.ends_with('{') {
+                            depth += 1;
+                        } else if inner == "}" {
+                            depth -= 1;
+                        }
+                        i += 1;
+                    }
+                    let end = if depth == 0 { i - 1 } else { i };
+                    if depth > 0 {
+                        warn!(state_id = %id, "Unclosed composite state block");
+                    }
+                    if let Some(label) = label {
+                        database.set_state_label(&id, &label)?;
+                    }
+                    let index = database.composite_index(&id)?;
+                    let body = &lines[start..end];
+                    trace!(state_id = %id, body_lines = body.len(), "Parsing composite state body");
+                    applied += 1;
+                    // This frame goes on after the body.
+                    if let Some(frame) = frames.last_mut() {
+                        frame.next = i;
+                    }
+                    let mut inner = path.clone();
+                    inner.push(ScopeStep::Composite(index));
+                    // Split the body into concurrent regions at top-level `--`
+                    // dividers; the first region runs first.
+                    let segments = Self::split_concurrent_regions(body);
+                    let mut children = Vec::new();
+                    if segments.len() > 1 {
+                        debug!(state_id = %id, regions = segments.len(), "Concurrent regions");
+                        let child = database.scope_mut(&[ScopeStep::Composite(index)]);
+                        for (offset, segment) in segments {
+                            child.add_region();
+                            let mut region = inner.clone();
+                            region.push(ScopeStep::Region(child.regions().len() - 1));
+                            children.push(Frame {
+                                lines: segment,
+                                first: first + start + offset,
+                                next: 0,
+                                path: region,
+                            });
+                        }
+                    } else {
+                        children.push(Frame {
+                            lines: body,
+                            first: first + start,
+                            next: 0,
+                            path: inner,
+                        });
+                    }
+                    frames.extend(children.into_iter().rev());
+                    continue 'frames;
+                }
+
+                // Multi-line note block: `note right of X` ... `end note`
+                if lower.starts_with("note ") {
+                    match self.parse_note_line(line) {
+                        Ok(Some(stmt)) => {
+                            self.apply_statement(stmt, database)?;
+                            applied += 1;
+                            continue;
+                        }
+                        Ok(None) => {
+                            // Block note: collect body until `end note`
+                            let tail = line[4..].trim();
+                            let lower_tail = tail.to_ascii_lowercase();
+                            let target = if let Some(t) = lower_tail.strip_prefix("right of") {
+                                tail[tail.len() - t.len()..].trim().to_string()
+                            } else {
+                                let t = lower_tail.strip_prefix("left of").unwrap_or("");
+                                tail[tail.len() - t.len()..].trim().to_string()
+                            };
+                            let position = if lower_tail.starts_with("right of") {
+                                NotePosition::RightOf
+                            } else {
+                                NotePosition::LeftOf
+                            };
+                            let mut body: Vec<String> = Vec::new();
+                            while i < lines.len()
+                                && !lines[i].trim().to_ascii_lowercase().starts_with("end note")
+                            {
+                                body.push(lines[i].trim().to_string());
+                                i += 1;
+                            }
+                            i += 1; // consume `end note`
+                            let stmt = Statement::NoteInline {
+                                position,
+                                target,
+                                text: body.join(" "),
+                            };
+                            self.apply_statement(stmt, database)?;
+                            applied += 1;
+                            continue;
+                        }
+                        Err(_) => {
+                            skip!(diagnostics, number, line, invalid_statement("state note"));
+                            continue;
+                        }
+                    }
+                }
+
+                // Stray closing brace (unbalanced input): skip gracefully
+                if line == "}" {
+                    skip!(
+                        diagnostics,
+                        number,
+                        line,
+                        "Stray '}' outside composite state block; skipping"
+                    );
+                    continue;
+                }
+
+                match self.parse_statement(line) {
+                    Ok(Statement::Ignored) => {
+                        trace!(line = %line, "Ignored statement");
+                    }
+                    Ok(stmt) => {
+                        self.apply_statement(stmt, database)?;
+                        applied += 1;
+                    }
+                    Err(_) => {
+                        skip!(diagnostics, number, line, invalid_statement("state"));
+                        continue;
+                    }
+                }
             }
+            frames.pop();
         }
         Ok(applied)
     }
@@ -722,7 +760,7 @@ impl CoreParser<StateDatabase> for StateParser {
         }
         let lines: Vec<&str> = preprocessed.text.lines().collect();
 
-        self.parse_lines(&lines, 1, database, diagnostics)?;
+        self.parse_lines(&lines, database, diagnostics)?;
 
         info!(
             state_count = database.state_count(),

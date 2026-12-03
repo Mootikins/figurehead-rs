@@ -58,6 +58,15 @@ enum EndpointPlacement {
     Unknown,
 }
 
+/// One step from a database to a nested one (see `StateDatabase::scope_mut`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScopeStep {
+    /// The composite at this position in `composites`
+    Composite(usize),
+    /// The concurrent region at this position in `regions`
+    Region(usize),
+}
+
 /// State diagram database using core NodeData and EdgeData
 #[derive(Debug, Default)]
 pub struct StateDatabase {
@@ -198,15 +207,35 @@ impl StateDatabase {
 
     /// Get or create the nested database for a composite state
     pub fn composite_mut(&mut self, id: &str) -> Result<&mut StateDatabase> {
+        let index = self.composite_index(id)?;
+        Ok(&mut self.composites[index].1)
+    }
+
+    /// The position of the nested database of a composite state in
+    /// `composites`, made if it is new
+    pub(crate) fn composite_index(&mut self, id: &str) -> Result<usize> {
         self.set_kind(id, StateKind::Composite)?;
-        let index = match self.composites.iter().position(|(k, _)| k == id) {
+        Ok(match self.composites.iter().position(|(k, _)| k == id) {
             Some(index) => index,
             None => {
                 self.composites.push((id.to_string(), Self::default()));
                 self.composites.len() - 1
             }
-        };
-        Ok(&mut self.composites[index].1)
+        })
+    }
+
+    /// The nested database at `path` from this one: each step is the
+    /// position of a composite or of a concurrent region. A loop, not a
+    /// recursion, so a deep nest needs no deep stack.
+    pub(crate) fn scope_mut(&mut self, path: &[ScopeStep]) -> &mut StateDatabase {
+        let mut at = self;
+        for step in path {
+            at = match *step {
+                ScopeStep::Composite(k) => &mut at.composites[k].1,
+                ScopeStep::Region(k) => &mut at.regions[k],
+            };
+        }
+        at
     }
 
     /// Nested composite databases with their ids, in declaration order

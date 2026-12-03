@@ -295,3 +295,27 @@ fn note_in_a_nested_composite_and_a_region_is_shown() {
     assert!(output.contains("deep note"), "{output}");
     assert!(output.contains("region note"), "{output}");
 }
+
+/// Plan item B13: 1000 nested composite states parse and drop on a
+/// thread with a stack of 256 KiB.
+#[test]
+#[ignore = "plan item B13: the state database still recurses (lookups and drop)"]
+fn a_state_nest_of_1000_levels_parses_and_drops_on_a_small_stack() {
+    let depth = 1000;
+    let mut input = String::from("stateDiagram-v2\n");
+    for k in 0..depth {
+        input.push_str(&format!("state S{k} {{\n"));
+    }
+    input.push_str("A --> B\n");
+    input.push_str(&"}\n".repeat(depth));
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let db = parse(&input);
+            assert!(db.find_state("A").is_some());
+            drop(db);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
