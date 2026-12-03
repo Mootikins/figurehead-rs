@@ -41,6 +41,10 @@ fn widen(graph: &mut Graph, out: &Layout, ports: impl Fn(Size) -> Sides<Span>) -
         let (End::Node(from), End::Node(to)) = (edge.from, edge.to) else {
             continue;
         };
+        // A line without end labels (a note connector) needs no room.
+        if edge.labels.start.is_none() && edge.labels.end.is_none() {
+            continue;
+        }
         // A straight line between two boxes keeps the spacing of the wider
         // of its two end labels at both ends.
         let label = match (edge.labels.start, edge.labels.end) {

@@ -8,7 +8,7 @@ use tracing::{debug, span, Level};
 
 use super::database::{Attribute, ErDatabase, ErDirection};
 use crate::core::graph::{
-    self, End, Graph, Item, Marks, Node, NodeId, Route, Sides, Size, Spacing, Span, StyleClass,
+    self, End, Graph, Item, Marks, Node, NodeId, Route, Sides, Size, Spacing, StyleClass,
 };
 use crate::core::{pad_text, text_cells, Direction, Rect};
 
@@ -123,19 +123,6 @@ fn text_size(text: &str) -> Size {
     Size::new(text_cells(text) + 2, 1)
 }
 
-/// The ports of a box: the sides that face the next and the previous rank.
-/// A line from a side across the ranks makes a long run beside the box.
-/// The ports stay one cell away from the corners (`Sides::off_corners`).
-fn ports(size: Size, direction: ErDirection) -> Sides<Span> {
-    let mut ports = Sides::off_corners(size);
-    let none = Span { start: 0, end: 0 };
-    match direction {
-        ErDirection::TB | ErDirection::BT => (ports.left, ports.right) = (none, none),
-        ErDirection::LR | ErDirection::RL => (ports.top, ports.bottom) = (none, none),
-    }
-    ports
-}
-
 /// Lay out an ER diagram on the graph core
 pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
     let layout_span = span!(
@@ -162,19 +149,20 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
             end: Some(r.to_card.marker().to_string()),
         })
         .collect();
+    let direction = match db.direction() {
+        ErDirection::TB => Direction::TopDown,
+        ErDirection::BT => Direction::BottomUp,
+        ErDirection::LR => Direction::LeftRight,
+        ErDirection::RL => Direction::RightLeft,
+    };
     let graph = Graph {
-        direction: match db.direction() {
-            ErDirection::TB => Direction::TopDown,
-            ErDirection::BT => Direction::BottomUp,
-            ErDirection::LR => Direction::LeftRight,
-            ErDirection::RL => Direction::RightLeft,
-        },
+        direction,
         nodes: boxes
             .iter()
             .map(|(_, _, size)| Node {
                 size: *size,
                 group: None,
-                ports: ports(*size, db.direction()),
+                ports: Sides::rank_sides(*size, direction),
                 beside: None,
             })
             .collect(),
@@ -200,8 +188,7 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         spacing: SPACING,
     };
     let mut graph = graph;
-    let direction = db.direction();
-    let out = graph::layout_widened(&mut graph, |size| ports(size, direction));
+    let out = graph::layout_widened(&mut graph, |size| Sides::rank_sides(size, direction));
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,

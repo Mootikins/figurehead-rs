@@ -167,6 +167,19 @@ impl Sides<Span> {
         }
     }
 
+    /// As `off_corners`, but only on the two sides that face the next and
+    /// the previous rank: a line from a side across the ranks makes a long
+    /// run beside the box
+    pub fn rank_sides(size: Size, direction: Direction) -> Self {
+        let mut ports = Self::off_corners(size);
+        let none = Span { start: 0, end: 0 };
+        match direction {
+            Direction::TopDown | Direction::BottomUp => (ports.left, ports.right) = (none, none),
+            Direction::LeftRight | Direction::RightLeft => (ports.top, ports.bottom) = (none, none),
+        }
+        ports
+    }
+
     /// As `inside_corners`, but a side of 6 cells or more keeps its ports
     /// one cell away from the corners, so that a junction does not touch
     /// a corner (`++` in ASCII)
