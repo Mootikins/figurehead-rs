@@ -1,5 +1,5 @@
                                                                                 ╭⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒╮
 ┌───────────┐ ╭─────────╮ ◆───────────◆ (--------) ┌────────────┐  /---------\  │            │ /─────────────────/ ┌──────────────┐
-│ Rectangle │ │ Rounded │ │  Diamond  │ ( Circle ) ││Subroutine││ <  Hexagon  > │  Cylinder  │  /  Parallelogram/  │ /Trapezoid\\ │
+│ Rectangle │ │ Rounded │ │  Diamond  │ ( Circle ) ││Subroutine││ <  Hexagon  > │  Cylinder  │  / Parallelogram /  │ /Trapezoid\\ │
 └───────────┘ ╰─────────╯ ◆───────────◆ (--------) └────────────┘  \---------/  │            │ \─────────────────\ └──────────────┘
                                                                                 ╰⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒╯
