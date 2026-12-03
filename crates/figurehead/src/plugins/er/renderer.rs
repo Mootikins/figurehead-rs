@@ -6,7 +6,7 @@
 use tracing::{span, Level};
 
 use super::layout::{ErLayoutResult, PlacedEntity};
-use crate::core::graph::{draw_routes, EdgeGlyphs, Lines};
+use crate::core::graph::{draw_routes, with_footnotes, EdgeGlyphs, Lines};
 use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet};
 
 /// ER diagram renderer
@@ -52,13 +52,7 @@ impl ErRenderer {
         for (text, x, y) in layout.edges.iter().flat_map(|e| &e.texts) {
             canvas.draw_text(*x, *y, text);
         }
-        let mut out = canvas.to_string();
-        // The labels without room near their lines
-        for note in &layout.footnotes {
-            out.push('\n');
-            out.push_str(note);
-        }
-        out
+        with_footnotes(canvas.to_string(), &layout.footnotes)
     }
 
     fn draw_entity(&self, canvas: &mut AsciiCanvas, entity: &PlacedEntity) {

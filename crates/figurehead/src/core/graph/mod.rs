@@ -23,6 +23,7 @@ mod route;
 pub(crate) mod router;
 #[cfg(test)]
 mod testing;
+mod texts;
 mod tree;
 
 pub(crate) use check::{check, Rule};
@@ -30,6 +31,7 @@ pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
 pub(crate) use labels::{place_labels, Place, Unplaced};
 pub(crate) use place::{place, place_with, Placement, Ranks};
 pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};
+pub(crate) use texts::{label_texts, with_footnotes, LabelTexts};
 
 use std::collections::BTreeMap;
 

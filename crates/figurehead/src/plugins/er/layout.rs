@@ -168,15 +168,12 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         .iter()
         .filter_map(|r| Some((r, db.entity_index(&r.from)?, db.entity_index(&r.to)?)))
         .collect();
-    let texts: Vec<[Option<String>; 3]> = rels
+    let texts: Vec<graph::EdgeLabels<String>> = rels
         .iter()
-        .map(|(r, _, _)| {
-            let label = r.label.clone().filter(|l| !l.is_empty());
-            [
-                Some(r.from_card.marker().to_string()),
-                label,
-                Some(r.to_card.marker().to_string()),
-            ]
+        .map(|(r, _, _)| graph::EdgeLabels {
+            start: Some(r.from_card.marker().to_string()),
+            middle: r.label.clone().filter(|l| !l.is_empty()),
+            end: Some(r.to_card.marker().to_string()),
         })
         .collect();
     let graph = Graph {
@@ -199,13 +196,13 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         edges: rels
             .iter()
             .zip(&texts)
-            .map(|(&(r, from, to), [start, middle, end])| graph::Edge {
+            .map(|(&(r, from, to), t)| graph::Edge {
                 from: End::Node(NodeId(from)),
                 to: End::Node(NodeId(to)),
                 labels: graph::EdgeLabels {
-                    start: start.as_deref().map(text_size),
-                    middle: middle.as_deref().map(text_size),
-                    end: end.as_deref().map(text_size),
+                    start: t.start.as_deref().map(text_size),
+                    middle: t.middle.as_deref().map(text_size),
+                    end: t.end.as_deref().map(text_size),
                 },
                 style: StyleClass(u8::from(!r.identifying)),
                 marks: Marks::default(),
@@ -237,28 +234,13 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
     );
 
     let rel_text = |e: usize| format!("{} to {}", rels[e].0.from, rels[e].0.to);
-    let index = |p: graph::Place| match p {
-        graph::Place::Start => 0,
-        graph::Place::Middle => 1,
-        graph::Place::End => 2,
-    };
-    // A label without room: a fallback beside its line, or a footnote.
-    let mut problems: Vec<(String, String)> = Vec::new();
-    let mut footnotes = Vec::new();
-    let mut notes: Vec<(usize, usize, usize)> = Vec::new();
-    for f in &out.fallbacks {
-        let k = index(f.place);
-        let text = texts[f.edge.0][k].clone().unwrap_or_default();
-        let reason = match f.note {
-            Some(n) => {
-                footnotes.push(format!("[{n}] {text}"));
-                notes.push((f.edge.0, k, n));
-                format!("the label '{text}' has no room, so it is footnote [{n}] below the drawing")
-            }
-            None => format!("the label '{text}' has no room, so it covers other lines"),
-        };
-        problems.push((rel_text(f.edge.0), reason));
-    }
+    // ER pads each label with one space at each side.
+    let placed = graph::label_texts(&out, &texts, 1);
+    let mut problems: Vec<(String, String)> = placed
+        .problems
+        .iter()
+        .map(|(e, reason)| (rel_text(e.0), reason.clone()))
+        .collect();
     problems.extend(
         out.violations
             .iter()
@@ -278,30 +260,11 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         .edges
         .into_iter()
         .zip(&rels)
-        .zip(texts)
-        .enumerate()
-        .map(|(e, ((route, &(r, _, _)), texts))| {
-            let placed = route.as_ref().map_or([None, None, None], |route| {
-                route.labels.places().map(|p| p.copied())
-            });
-            let texts = texts
-                .into_iter()
-                .zip(placed)
-                .enumerate()
-                .filter_map(|(k, (text, rect))| {
-                    let rect = rect?;
-                    // A footnote marker fills its rectangle: no padding.
-                    match notes.iter().find(|n| (n.0, n.1) == (e, k)) {
-                        Some(n) => Some((format!("[{}]", n.2), rect.x, rect.y)),
-                        None => Some((text?, rect.x + 1, rect.y)),
-                    }
-                })
-                .collect();
-            PlacedEdge {
-                route,
-                identifying: r.identifying,
-                texts,
-            }
+        .zip(placed.texts)
+        .map(|((route, &(r, _, _)), texts)| PlacedEdge {
+            route,
+            identifying: r.identifying,
+            texts,
         })
         .collect();
     ErLayoutResult {
@@ -310,7 +273,7 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         width: out.size.w,
         height: out.size.h,
         problems,
-        footnotes,
+        footnotes: placed.footnotes,
     }
 }
 

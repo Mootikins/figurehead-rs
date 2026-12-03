@@ -1,0 +1,89 @@
+//! The texts of the labels of a layout: where each text goes, the list of
+//! footnotes, and the reason for each label without room. Each plugin
+//! with edge labels uses it, so the footnote rules are in one place.
+
+use super::{EdgeId, EdgeLabels, Layout, Place};
+
+/// The label texts of a layout, ready to draw
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LabelTexts {
+    /// For each edge: each text to draw and the cell of its first
+    /// character. A footnote marker `[n]` stands in place of its label.
+    pub texts: Vec<Vec<(String, usize, usize)>>,
+    /// The lines `[n] text`, for the list below the drawing
+    pub footnotes: Vec<String>,
+    /// The edge and the reason of each label without room
+    pub problems: Vec<(EdgeId, String)>,
+}
+
+/// Place the texts of the labels. `texts` holds the texts of the labels
+/// of each edge (the layout got their sizes). `pad` is the number of cells
+/// before the text in its rectangle (a plugin can pad a label with a
+/// space). A footnote marker fills its rectangle, without padding.
+pub(crate) fn label_texts(layout: &Layout, texts: &[EdgeLabels<String>], pad: usize) -> LabelTexts {
+    let text_at = |e: usize, place: Place| texts.get(e).and_then(|t| text_at_ref(t, place));
+    let mut footnotes = Vec::new();
+    let mut problems = Vec::new();
+    for f in &layout.fallbacks {
+        let text = text_at(f.edge.0, f.place).cloned().unwrap_or_default();
+        let reason = match f.note {
+            Some(n) => {
+                footnotes.push(format!("[{n}] {text}"));
+                format!("the label '{text}' has no room, so it is footnote [{n}] below the drawing")
+            }
+            None => format!("the label '{text}' has no room, so it covers other lines"),
+        };
+        problems.push((f.edge, reason));
+    }
+    let note = |e: usize, place: Place| {
+        layout
+            .fallbacks
+            .iter()
+            .find(|f| f.edge.0 == e && f.place == place)
+            .and_then(|f| f.note)
+    };
+    let places = [Place::Start, Place::Middle, Place::End];
+    let texts = layout
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(e, route)| {
+            let Some(route) = route else {
+                return Vec::new();
+            };
+            places
+                .iter()
+                .zip(route.labels.places())
+                .filter_map(|(&place, rect)| {
+                    let rect = rect?;
+                    match note(e, place) {
+                        Some(n) => Some((format!("[{n}]"), rect.x, rect.y)),
+                        None => Some((text_at(e, place)?.clone(), rect.x + pad, rect.y)),
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    LabelTexts {
+        texts,
+        footnotes,
+        problems,
+    }
+}
+
+fn text_at_ref(labels: &EdgeLabels<String>, place: Place) -> Option<&String> {
+    match place {
+        Place::Start => labels.start.as_ref(),
+        Place::Middle => labels.middle.as_ref(),
+        Place::End => labels.end.as_ref(),
+    }
+}
+
+/// The drawing with the list of footnotes below it
+pub(crate) fn with_footnotes(mut drawing: String, footnotes: &[String]) -> String {
+    for note in footnotes {
+        drawing.push('\n');
+        drawing.push_str(note);
+    }
+    drawing
+}
