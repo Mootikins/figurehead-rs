@@ -60,6 +60,9 @@ pub(crate) const MARGIN: usize = 2;
 /// The side of a tile of the block index (see `Statics`)
 const TILE: usize = 16;
 
+/// The most tiles of a block in the tile index (see `Statics::large`)
+const LARGE_TILES: usize = 64;
+
 /// The extra cost of a step that crosses a border or another route
 const CROSS_COST: u32 = 4;
 
@@ -698,6 +701,9 @@ struct Statics {
     /// The blocks in each tile of `TILE` x `TILE` cells, for a lookup that
     /// does not depend on the number of boxes in a row or a column
     tiles: FastMap<(usize, usize), Vec<usize>>,
+    /// The blocks in more than `LARGE_TILES` tiles: a nested `Own` group is
+    /// one large block, and its tiles cost time in proportion to its area
+    large: Vec<usize>,
     /// Vertical lines `(x, first row, end row)`, sorted. The lines of one
     /// column do not overlap (R3), so a binary search finds the lines of a
     /// window in each column.
@@ -753,11 +759,18 @@ impl Statics {
             }
         }
         let mut tiles: FastMap<(usize, usize), Vec<usize>> = FastMap::default();
+        let mut large = Vec::new();
         for (i, r) in blocks
             .iter()
             .enumerate()
             .filter(|(_, r)| r.w > 0 && r.h > 0)
         {
+            let count = ((r.right() - 1) / TILE - r.x / TILE + 1)
+                * ((r.bottom() - 1) / TILE - r.y / TILE + 1);
+            if count > LARGE_TILES {
+                large.push(i);
+                continue;
+            }
             for ty in r.y / TILE..=(r.bottom() - 1) / TILE {
                 for tx in r.x / TILE..=(r.right() - 1) / TILE {
                     tiles.entry((tx, ty)).or_default().push(i);
@@ -770,6 +783,7 @@ impl Statics {
             size: boxes.size,
             blocks,
             tiles,
+            large,
             columns,
             rows,
         }
@@ -800,6 +814,13 @@ impl Statics {
                     found.extend(self.tiles.get(&(tx, ty)).into_iter().flatten());
                 }
             }
+            found.extend(self.large.iter().filter(|&&i| {
+                let r = self.blocks[i];
+                r.x < window.right()
+                    && window.x < r.right()
+                    && r.y < window.bottom()
+                    && window.y < r.bottom()
+            }));
             found.sort_unstable();
             found.dedup();
             for r in found.into_iter().map(|i| self.blocks[i]) {
