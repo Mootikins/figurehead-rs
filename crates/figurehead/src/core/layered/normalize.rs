@@ -3,6 +3,10 @@
 //! The long edges with the same target and the same look share their
 //! dummies (a trunk), where the edges are in the same rank. In the last gap
 //! before the target, each edge goes to its own port again (stage 6).
+//!
+//! The middle label of an edge is its dummy in the middle rank between its
+//! ends (decision R-D2), with the width of the label (stage 4 of the plan).
+//! An edge with a label never shares its dummies.
 
 use std::collections::BTreeMap;
 
@@ -28,6 +32,8 @@ pub(crate) struct Layered {
     pub edges: Vec<DagEdge>,
     /// The units of each edge, from its upper end to its lower end
     pub chains: Vec<Vec<usize>>,
+    /// The dummy of the middle label of each edge, if it has one
+    pub labels: Vec<Option<usize>>,
 }
 
 pub(crate) fn normalize(ranked: Ranked) -> Layered {
@@ -35,9 +41,11 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     let nodes = rank.len();
     let mut width = dag.width;
     let mut chains = Vec::with_capacity(dag.edges.len());
+    let mut labels = vec![None; dag.edges.len()];
     // The trunk dummy of each target, look and rank
     let mut trunks = BTreeMap::new();
-    for e in &dag.edges {
+    for (k, e) in dag.edges.iter().enumerate() {
+        let middle = (rank[e.from] + rank[e.to]) / 2;
         let mut chain = vec![e.from];
         for r in rank[e.from] + 1..rank[e.to] {
             let new = rank.len();
@@ -48,6 +56,10 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
             if unit == new {
                 rank.push(r);
                 width.push(1);
+            }
+            if let Some((across, _)) = e.labels.middle.filter(|_| r == middle) {
+                width[unit] = across.max(1);
+                labels[k] = Some(unit);
             }
             chain.push(unit);
         }
@@ -76,6 +88,7 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         down,
         edges: dag.edges,
         chains,
+        labels,
     }
 }
 

@@ -1,7 +1,7 @@
 //! Stage 1: remove the cycles.
 
 use super::frame::Frame;
-use crate::core::graph::{turned, EdgeId, End, Graph, MarkKind};
+use crate::core::graph::{turned, EdgeId, EdgeLabels, End, Graph, MarkKind, Size};
 
 /// An edge of the graph without cycles. `from` and `to` are node indices.
 /// A reversed edge goes from the `to` end of its graph edge to the `from` end.
@@ -11,8 +11,13 @@ pub(crate) struct DagEdge {
     pub to: usize,
     pub edge: EdgeId,
     pub reversed: bool,
-    /// The least number of ranks from `from` to `to`
+    /// The least number of ranks from `from` to `to`: 2 for an edge with
+    /// a middle label, so that the label has a rank between the ends
     pub minlen: usize,
+    /// The size of each label across the ranks and along the ranks. The
+    /// start and the end are those of the graph edge, also when the edge
+    /// is reversed.
+    pub labels: EdgeLabels<(usize, usize)>,
     /// False: the edge takes part in the ranks and the order, but it has no line
     pub visible: bool,
     /// The look of the line, if it may share cells with another line of
@@ -25,6 +30,16 @@ pub(crate) struct DagEdge {
 pub(crate) type Look = (u8, Option<MarkKind>, Option<MarkKind>);
 
 impl DagEdge {
+    /// The start or end label at the upper end of the edge (`upper`) or at
+    /// its lower end, as (across, along)
+    pub fn label_at(&self, upper: bool) -> Option<(usize, usize)> {
+        if upper != self.reversed {
+            self.labels.start
+        } else {
+            self.labels.end
+        }
+    }
+
     /// The node at the `to` end of the graph edge
     pub fn target(&self) -> usize {
         if self.reversed {
@@ -78,14 +93,21 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
                 e.marks.start,
                 e.marks.end,
             ));
+            let size = |label: Option<Size>| label.map(|s| frame.size(s));
+            let labels = EdgeLabels {
+                start: size(e.labels.start),
+                middle: size(e.labels.middle),
+                end: size(e.labels.end),
+            };
             DagEdge {
                 from,
                 to,
                 edge,
                 reversed,
-                minlen: 1,
+                minlen: 1 + usize::from(labels.middle.is_some()),
                 visible: e.visible,
                 share,
+                labels,
             }
         })
         .collect();
