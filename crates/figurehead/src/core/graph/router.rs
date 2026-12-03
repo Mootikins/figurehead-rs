@@ -564,8 +564,8 @@ const SIMPLE_TURNS: usize = 8;
 /// A cheap path before the search: a straight path, an L path (one turn)
 /// or a Z path (two turns, the middle run near the start),
 /// from a start to a goal, under the same rules as [`route_turning`], on
-/// free cells only (no crossing). The first legal one wins. `None` if none is legal; then the caller runs the
-/// search.
+/// free cells only (no crossing). The first legal one wins. `None` if
+/// none is legal; then the caller runs the search.
 pub fn simple(
     width: usize,
     height: usize,
@@ -613,9 +613,9 @@ pub fn simple(
             }
             for _ in 0..len {
                 let next = d.step(at.0, at.1)?;
-                if next.0 >= width
-                    || next.1 >= height
-                    || passable(next.0, next.1, d) == Pass::Blocked
+                // Only free cells: a path with a crossing goes to the search,
+                // which weighs the crossing.
+                if next.0 >= width || next.1 >= height || passable(next.0, next.1, d) != Pass::Free
                 {
                     return None;
                 }

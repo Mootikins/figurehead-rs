@@ -1526,6 +1526,74 @@ mod tests {
     };
     use super::*;
 
+    /// Review b4: the cheap path before the search crossed a line, where
+    /// the search finds a path without a crossing. Two edges in opposite
+    /// directions between nodes 0 and 1 (BT) crossed at one cell.
+    #[test]
+    fn a_cheap_path_does_not_cross_a_line() {
+        use super::super::{Group, GroupFlow, Node, Sides, Span};
+        let span = |end| Span { start: 1, end };
+        let box_node = |w: usize, group: usize, beside| Node {
+            size: Size::new(w, 5),
+            group: Some(GroupId(group)),
+            ports: Sides {
+                top: span(w - 1),
+                right: span(4),
+                bottom: span(w - 1),
+                left: span(4),
+            },
+            beside,
+        };
+        let group = |parent: Option<usize>, w, h| Group {
+            parent: parent.map(GroupId),
+            title: Size::new(w, h),
+            flow: GroupFlow::Shared,
+        };
+        let edge = |from: usize, to: usize| Edge {
+            from: End::Node(NodeId(from)),
+            to: End::Node(NodeId(to)),
+            labels: EdgeLabels {
+                start: None,
+                middle: None,
+                end: None,
+            },
+            style: StyleClass(0),
+            marks: Marks {
+                start: None,
+                end: Some(MarkKind(0)),
+            },
+            visible: true,
+            alone: false,
+        };
+        let g = Graph {
+            direction: Direction::BottomUp,
+            nodes: vec![
+                box_node(7, 2, None),
+                box_node(8, 0, None),
+                box_node(8, 0, Some((End::Group(GroupId(1)), Side::Top))),
+            ],
+            groups: vec![
+                group(None, 2, 1),
+                group(Some(0), 1, 1),
+                group(None, 1, 2),
+                group(Some(0), 3, 1),
+                group(Some(0), 2, 1),
+            ],
+            edges: vec![edge(0, 1), edge(1, 0)],
+            spacing: Spacing {
+                node_gap: 4,
+                rank_gap: 3,
+                padding: 3,
+            },
+        };
+        let out = layout(&g);
+        let [Some(a), Some(b)] = &out.edges[..] else {
+            panic!("two routes");
+        };
+        let shared: Vec<_> = a.cells.iter().filter(|c| b.cells.contains(c)).collect();
+        assert!(shared.is_empty(), "the routes cross at {shared:?}");
+    }
+
     fn edges(pairs: &[(usize, usize)]) -> Vec<Edge> {
         pairs.iter().map(|&(a, b)| edge(n(a), n(b))).collect()
     }
