@@ -49,9 +49,9 @@ use std::ops::Range;
 
 use super::router::{self, Dir, Endpoint, Pass, RectMask};
 use super::{
-    inside, mark_at, straight_at, Axis, CellMark, Direction, Edge, EdgeId, EdgeLabels, End, Graph,
-    GroupBox, GroupId, Item, NodeId, Placement, Rect, Route, Rule, Side, Sides, Size, Span,
-    Violation,
+    inside, mark_at, straight_at, Axis, CellMark, Direction, Edge, EdgeId, EdgeLabels, End,
+    FastMap, FastSet, Graph, GroupBox, GroupId, Item, NodeId, Placement, Rect, Route, Rule, Side,
+    Sides, Size, Span, Violation,
 };
 
 /// The empty cells around the placement, for routes that go around
@@ -221,7 +221,7 @@ pub(crate) fn route_with(
 ) -> Routed {
     let statics = Statics::new(boxes);
     let mut grid = Grid {
-        visits: HashMap::new(),
+        visits: FastMap::default(),
     };
     let runs: Vec<Vec<Run>> = edges
         .iter()
@@ -354,7 +354,7 @@ pub(crate) fn route_fallbacks(
 ) -> Occupied {
     let statics = Statics::new(boxes);
     let mut grid = Grid {
-        visits: HashMap::new(),
+        visits: FastMap::default(),
     };
     let runs: Vec<Vec<Run>> = edges
         .iter()
@@ -450,7 +450,7 @@ impl Class {
 /// order of the map does not matter.
 #[derive(Debug)]
 struct Grid {
-    visits: HashMap<(usize, usize), Vec<Class>>,
+    visits: FastMap<(usize, usize), Vec<Class>>,
 }
 
 impl Grid {
@@ -515,7 +515,7 @@ impl Grid {
     /// route (possible with gaps of 0) gets its real record.
     fn add_route(&mut self, edges: &[Edge], e: usize, cells: &[(usize, usize)], runs: &[Run]) {
         let edge = &edges[e];
-        let lane: HashMap<(usize, usize), Axis> = runs
+        let lane: FastMap<(usize, usize), Axis> = runs
             .iter()
             .flat_map(|r| r.cells.iter().map(move |&c| (c, Axis::of(r.dir))))
             .collect();
@@ -676,7 +676,7 @@ struct Statics {
     blocks: Vec<Rect>,
     /// The blocks in each tile of `TILE` x `TILE` cells, for a lookup that
     /// does not depend on the number of boxes in a row or a column
-    tiles: HashMap<(usize, usize), Vec<usize>>,
+    tiles: FastMap<(usize, usize), Vec<usize>>,
     /// Vertical lines `(x, first row, end row)`, sorted. The lines of one
     /// column do not overlap (R3), so a binary search finds the lines of a
     /// window in each column.
@@ -731,7 +731,7 @@ impl Statics {
                 rows.push((y, r.x + 1, r.right().saturating_sub(1)));
             }
         }
-        let mut tiles: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        let mut tiles: FastMap<(usize, usize), Vec<usize>> = FastMap::default();
         for (i, r) in blocks
             .iter()
             .enumerate()
@@ -829,7 +829,7 @@ impl Search<'_> {
             self.spread(&mut starts, edge.labels.start);
         }
         let mut cells: Vec<(usize, usize)> = Vec::new();
-        let mut used: HashSet<(usize, usize)> = HashSet::new();
+        let mut used: FastSet<(usize, usize)> = FastSet::default();
         for (segment, run) in runs.iter().enumerate() {
             let goal = Terminal {
                 cell: run.cells[0],
@@ -881,7 +881,7 @@ impl Search<'_> {
                         .filter(|t| t.side != Some(side))
                         .cloned()
                         .collect();
-                    self.find(&starts, &goals, &HashSet::new())
+                    self.find(&starts, &goals, &FastSet::default())
                 })
                 .min_by_key(Vec::len)
                 .ok_or(0);
@@ -935,7 +935,7 @@ impl Search<'_> {
         &self,
         from: (usize, usize),
         goal: &Terminal,
-        used: &HashSet<(usize, usize)>,
+        used: &FastSet<(usize, usize)>,
     ) -> Option<Vec<(usize, usize)>> {
         let dir = goal.dir;
         // The goal must be on the line from `from` in the direction `dir`.
@@ -1027,7 +1027,7 @@ impl Search<'_> {
         let goals = terminals(edge.to, edge.from, false);
         // A port can be on another route or on a group border: the line
         // then joins it there.
-        let ends: HashSet<(usize, usize)> =
+        let ends: FastSet<(usize, usize)> =
             starts.iter().chain(&goals).map(|e| (e.x, e.y)).collect();
         let strict = |x: usize, y: usize, d: Dir| {
             let on_route = || !ends.contains(&(x, y)) && self.grid.visits.contains_key(&(x, y));
@@ -1225,7 +1225,7 @@ impl Search<'_> {
         &self,
         starts: &[Terminal],
         goals: &[Terminal],
-        used: &HashSet<(usize, usize)>,
+        used: &FastSet<(usize, usize)>,
     ) -> Option<Vec<(usize, usize)>> {
         if starts.is_empty() || goals.is_empty() {
             return None;
@@ -1277,16 +1277,16 @@ impl Search<'_> {
         window: Rect,
         starts: &[Terminal],
         goals: &[Terminal],
-        used: &HashSet<(usize, usize)>,
+        used: &FastSet<(usize, usize)>,
     ) -> Option<Vec<(usize, usize)>> {
         let fixed = self.statics.raster(window);
         // The terminals of each cell, and the start cells: an index, so that
         // a step does not scan all ports (a wide box has hundreds)
-        let mut at: HashMap<(usize, usize), Vec<&Terminal>> = HashMap::new();
+        let mut at: FastMap<(usize, usize), Vec<&Terminal>> = FastMap::default();
         for t in starts.iter().chain(goals) {
             at.entry(t.cell).or_default().push(t);
         }
-        let start_cells: HashSet<(usize, usize)> = starts.iter().map(|t| t.cell).collect();
+        let start_cells: FastSet<(usize, usize)> = starts.iter().map(|t| t.cell).collect();
         let passable = |lx: usize, ly: usize, d: Dir| {
             let cell = (window.x + lx, window.y + ly);
             let kind = fixed[ly * window.w + lx];
@@ -1396,7 +1396,7 @@ impl Search<'_> {
 /// is the last cell of the route already.
 fn append(
     cells: &mut Vec<(usize, usize)>,
-    used: &mut HashSet<(usize, usize)>,
+    used: &mut FastSet<(usize, usize)>,
     path: Vec<(usize, usize)>,
 ) {
     let skip = usize::from(!cells.is_empty());

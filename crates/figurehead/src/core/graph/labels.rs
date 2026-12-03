@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 
-use super::{straight_at, Axis, Edge, EdgeLabels, Occupied, Rect, Route, Size, NEAR_END};
+use super::{straight_at, Axis, Edge, EdgeLabels, FastMap, Occupied, Rect, Route, Size, NEAR_END};
 
 /// The most route cells that the stage tries for one label
 const ANCHORS: usize = 64;
@@ -234,7 +234,7 @@ const TILE: usize = 16;
 #[derive(Default)]
 struct Placed {
     rects: Vec<Rect>,
-    tiles: HashMap<(usize, usize), Vec<usize>>,
+    tiles: FastMap<(usize, usize), Vec<usize>>,
 }
 
 impl Placed {

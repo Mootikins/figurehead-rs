@@ -934,3 +934,37 @@ pub(crate) fn debug_assert_sound(graph: &Graph, layout: &Layout) {
         assert_eq!(hidden_labels(graph, layout), 0, "a hidden label");
     }
 }
+
+/// A fast hash for small keys such as cells (FxHash). The default hash
+/// (SipHash) was a large part of the cost of a route search, which looks
+/// up a cell several times for each step. The core never iterates a hash
+/// map, so the order of the hash does not matter.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct CellHasher(u64);
+
+impl std::hash::Hasher for CellHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+
+    fn write_usize(&mut self, i: usize) {
+        self.write_u64(i as u64);
+    }
+}
+
+/// A hash map with the fast hash of `CellHasher`
+pub(crate) type FastMap<K, V> =
+    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<CellHasher>>;
+/// A hash set with the fast hash of `CellHasher`
+pub(crate) type FastSet<K> =
+    std::collections::HashSet<K, std::hash::BuildHasherDefault<CellHasher>>;

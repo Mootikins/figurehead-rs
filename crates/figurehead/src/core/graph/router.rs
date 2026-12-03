@@ -124,13 +124,26 @@ pub fn route_turning(
     }
     let state = |x: usize, y: usize, d: Dir| (y * width + x) * 4 + d.index();
 
-    let mut goal_set: HashMap<usize, ()> = HashMap::new();
+    // Dense arrays over the states of the window: a search visits many of
+    // them, and a hash map per state was the cost of the route stage.
+    let states = width * height * 4;
+    let mut goal_set = vec![false; states];
+    let mut any_goal = false;
+    // The box of the goals, for the lower bound of the cost to a goal
+    let mut gbox = (usize::MAX, 0, usize::MAX, 0);
     for g in goals {
         if g.x < width && g.y < height && passable(g.x, g.y, g.dir) == Pass::Free {
-            goal_set.insert(state(g.x, g.y, g.dir), ());
+            goal_set[state(g.x, g.y, g.dir)] = true;
+            any_goal = true;
+            gbox = (
+                gbox.0.min(g.x),
+                gbox.1.max(g.x),
+                gbox.2.min(g.y),
+                gbox.3.max(g.y),
+            );
         }
     }
-    if goal_set.is_empty() {
+    if !any_goal {
         return None;
     }
 
@@ -163,8 +176,17 @@ pub fn route_turning(
         gap.min(EARLY) as u32
     };
 
-    let mut dist: HashMap<usize, u32> = HashMap::new();
-    let mut prev: HashMap<usize, usize> = HashMap::new();
+    let mut dist = vec![u32::MAX; states];
+    let mut prev = vec![u32::MAX; states];
+    // A* search: the heap orders states by their cost plus a lower bound of
+    // the rest (one step for each cell to the box of the goals), so that a
+    // search does not visit the whole window.
+    let bound = |id: usize| -> u32 {
+        let (x, y) = ((id / 4) % width, id / 4 / width);
+        let dx = gbox.0.saturating_sub(x) + x.saturating_sub(gbox.1);
+        let dy = gbox.2.saturating_sub(y) + y.saturating_sub(gbox.3);
+        (dx + dy) as u32 * STEP
+    };
     let mut heap: BinaryHeap<Reverse<(u32, usize)>> = BinaryHeap::new();
 
     for s in starts {
@@ -173,18 +195,19 @@ pub fn route_turning(
         }
         let id = state(s.x, s.y, s.dir);
         let cost = s.cost * STEP;
-        if cost < *dist.get(&id).unwrap_or(&u32::MAX) {
-            dist.insert(id, cost);
-            heap.push(Reverse((cost, id)));
+        if cost < dist[id] {
+            dist[id] = cost;
+            heap.push(Reverse((cost + bound(id), id)));
         }
     }
 
     let mut found: Option<usize> = None;
-    while let Some(Reverse((cost, id))) = heap.pop() {
-        if cost > *dist.get(&id).unwrap_or(&u32::MAX) {
+    while let Some(Reverse((f, id))) = heap.pop() {
+        let cost = dist[id];
+        if f > cost + bound(id) {
             continue;
         }
-        if goal_set.contains_key(&id) {
+        if goal_set[id] {
             found = Some(id);
             break;
         }
@@ -202,10 +225,10 @@ pub fn route_turning(
                 if let Some(k) = step_cost {
                     let nid = state(nx, ny, d);
                     let nc = cost + k;
-                    if nc < *dist.get(&nid).unwrap_or(&u32::MAX) {
-                        dist.insert(nid, nc);
-                        prev.insert(nid, id);
-                        heap.push(Reverse((nc, nid)));
+                    if nc < dist[nid] {
+                        dist[nid] = nc;
+                        prev[nid] = id as u32;
+                        heap.push(Reverse((nc + bound(nid), nid)));
                     }
                 }
             }
@@ -223,14 +246,14 @@ pub fn route_turning(
                 let nid = state(x, y, nd);
                 // Goals must be reached by movement, not by rotating in
                 // place on the goal cell (the line must visibly enter it)
-                if goal_set.contains_key(&nid) {
+                if goal_set[nid] {
                     continue;
                 }
                 let nc = cost + TURN_COST * STEP;
-                if nc < *dist.get(&nid).unwrap_or(&u32::MAX) {
-                    dist.insert(nid, nc);
-                    prev.insert(nid, id);
-                    heap.push(Reverse((nc, nid)));
+                if nc < dist[nid] {
+                    dist[nid] = nc;
+                    prev[nid] = id as u32;
+                    heap.push(Reverse((nc + bound(nid), nid)));
                 }
             }
         }
@@ -243,9 +266,9 @@ pub fn route_turning(
         if cells.last() != Some(&(x, y)) {
             cells.push((x, y));
         }
-        match prev.get(&id) {
-            Some(&p) => id = p,
-            None => break,
+        match prev[id] {
+            u32::MAX => break,
+            p => id = p as usize,
         }
     }
     cells.reverse();
