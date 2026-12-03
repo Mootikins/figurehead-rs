@@ -9,7 +9,7 @@
 
 use super::channels::Channeled;
 use super::frame::Frame;
-use crate::core::graph::{EdgeLabels, Graph, Item, Layout, Route, Rule, Violation};
+use crate::core::graph::{EdgeLabels, Graph, Item, Layout, Path, Route, Rule, Violation};
 use crate::core::Rect;
 
 pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
@@ -85,7 +85,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             toward = (frame.lower, frame.upper);
         }
         edges[e.edge.0] = Some(Route {
-            cells,
+            cells: Path::from_cells(&cells),
             labels: EdgeLabels::default(),
             reversed: e.reversed,
             fallback: false,

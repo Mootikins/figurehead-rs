@@ -385,7 +385,7 @@ pub(super) fn layout(graph: &Graph, flat: &dyn Fn(&Graph, usize) -> Layout) -> O
         }
         for (k, &e) in part.edges.iter().enumerate() {
             out.edges[e] = part.layout.edges[k].as_ref().map(|r| Route {
-                cells: r.cells.iter().map(|&(x, y)| (x + dx, y + dy)).collect(),
+                cells: r.cells.map(|(x, y)| (x + dx, y + dy)),
                 labels: super::EdgeLabels {
                     start: r.labels.start.map(shift),
                     middle: r.labels.middle.map(shift),
@@ -518,12 +518,12 @@ mod tests {
         let out = layout(&g);
         assert_eq!(check(&g, &out), []);
         let route = out.edges[1].as_ref().expect("a route");
-        let last = route.cells[route.cells.len() - 1];
+        let last = route.cells.last().unwrap();
         assert_eq!(
             last.1 + 1,
             out.nodes[0].y,
             "{:?} {:?}",
-            route.cells,
+            route.cells.to_vec(),
             out.nodes
         );
     }
@@ -543,12 +543,12 @@ mod tests {
         let out = layout(&g);
         assert_eq!(check(&g, &out), []);
         let route = out.edges[1].as_ref().expect("a route");
-        let last = route.cells[route.cells.len() - 1];
+        let last = route.cells.last().unwrap();
         assert_eq!(
             last.1 + 1,
             out.groups[0].rect.y,
             "{:?} {:?}",
-            route.cells,
+            route.cells.to_vec(),
             out.groups
         );
     }
@@ -580,12 +580,12 @@ mod tests {
         let out = layout(&g);
         assert_eq!(check(&g, &out), []);
         let route = out.edges[2].as_ref().expect("a route");
-        let last = route.cells[route.cells.len() - 1];
+        let last = route.cells.last().unwrap();
         assert_eq!(
             last.1 + 1,
             out.groups[2].rect.y,
             "{:?} {:?}",
-            route.cells,
+            route.cells.to_vec(),
             out.groups
         );
     }

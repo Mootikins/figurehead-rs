@@ -6,8 +6,6 @@
 //! cell (up, right, down, left), so a shared trunk, a fork and a crossing
 //! get the right junction. The rules are in the doc of `draw_routes`.
 
-use std::collections::BTreeMap;
-
 use super::{Route, Side};
 use crate::core::{
     line_bits, line_glyph, AsciiCanvas, CharacterSet, LineChars, LineWeight, LINE_DOWN, LINE_LEFT,
@@ -121,18 +119,33 @@ pub(crate) struct EdgeGlyphs {
     pub end: Option<Mark>,
 }
 
-/// What one cell gets
-#[derive(Debug, Clone, Copy)]
-struct Cell {
-    mask: u8,
-    lines: Lines,
-    /// False if routes of different weights meet in the cell
-    one_weight: bool,
-    mark: Option<char>,
-    /// True while each route in the cell goes straight through it
-    straight: bool,
-    /// The lines of a route that goes straight down or up through the cell
-    down: Option<Lines>,
+/// What one cell gets, in 16 bits: a dense grid of these takes 2 bytes
+/// for each cell of the drawing
+#[derive(Debug, Clone, Copy, Default)]
+struct Cell(u16);
+
+impl Cell {
+    /// The directions of the routes (`LINE_UP` ... `LINE_LEFT`)
+    const MASK: u16 = 0b1111;
+    /// A route is in the cell.
+    const USED: u16 = 1 << 4;
+    /// A route does not go straight through the cell.
+    const BENT: u16 = 1 << 5;
+    /// Routes of different weights meet in the cell.
+    const MIXED: u16 = 1 << 6;
+    /// The index of the lines of the first route, in the list of lines
+    const LINES: u32 = 7;
+    /// The index plus one of the lines of a route that goes straight down
+    /// or up through the cell; 0 for none
+    const DOWN: u32 = 10;
+
+    fn lines(self) -> usize {
+        usize::from(self.0 >> Self::LINES & 0b111)
+    }
+
+    fn down(self) -> Option<usize> {
+        usize::from(self.0 >> Self::DOWN & 0b111).checked_sub(1)
+    }
 }
 
 /// Draw each route on the canvas, with the glyphs of its edge.
@@ -153,19 +166,39 @@ struct Cell {
 /// - An end without a mark joins the border of its box, with the weight of
 ///   the border.
 ///
-/// The routes of edges with many shared lane cells list those cells again;
-/// the map draws each cell one time.
+/// A dense grid of 2 bytes for each cell keeps the state of the cells, so
+/// that a cell of many routes (a trunk) is drawn one time.
 pub(crate) fn draw_routes(
     canvas: &mut AsciiCanvas,
     routes: &[Option<Route>],
     glyphs: impl Fn(usize) -> EdgeGlyphs,
 ) {
-    let mut cells: BTreeMap<(usize, usize), Cell> = BTreeMap::new();
+    let width = routes
+        .iter()
+        .flatten()
+        .flat_map(|r| r.cells.points())
+        .fold(canvas.width(), |w, c| w.max(c.0 + 1));
+    let height = routes
+        .iter()
+        .flatten()
+        .flat_map(|r| r.cells.points())
+        .fold(canvas.height(), |h, c| h.max(c.1 + 1));
+    let mut cells = vec![Cell::default(); width * height];
+    // The different lines of the edges; a cell keeps an index in this list.
+    let mut kinds: Vec<Lines> = Vec::new();
+    // The mark of each end cell, in the order of the routes: the first wins.
+    let mut marks: Vec<(usize, char)> = Vec::new();
     let mut borders: Vec<((usize, usize), Side, CharacterSet)> = Vec::new();
+    let mut path = Vec::new();
     for (e, route) in routes.iter().enumerate() {
         let Some(route) = route else { continue };
         let g = glyphs(e);
-        let path = &route.cells;
+        let kind = kinds.iter().position(|&k| k == g.lines).unwrap_or_else(|| {
+            kinds.push(g.lines);
+            kinds.len() - 1
+        });
+        path.clear();
+        path.extend(route.cells.iter());
         let last = path.len() - 1;
         for (k, &cell) in path.iter().enumerate() {
             let mut mask = 0;
@@ -175,7 +208,7 @@ pub(crate) fn draw_routes(
             if k < last {
                 mask |= bit(side_to(cell, path[k + 1]));
             }
-            let mut mark = None;
+            let at = cell.1 * width + cell.0;
             for (end, side, at_end) in [(g.start, route.toward.0, 0), (g.end, route.toward.1, last)]
             {
                 if k != at_end {
@@ -183,31 +216,40 @@ pub(crate) fn draw_routes(
                 }
                 mask |= bit(side);
                 match end {
-                    Some(m) => mark = Some(m.glyph(side)),
+                    Some(m) => marks.push((at, m.glyph(side))),
                     None => borders.push((cell, side, g.lines.style)),
                 }
             }
-            let entry = cells.entry(cell).or_insert(Cell {
-                mask: 0,
-                lines: g.lines,
-                one_weight: true,
-                mark: None,
-                straight: true,
-                down: None,
-            });
-            let vertical = mask == LINE_UP | LINE_DOWN;
-            entry.straight &= vertical || mask == LINE_LEFT | LINE_RIGHT;
-            if vertical {
-                entry.down = Some(g.lines);
+            let c = &mut cells[at];
+            if c.0 & Cell::USED == 0 {
+                c.0 = Cell::USED | (kind as u16) << Cell::LINES;
             }
-            entry.mask |= mask;
-            entry.one_weight &= entry.lines.weight == g.lines.weight;
-            entry.mark = entry.mark.or(mark);
+            let vertical = mask == LINE_UP | LINE_DOWN;
+            if !(vertical || mask == LINE_LEFT | LINE_RIGHT) {
+                c.0 |= Cell::BENT;
+            }
+            if vertical {
+                c.0 = c.0 & !(0b111 << Cell::DOWN) | (kind as u16 + 1) << Cell::DOWN;
+            }
+            c.0 |= u16::from(mask);
+            if kinds[c.lines()].weight != g.lines.weight {
+                c.0 |= Cell::MIXED;
+            }
         }
     }
-    for (&(x, y), cell) in &cells {
-        let c = cell.mark.unwrap_or_else(|| {
-            let style = cell.lines.style;
+    marks.sort_by_key(|m| m.0);
+    marks.dedup_by_key(|m| m.0);
+    let mut marks = marks.into_iter().peekable();
+    for (at, cell) in cells.iter().enumerate() {
+        if cell.0 & Cell::USED == 0 {
+            continue;
+        }
+        let (x, y) = (at % width, at / width);
+        let mark = marks.next_if(|m| m.0 == at).map(|m| m.1);
+        let mask = (cell.0 & Cell::MASK) as u8;
+        let lines = kinds[cell.lines()];
+        let c = mark.unwrap_or_else(|| {
+            let style = lines.style;
             let below = canvas.get_char(x, y);
             // An ASCII junction (`+`, or `#` of a double border) has no
             // known directions; it stays, so that the border is not cut.
@@ -216,19 +258,20 @@ pub(crate) fn draw_routes(
             }
             let all = LINE_UP | LINE_DOWN | LINE_LEFT | LINE_RIGHT;
             match line_bits(below) {
-                Some((bits, weight)) => line_glyph(style, weight, cell.mask | bits),
+                Some((bits, weight)) => line_glyph(style, weight, mask | bits),
                 // Two routes cross: the vertical one goes over the other
                 // (`┼` only where routes join).
-                None if cell.straight && cell.mask == all => {
-                    let down = cell.down.unwrap_or(cell.lines);
+                None if cell.0 & Cell::BENT == 0 && mask == all => {
+                    let down = cell.down().map_or(lines, |k| kinds[k]);
                     line_glyph(down.style, down.weight, LINE_UP | LINE_DOWN)
                 }
-                None if cell.one_weight => line_glyph(style, cell.lines.weight, cell.mask),
-                None => line_glyph(style, LineWeight::Light, cell.mask),
+                None if cell.0 & Cell::MIXED == 0 => line_glyph(style, lines.weight, mask),
+                None => line_glyph(style, LineWeight::Light, mask),
             }
         });
         canvas.set_char(x, y, c);
     }
+    drop(cells);
     // An end without a mark joins the border of its box.
     for ((x, y), side, style) in borders {
         let at = match side {
@@ -256,7 +299,7 @@ mod tests {
 
     fn route(cells: &[(usize, usize)], toward: (Side, Side)) -> Option<Route> {
         Some(Route {
-            cells: cells.to_vec(),
+            cells: crate::core::graph::Path::from_cells(cells),
             labels: EdgeLabels::default(),
             reversed: false,
             fallback: false,

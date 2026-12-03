@@ -577,7 +577,7 @@ fn layout_flat(graph: &Graph, notes_before: usize, trim: bool) -> (Layout, bool)
                 let r = boxes.groups[g.0].rect;
                 // The failure is where its route is: the label's end or the
                 // middle of the route, or the start of a stuck route
-                let cells = &routed.routes[e].as_ref()?.cells;
+                let cells = &routed.routes[e].as_ref()?.cells.to_vec();
                 let (x, y) = match place {
                     Some(Place::End) => cells[cells.len() - 1],
                     Some(Place::Middle) => cells[cells.len() / 2],
@@ -872,7 +872,12 @@ fn counts(out: &Layout) -> [usize; 3] {
         .edges
         .iter()
         .flatten()
-        .flat_map(|r| (0..r.cells.len()).map(move |k| (r.cells[k], straight_at(&r.cells, k))))
+        .flat_map(|r| {
+            let cells = r.cells.to_vec();
+            (0..cells.len())
+                .map(|k| (cells[k], straight_at(&cells, k)))
+                .collect::<Vec<_>>()
+        })
         .collect();
     cells.sort_unstable_by_key(|c| c.0);
     let crossings = cells
@@ -925,7 +930,10 @@ fn empty_band(best: &Best, g: usize, side: Side) -> usize {
         .iter()
         .flatten()
         .flat_map(|route| {
-            (0..route.cells.len()).map(move |k| (route.cells[k], straight_at(&route.cells, k)))
+            let cells = route.cells.to_vec();
+            (0..cells.len())
+                .map(|k| (cells[k], straight_at(&cells, k)))
+                .collect::<Vec<_>>()
         })
         .collect();
     let (rows, along) = match side {
@@ -1094,7 +1102,7 @@ impl Best {
             let out = |&(x, y): &(usize, usize)| {
                 x <= r.x || y <= r.y || x + 1 >= r.right() || y + 1 >= r.bottom()
             };
-            if route.cells.iter().any(out) {
+            if route.cells.iter().any(|c| out(&c)) {
                 violations.push(Violation {
                     rule: Rule::LeavesGroup,
                     item: Item::Edge(EdgeId(e)),
@@ -1142,16 +1150,117 @@ pub(crate) struct GroupBox {
     pub dividers: Vec<usize>,
 }
 
+/// The cells of a route, kept as its first cell, its corners and its last
+/// cell. The route has each cell between two points: two points after
+/// each other are in one row or in one column. Thus a long route takes a
+/// few points, and the routes of a trunk do not copy its cells.
+///
+/// A path from a list of cells where a cell is not next to the cell
+/// before it (a route that breaks R4) keeps the jump.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Path {
+    points: Vec<(usize, usize)>,
+    /// The points after which the path jumps to the next point, sorted
+    jumps: Vec<usize>,
+    len: usize,
+}
+
+impl Path {
+    pub fn from_cells(cells: &[(usize, usize)]) -> Self {
+        let next_to =
+            |a: (usize, usize), b: (usize, usize)| a.0.abs_diff(b.0) + a.1.abs_diff(b.1) == 1;
+        let mut path = Path {
+            points: Vec::new(),
+            jumps: Vec::new(),
+            len: cells.len(),
+        };
+        for (k, &c) in cells.iter().enumerate() {
+            // A cell in the middle of a straight run is not a point.
+            if let (Some(&a), Some(&b)) = (k.checked_sub(1).map(|p| &cells[p]), cells.get(k + 1)) {
+                if next_to(a, c) && next_to(c, b) && a.0 + b.0 == 2 * c.0 && a.1 + b.1 == 2 * c.1 {
+                    continue;
+                }
+            }
+            if k > 0 && !next_to(cells[k - 1], c) {
+                path.jumps.push(path.points.len() - 1);
+            }
+            path.points.push(c);
+        }
+        path
+    }
+
+    /// The number of cells
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn first(&self) -> Option<(usize, usize)> {
+        self.points.first().copied()
+    }
+
+    pub fn last(&self) -> Option<(usize, usize)> {
+        self.points.last().copied()
+    }
+
+    /// The first cell, the corners and the last cell
+    pub fn points(&self) -> &[(usize, usize)] {
+        &self.points
+    }
+
+    /// Each cell, in order
+    pub fn iter(&self) -> impl Iterator<Item = (usize, usize)> + Clone + '_ {
+        let runs = self.points.windows(2).enumerate().flat_map(move |(i, w)| {
+            let (a, b) = (w[0], w[1]);
+            let jump = self.jumps.binary_search(&i).is_ok();
+            let steps = if jump {
+                1
+            } else {
+                a.0.abs_diff(b.0) + a.1.abs_diff(b.1)
+            };
+            (1..=steps).map(move |s| {
+                if jump {
+                    b
+                } else {
+                    (toward(a.0, b.0, s), toward(a.1, b.1, s))
+                }
+            })
+        });
+        self.first().into_iter().chain(runs)
+    }
+
+    pub fn to_vec(&self) -> Vec<(usize, usize)> {
+        self.iter().collect()
+    }
+
+    /// The path of the cells that `f` gives for each cell
+    pub fn map(&self, f: impl Fn((usize, usize)) -> (usize, usize)) -> Self {
+        Self::from_cells(&self.iter().map(f).collect::<Vec<_>>())
+    }
+}
+
+/// `s` steps from `a` toward `b`
+fn toward(a: usize, b: usize, s: usize) -> usize {
+    if b >= a {
+        a + s.min(b - a)
+    } else {
+        a - s.min(a - b)
+    }
+}
+
 /// The cells of one edge.
 ///
-/// `cells[0]` is next to the `from` end, and the last cell is next to the
+/// The first cell is next to the `from` end, and the last cell is next to the
 /// `to` end, also when `reversed` is true. Each cell is `(x, y)`. A route
 /// does not enter a node: its end cells are one cell outside the border,
 /// as the endpoints of the router are. The drawing stage can then put a
 /// junction on the border cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Route {
-    pub cells: Vec<(usize, usize)>,
+    pub cells: Path,
     pub labels: EdgeLabels<Rect>,
     /// True if the placement turned the edge to break a cycle
     pub reversed: bool,
@@ -1257,7 +1366,7 @@ impl Layout {
             .iter()
             .flatten()
             .flat_map(|r| r.cells.iter())
-            .map(|&(x, y)| (x, y, x + 1, y + 1));
+            .map(|(x, y)| (x, y, x + 1, y + 1));
         let Some((x0, y0, x1, y1)) = boxes
             .chain(cells)
             .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
@@ -1276,9 +1385,7 @@ impl Layout {
             b.dividers.iter_mut().for_each(|x| *x -= x0);
         }
         for route in self.edges.iter_mut().flatten() {
-            for c in &mut route.cells {
-                *c = (c.0 - x0, c.1 - y0);
-            }
+            route.cells = route.cells.map(|c| (c.0 - x0, c.1 - y0));
             let labels = &mut route.labels;
             [&mut labels.start, &mut labels.middle, &mut labels.end]
                 .into_iter()
@@ -1442,4 +1549,42 @@ pub(crate) fn order_crossings(graph: &Graph) -> usize {
         }
     }
     order::crossings(&layers, &down, &mut vec![0; ranked.rank.len()])
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::Path;
+    use proptest::prelude::*;
+
+    #[test]
+    fn a_path_keeps_the_ends_and_the_corners() {
+        let cells = [(0, 0), (0, 1), (0, 2), (1, 2), (2, 2), (2, 3)];
+        let path = Path::from_cells(&cells);
+        assert_eq!(path.points(), [(0, 0), (0, 2), (2, 2), (2, 3)]);
+        assert_eq!(path.len(), 6);
+        assert_eq!(path.to_vec(), cells);
+    }
+
+    proptest! {
+        /// Each list of cells comes back the same, also with jumps and
+        /// with cells two times (routes that break R4).
+        #[test]
+        fn a_path_gives_back_its_cells(
+            steps in prop::collection::vec((0usize..4, 1usize..4), 0..30),
+        ) {
+            let mut cells: Vec<(usize, usize)> = vec![(10, 10)];
+            for (dir, n) in steps {
+                for _ in 0..n {
+                    let (x, y) = *cells.last().unwrap();
+                    cells.push(match dir {
+                        0 => (x + 1, y),
+                        1 => (x, y + 1),
+                        2 => (x.saturating_sub(1), y),
+                        _ => (x + 2, y + 3),
+                    });
+                }
+            }
+            prop_assert_eq!(Path::from_cells(&cells).to_vec(), cells);
+        }
+    }
 }

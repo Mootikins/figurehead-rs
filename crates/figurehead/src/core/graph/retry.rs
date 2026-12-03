@@ -6,7 +6,7 @@
 //! along the ranks, with its rank band.
 
 use super::labels::{Place, Unplaced};
-use super::{Edge, End, GroupId, Ranks, Route, Side, Stuck};
+use super::{Edge, End, GroupId, Path, Ranks, Route, Side, Stuck};
 
 /// The first and the last rank of an end, or `None` (a note, an empty
 /// group)
@@ -365,14 +365,14 @@ pub(super) fn moved(
         })
     };
     let mut cells = Vec::with_capacity(route.cells.len());
-    for &(x, y) in &route.cells {
+    for (x, y) in route.cells.iter() {
         let (along, across) = if old.across { (x, y) } else { (y, x) };
         let t = usize::try_from(flow(along as i64 - from_margin)? + to_margin).ok()?;
         let c = usize::try_from(across as i64 - from_margin + to_margin + shift).ok()?;
         cells.push(if old.across { (t, c) } else { (c, t) });
     }
     Some(Route {
-        cells,
+        cells: Path::from_cells(&cells),
         ..route.clone()
     })
 }
@@ -580,9 +580,10 @@ mod tests {
                             continue;
                         }
                         let rect = route.labels.middle.expect("a label");
-                        let corner = (1..route.cells.len() - 1)
-                            .filter(|&c| super::super::straight_at(&route.cells, c).is_none())
-                            .any(|c| rect.contains_point(route.cells[c].0, route.cells[c].1));
+                        let cells = route.cells.to_vec();
+                        let corner = (1..cells.len() - 1)
+                            .filter(|&c| super::super::straight_at(&cells, c).is_none())
+                            .any(|c| rect.contains_point(cells[c].0, cells[c].1));
                         assert!(!corner, "edge {k}: {rect:?}");
                     }
                     let misses = out.violations.iter().filter(|v| v.rule == Rule::Label);

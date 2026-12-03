@@ -479,7 +479,7 @@ mod tests {
         };
         let out = placed.layout.as_ref().unwrap();
         out.edges.iter().flatten().any(|route| {
-            let (first, last) = (route.cells[0], route.cells[route.cells.len() - 1]);
+            let (first, last) = (route.cells.first().unwrap(), route.cells.last().unwrap());
             near(ra, first) && near(rb, last)
         })
     }
@@ -559,7 +559,7 @@ mod tests {
                 x > r.x && x + 1 < r.right() && (r.y + 1..=r.y + 2).contains(&y)
             };
             for route in out.edges.iter().flatten() {
-                let cells = &route.cells;
+                let cells = &route.cells.to_vec();
                 for k in 0..cells.len() {
                     if band(&cells[k]) {
                         let straight = k > 0
@@ -574,7 +574,7 @@ mod tests {
         let (inactive, idle) = (state_box(&placed, "Inactive"), state_box(&placed, "Idle"));
         assert!(
             out.edges.iter().flatten().any(|route| {
-                let (first, last) = (route.cells[0], route.cells[route.cells.len() - 1]);
+                let (first, last) = (route.cells.first().unwrap(), route.cells.last().unwrap());
                 first.1 == inactive.bottom() && last.1 + 1 == idle.y
             }),
             "{:?}",
@@ -607,7 +607,7 @@ mod tests {
                 };
                 let (mut ins, mut outs) = (Vec::new(), Vec::new());
                 for route in out.edges.iter().flatten() {
-                    let (first, last) = (route.cells[0], route.cells[route.cells.len() - 1]);
+                    let (first, last) = (route.cells.first().unwrap(), route.cells.last().unwrap());
                     if near(last) {
                         ins.push(last);
                     }

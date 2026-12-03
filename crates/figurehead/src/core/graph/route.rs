@@ -50,8 +50,8 @@ use std::ops::Range;
 use super::router::{self, Dir, Endpoint, Pass, RectMask};
 use super::{
     inside, mark_at, straight_at, Axis, CellMark, Direction, Edge, EdgeId, EdgeLabels, End,
-    FastMap, FastSet, Graph, GroupBox, GroupId, Item, NodeId, Placement, Rect, Route, Rule, Side,
-    Sides, Size, Span, Violation,
+    FastMap, FastSet, Graph, GroupBox, GroupId, Item, NodeId, Path, Placement, Rect, Route, Rule,
+    Side, Sides, Size, Span, Violation,
 };
 
 /// The empty cells around the placement, for routes that go around
@@ -274,7 +274,7 @@ pub(crate) fn route_with(
         };
         let fits = route
             .as_ref()
-            .is_some_and(|r| edges[e].visible && search.fits(&r.cells, &runs[e]));
+            .is_some_and(|r| edges[e].visible && search.fits(&r.cells.to_vec(), &runs[e]));
         if !fits {
             *route = None;
         }
@@ -291,8 +291,9 @@ pub(crate) fn route_with(
             edge: e,
             wall: boxes.wall(&edges[e]),
         };
-        if search.agrees(&route.cells, &runs[e]) {
-            grid.add_route(edges, e, &route.cells, &runs[e]);
+        let cells = route.cells.to_vec();
+        if search.agrees(&cells, &runs[e]) {
+            grid.add_route(edges, e, &cells, &runs[e]);
         } else {
             kept[e] = None;
         }
@@ -360,7 +361,7 @@ pub(crate) fn route_with(
             box_side(boxes, edge.to, edge.from, cells[cells.len() - 1]),
         );
         routes[e] = Some(Route {
-            cells,
+            cells: Path::from_cells(&cells),
             labels: EdgeLabels::default(),
             reversed: boxes.reversed[e],
             fallback,
@@ -410,7 +411,7 @@ pub(crate) fn route_fallbacks(
     }
     for (e, route) in routes.iter().enumerate() {
         if let Some(route) = route.as_ref().filter(|r| !r.fallback) {
-            grid.add_route(edges, e, &route.cells, &runs[e]);
+            grid.add_route(edges, e, &route.cells.to_vec(), &runs[e]);
         }
     }
     let failed: Vec<usize> = (0..routes.len())
@@ -437,10 +438,10 @@ pub(crate) fn route_fallbacks(
                     box_side(boxes, edge.from, edge.to, cells[0]),
                     box_side(boxes, edge.to, edge.from, cells[cells.len() - 1]),
                 );
-                route.cells = cells;
+                route.cells = Path::from_cells(&cells);
             }
             // The next fallback routes go around this one.
-            grid.add_route(edges, e, &route.cells, &runs[e]);
+            grid.add_route(edges, e, &route.cells.to_vec(), &runs[e]);
         }
     }
     Occupied { statics, grid }
@@ -1794,7 +1795,8 @@ mod tests {
         let [Some(a), Some(b)] = &out.edges[..] else {
             panic!("two routes");
         };
-        let shared: Vec<_> = a.cells.iter().filter(|c| b.cells.contains(c)).collect();
+        let b = b.cells.to_vec();
+        let shared: Vec<_> = a.cells.iter().filter(|c| b.contains(c)).collect();
         assert!(shared.is_empty(), "the routes cross at {shared:?}");
     }
 
@@ -1820,7 +1822,7 @@ mod tests {
         let route = out.edges[0].as_ref().expect("a route");
         let wall = out.nodes[2];
         let around = |&(x, _): &(usize, usize)| x < wall.x || x >= wall.right();
-        assert!(route.cells.iter().any(around), "{:?}", route.cells);
+        assert!(route.cells.iter().any(|c| around(&c)), "{:?}", route.cells);
     }
 
     /// With a spent work budget the search does not run: an edge that
@@ -1848,7 +1850,7 @@ mod tests {
         let crossed = routes.iter().enumerate().any(|(k, a)| {
             routes[k + 1..]
                 .iter()
-                .any(|b| a.cells.iter().any(|c| b.cells.contains(c)))
+                .any(|b| a.cells.iter().any(|c| b.cells.to_vec().contains(&c)))
         });
         assert!(crossed);
     }
@@ -1866,8 +1868,8 @@ mod tests {
         out
     }
 
-    fn cells(out: &Layout, e: usize) -> &[(usize, usize)] {
-        &out.edges[e].as_ref().unwrap().cells
+    fn cells(out: &Layout, e: usize) -> Vec<(usize, usize)> {
+        out.edges[e].as_ref().unwrap().cells.to_vec()
     }
 
     fn inside(r: &Rect, cell: (usize, usize)) -> bool {
@@ -2205,7 +2207,7 @@ mod tests {
         );
         let boxes = Boxes::new(&g, super::super::place(&g));
         let routed = route(&boxes, &g.edges);
-        let route = &routed.routes[0].as_ref().unwrap().cells;
+        let route = &routed.routes[0].as_ref().unwrap().cells.to_vec();
         assert!(!routed.occupied.is_free((1, 1)));
         assert!(!routed.occupied.is_free(route[0]));
         assert!(routed.occupied.is_free((0, 3)));
@@ -2598,7 +2600,7 @@ mod tests {
             routes.iter().enumerate().any(|(k, a)| {
                 routes[k + 1..]
                     .iter()
-                    .any(|b| a.cells.iter().any(|c| b.cells.contains(c)))
+                    .any(|b| a.cells.iter().any(|c| b.cells.to_vec().contains(&c)))
             })
         };
         // Three ports on a side: four edges share them.
@@ -2938,8 +2940,8 @@ mod tests {
                     let out = layout(&g);
                     let routes = out.edges.iter().flatten();
                     let inside = routes
-                        .flat_map(|r| &r.cells)
-                        .any(|&(x, y)| out.nodes.iter().any(|b| b.contains_point(x, y)));
+                        .flat_map(|r| r.cells.iter())
+                        .any(|(x, y)| out.nodes.iter().any(|b| b.contains_point(x, y)));
                     assert!(!inside, "{count} nodes, {loops} loops");
                     (count, loops, t.elapsed())
                 })
@@ -3091,7 +3093,7 @@ mod tests {
             prop_assert_eq!(hidden_labels(&g, &out), 0);
             for (e, r) in out.edges.iter().enumerate() {
                 let Some(r) = r else { continue };
-                let inside = r.cells.iter().any(|&(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
+                let inside = r.cells.iter().any(|(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
                 let edge = &g.edges[e];
                 prop_assert!(!inside || !reachable(&out, edge.from, edge.to), "fallback {} {:?}", r.fallback, r.cells);
             }
@@ -3122,7 +3124,7 @@ mod tests {
             // No route, not even a fallback, enters a box.
             for (e, r) in out.edges.iter().enumerate() {
                 let Some(r) = r else { continue };
-                let inside = r.cells.iter().any(|&(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
+                let inside = r.cells.iter().any(|(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
                 let edge = &g.edges[e];
                 prop_assert!(!inside || !reachable(&out, edge.from, edge.to), "fallback {} {:?}", r.fallback, r.cells);
             }

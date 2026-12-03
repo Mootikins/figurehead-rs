@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn a_footnote_label_is_a_marker_and_a_list_line() {
         let route = Route {
-            cells: vec![(0, 0), (0, 1), (0, 2)],
+            cells: crate::core::graph::Path::from_cells(&[(0, 0), (0, 1), (0, 2)]),
             labels: EdgeLabels {
                 start: Some(Rect::new(1, 0, 3, 1)),
                 middle: Some(Rect::new(1, 1, 3, 1)),
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn the_trim_test_counts_each_problem() {
         let route = Route {
-            cells: vec![(0, 0), (0, 1), (0, 2)],
+            cells: crate::core::graph::Path::from_cells(&[(0, 0), (0, 1), (0, 2)]),
             labels: EdgeLabels {
                 start: None,
                 middle: Some(Rect::new(1, 1, 3, 1)),

@@ -81,9 +81,10 @@ pub(crate) fn place_labels(
     for (e, (edge, route)) in edges.iter().zip(routes).enumerate() {
         let Some(route) = route else { continue };
         // The corners of the route: a label does not hide them
-        let corners: Vec<(usize, usize)> = (1..route.cells.len().saturating_sub(1))
-            .filter(|&k| straight_at(&route.cells, k).is_none())
-            .map(|k| route.cells[k])
+        let cells = route.cells.to_vec();
+        let corners: Vec<(usize, usize)> = (1..cells.len().saturating_sub(1))
+            .filter(|&k| straight_at(&cells, k).is_none())
+            .map(|k| cells[k])
             .collect();
         let wanted = [
             (Place::Middle, edge.labels.middle),
@@ -98,13 +99,13 @@ pub(crate) fn place_labels(
                     && r.bottom() <= size.h
                     && !placed.near(r)
                     && cells_of(r).all(|c| {
-                        c != route.cells[0]
-                            && c != route.cells[route.cells.len() - 1]
+                        c != cells[0]
+                            && c != cells[cells.len() - 1]
                             && !corners.contains(&c)
                             && occupied.is_free_for(c, e)
                     })
             };
-            match candidates(&route.cells, place, label).find(free) {
+            match candidates(&cells, place, label).find(free) {
                 Some(rect) => {
                     placed.add(rect);
                     *out[e].at_mut(place) = Some(rect);
@@ -132,7 +133,7 @@ pub(crate) fn place_labels(
         let Some(route) = &routes[u.edge] else {
             continue;
         };
-        let cells = &route.cells;
+        let cells = &route.cells.to_vec();
         let ends = [cells[0], cells[cells.len() - 1]];
         let s = u.size;
         let anchors: Vec<usize> = match u.place {

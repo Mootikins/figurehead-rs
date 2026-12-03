@@ -39,7 +39,9 @@ pub struct PositionedNode {
 pub struct PositionedEdge {
     pub from_id: String,
     pub to_id: String,
-    /// Each cell of the route, in order
+    /// The first cell, each corner and the last cell of the route, in
+    /// order. The route has each cell on the straight line between two
+    /// waypoints.
     pub waypoints: Vec<(usize, usize)>,
 }
 
@@ -433,7 +435,10 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     from_id: e.from.clone(),
                     to_id: e.to.clone(),
                     // An invisible edge has no cells.
-                    waypoints: r.as_ref().map(|r| r.cells.clone()).unwrap_or_default(),
+                    waypoints: r
+                        .as_ref()
+                        .map(|r| r.cells.points().to_vec())
+                        .unwrap_or_default(),
                 })
                 .collect(),
             subgraphs: subgraphs

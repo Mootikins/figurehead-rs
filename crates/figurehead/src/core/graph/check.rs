@@ -175,7 +175,7 @@ fn check_inside(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) {
             continue;
         };
         let inner = interior(&b.rect);
-        let cells = route.cells.iter().all(|&(x, y)| inner.contains_point(x, y));
+        let cells = route.cells.iter().all(|(x, y)| inner.contains_point(x, y));
         let labels = route.labels.places().into_iter().flatten().all(|r| {
             r.x >= inner.x
                 && r.y >= inner.y
@@ -395,7 +395,7 @@ fn check_paths(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) -> Vi
     for (i, (edge, route)) in graph.edges.iter().zip(&layout.edges).enumerate() {
         let item = Item::Edge(EdgeId(i));
         let cells = match (edge.visible, route) {
-            (true, Some(Route { cells, .. })) if !cells.is_empty() => cells,
+            (true, Some(Route { cells, .. })) if !cells.is_empty() => cells.to_vec(),
             (false, None) => continue,
             _ => {
                 add(found, Rule::Path, item, None);
@@ -403,6 +403,7 @@ fn check_paths(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) -> Vi
             }
         };
 
+        let cells = &cells;
         let reversed: Vec<_> = cells.iter().rev().copied().collect();
         let mut sorted = cells.clone();
         sorted.sort_unstable();
@@ -511,7 +512,7 @@ fn check_shared(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec
         .zip(&layout.edges)
         .enumerate()
         .filter_map(|(i, (e, r))| {
-            let mut cells = r.as_ref()?.cells.clone();
+            let mut cells = r.as_ref()?.cells.to_vec();
             cells.sort_unstable();
             Some((e.from, e.to, i, cells))
         })
@@ -577,7 +578,7 @@ fn check_labels(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec
             add(found, Rule::Label, Item::Edge(EdgeId(i)), None);
         }
         // A start or end label stands near its end (see `NEAR_END`).
-        let cells = &route.cells;
+        let cells = &route.cells.to_vec();
         let near = NEAR_END + 1;
         let start = &cells[..cells.len().min(near)];
         let end = &cells[cells.len().saturating_sub(near)..];
@@ -689,7 +690,7 @@ mod tests {
 
     fn route(cells: &[(usize, usize)]) -> Option<Route> {
         Some(Route {
-            cells: cells.to_vec(),
+            cells: crate::core::graph::Path::from_cells(cells),
             labels: EdgeLabels::default(),
             reversed: false,
             fallback: false,
@@ -1417,7 +1418,10 @@ mod tests {
         graph.edges.push(graph.edges[0].clone());
         layout.edges.push(layout.edges[0].clone());
         layout.edges[0] = route(&path(&[(2, 3), (2, 4), (3, 4), (3, 5)]));
-        layout.edges[0].as_mut().unwrap().cells.push((2, 5));
+        let route = layout.edges[0].as_mut().unwrap();
+        let mut cells = route.cells.to_vec();
+        cells.push((2, 5));
+        route.cells = crate::core::graph::Path::from_cells(&cells);
         assert!(rules(&graph, &layout).contains(&Rule::SharedCell));
     }
 

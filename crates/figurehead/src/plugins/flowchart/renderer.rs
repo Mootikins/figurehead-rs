@@ -817,9 +817,9 @@ impl FlowchartRenderer {
     fn close_insets(&self, canvas: &mut AsciiCanvas, routes: &[Option<Route>]) {
         let line = crate::core::LineChars::new(self.style);
         for route in routes.iter().flatten() {
-            let last = route.cells.len() - 1;
-            for (k, side) in [(0, route.toward.0), (last, route.toward.1)] {
-                let (x, y) = route.cells[k];
+            let ends = [route.cells.first(), route.cells.last()];
+            for (end, side) in ends.into_iter().zip([route.toward.0, route.toward.1]) {
+                let Some((x, y)) = end else { continue };
                 let inset = match side {
                     Side::Top => y.checked_sub(1).map(|y| (x, y)),
                     Side::Bottom => Some((x, y + 1)),
