@@ -1156,9 +1156,15 @@ impl Search<'_> {
                 Pass::Free
             }
         };
-        // Each cell beside the boxes is a terminal of the second search.
+        // Each cell beside the boxes is a terminal of the second search, in
+        // each direction: a box between other boxes can have no cell that a
+        // line meets straight, and a line beside it is better than a line
+        // through the boxes.
         let all = |ts: &[Endpoint], end: End, start: bool| -> Vec<Endpoint> {
-            ts.iter().copied().chain(beside(end, start)).collect()
+            let near = beside(end, start)
+                .into_iter()
+                .flat_map(|e| Dir::ALL.into_iter().map(move |dir| Endpoint { dir, ..e }));
+            ts.iter().copied().chain(near).collect()
         };
         let (starts2, goals2) = (all(&starts, edge.from, true), all(&goals, edge.to, false));
         let (a, b) = (
@@ -2728,6 +2734,33 @@ mod tests {
         assert_eq!(failed, 0, "plain graphs with a failed edge");
     }
 
+    /// True if each cell beside the box of `end` is in another box or
+    /// outside the layout: then no route can reach the box without
+    /// entering a box (a note between two notes and its target, with no
+    /// gap)
+    fn enclosed(out: &Layout, end: End) -> bool {
+        let End::Node(v) = end else { return false };
+        let r = out.nodes[v.0];
+        let mut ring = Vec::new();
+        for x in r.x..r.right() {
+            ring.push((x, r.y.wrapping_sub(1)));
+            ring.push((x, r.bottom()));
+        }
+        for y in r.y..r.bottom() {
+            ring.push((r.x.wrapping_sub(1), y));
+            ring.push((r.right(), y));
+        }
+        ring.into_iter().all(|(x, y)| {
+            x >= out.size.w
+                || y >= out.size.h
+                || out
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .any(|(k, n)| k != v.0 && n.contains_point(x, y))
+        })
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(128))]
 
@@ -2749,9 +2782,11 @@ mod tests {
                 prop_assert!(named, "{:?}", v);
             }
             prop_assert_eq!(hidden_labels(&g, &out), 0);
-            for r in out.edges.iter().flatten() {
+            for (e, r) in out.edges.iter().enumerate() {
+                let Some(r) = r else { continue };
                 let inside = r.cells.iter().any(|&(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
-                prop_assert!(!inside, "fallback {} {:?}", r.fallback, r.cells);
+                let edge = &g.edges[e];
+                prop_assert!(!inside || enclosed(&out, edge.from) || enclosed(&out, edge.to), "fallback {} {:?}", r.fallback, r.cells);
             }
             prop_assert_eq!(layout(&g), out);
         }
@@ -2778,9 +2813,11 @@ mod tests {
             // Each label gets a rectangle that the reader can see.
             prop_assert_eq!(hidden_labels(&g, &out), 0);
             // No route, not even a fallback, enters a box.
-            for r in out.edges.iter().flatten() {
+            for (e, r) in out.edges.iter().enumerate() {
+                let Some(r) = r else { continue };
                 let inside = r.cells.iter().any(|&(x, y)| out.nodes.iter().any(|n| n.contains_point(x, y)));
-                prop_assert!(!inside, "fallback {} {:?}", r.fallback, r.cells);
+                let edge = &g.edges[e];
+                prop_assert!(!inside || enclosed(&out, edge.from) || enclosed(&out, edge.to), "fallback {} {:?}", r.fallback, r.cells);
             }
             prop_assert_eq!(layout(&g), out);
         }
