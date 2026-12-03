@@ -13,6 +13,10 @@
 //!
 //! A label without room goes to the retry of `layout`, which grows the gap
 //! of the label.
+//!
+//! After all labels with room, a label without room takes the first of its
+//! places that covers only routes (no box, no other label). It stays a
+//! failure. If it has no such place, it gets no rectangle.
 
 use std::collections::HashMap;
 

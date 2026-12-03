@@ -265,8 +265,8 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
 }
 
 /// Make each box large enough across the sides where its lines meet it:
-/// for each line, the line, its label at that end and one free cell before
-/// and after the label.
+/// for each line, the line, the wider of its two end labels and one free
+/// cell before and after the label.
 /// The result is true if a box grew.
 fn widen(graph: &mut Graph, out: &graph::Layout, direction: ErDirection) -> bool {
     let down = matches!(direction, ErDirection::TB | ErDirection::BT);
@@ -289,13 +289,15 @@ fn widen(graph: &mut Graph, out: &graph::Layout, direction: ErDirection) -> bool
         let (End::Node(from), End::Node(to)) = (edge.from, edge.to) else {
             continue;
         };
+        // A straight line between two boxes keeps the spacing of the wider
+        // of its two end labels at both ends.
+        let label = match (edge.labels.start, edge.labels.end) {
+            (Some(a), Some(b)) => Some(Size::new(a.w.max(b.w), a.h.max(b.h))),
+            (a, b) => a.or(b),
+        };
         let ends = [
-            (
-                from.0,
-                facing(from.0, to.0, route.toward.0),
-                edge.labels.start,
-            ),
-            (to.0, facing(to.0, from.0, route.toward.1), edge.labels.end),
+            (from.0, facing(from.0, to.0, route.toward.0), label),
+            (to.0, facing(to.0, from.0, route.toward.1), label),
         ];
         for (v, side, label) in ends {
             let across = label.map_or(0, |l| match side {

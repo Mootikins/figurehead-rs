@@ -968,29 +968,37 @@ impl Search<'_> {
 
     /// Keep the ports of an edge that is alone apart from other routes: no
     /// other route within the size of the end label plus one cell, along
-    /// the side. Then the label has room beside the line. If no port is so
-    /// far apart, all ports stay.
+    /// the side. Then the label has room beside the line. A side with no
+    /// port so far apart keeps all its ports.
     fn spread(&self, ports: &mut Vec<Terminal>, label: Option<Size>) {
         let apart = |t: &Terminal| {
             let Some(side) = t.side else { return true };
             let along_x = matches!(side, Side::Top | Side::Bottom);
             let gap = 1 + label.map_or(0, |l| if along_x { l.w } else { l.h });
             let (x, y) = t.cell;
-            (1..=gap).all(|d| {
-                let near = if along_x {
-                    [x.checked_sub(d).map(|x| (x, y)), Some((x + d, y))]
-                } else {
-                    [y.checked_sub(d).map(|y| (x, y)), Some((x, y + d))]
-                };
-                near.into_iter()
-                    .flatten()
-                    .all(|c| !self.grid.visits.contains_key(&c))
-            })
+            !self.grid.visits.contains_key(&t.cell)
+                && (1..=gap).all(|d| {
+                    let near = if along_x {
+                        [x.checked_sub(d).map(|x| (x, y)), Some((x + d, y))]
+                    } else {
+                        [y.checked_sub(d).map(|y| (x, y)), Some((x, y + d))]
+                    };
+                    near.into_iter()
+                        .flatten()
+                        .all(|c| !self.grid.visits.contains_key(&c))
+                })
         };
-        let kept: Vec<Terminal> = ports.iter().filter(|t| apart(t)).cloned().collect();
-        if !kept.is_empty() {
-            *ports = kept;
-        }
+        // Per side: a side without such a port keeps all its ports, so that
+        // a crowded side does not send the route around the box.
+        let sides: Vec<Option<Side>> = ports.iter().map(|t| t.side).collect();
+        let has_apart = |side: Option<Side>| ports.iter().any(|t| t.side == side && apart(t));
+        let keep: Vec<bool> = ports
+            .iter()
+            .zip(&sides)
+            .map(|(t, &side)| apart(t) || !has_apart(side))
+            .collect();
+        let mut keep = keep.into_iter();
+        ports.retain(|_| keep.next().unwrap_or(true));
     }
 
     /// The cheapest path from a start to a goal that obeys the rules. The

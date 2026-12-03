@@ -393,7 +393,8 @@ pub(crate) fn inside(
 /// its margin) may grow to at most 4 times their first value: a round
 /// that would pass that limit takes half of its growth, or less. The retry keeps the round with the fewest
 /// failures. Each failure that stays gets a `Violation`. A label without
-/// room gets a rectangle beside its route, which can cover other parts.
+/// room can cover routes (see `place_labels`), but never a box or another
+/// label. If it has no such place either, it gets no rectangle.
 pub(crate) fn layout(graph: &Graph) -> Layout {
     let edges = &graph.edges;
     let label_count: usize = edges
@@ -554,15 +555,6 @@ impl Best {
                 route.labels = labels;
             }
         }
-        let size = self.boxes.size;
-        for u in &self.unplaced {
-            if let Some(route) = routes[u.edge].as_mut() {
-                let slot = route.labels.at_mut(u.place);
-                if slot.is_none() {
-                    *slot = Some(fallback_label(&route.cells, u, size));
-                }
-            }
-        }
         Layout {
             size: self.boxes.size,
             nodes: self.boxes.nodes,
@@ -572,20 +564,6 @@ impl Best {
         }
         .trimmed()
     }
-}
-
-/// The rectangle of a label without room: beside the route cell at the
-/// place of the label, inside the layout. It can cover other parts.
-fn fallback_label(cells: &[(usize, usize)], u: &Unplaced, size: Size) -> Rect {
-    let k = match u.place {
-        labels::Place::Start => 0,
-        labels::Place::Middle => cells.len() / 2,
-        labels::Place::End => cells.len().saturating_sub(1),
-    };
-    let (x, y) = cells.get(k).copied().unwrap_or((0, 0));
-    let x = (x + 1).min(size.w.saturating_sub(u.size.w));
-    let y = y.min(size.h.saturating_sub(u.size.h));
-    Rect::new(x, y, u.size.w, u.size.h)
 }
 
 /// The place of a group in a layout

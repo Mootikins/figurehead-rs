@@ -526,3 +526,21 @@ fn relationships_from_one_entity_do_not_share_a_line() {
     let border = out.lines().nth(p + 1).unwrap();
     assert_eq!(border.matches('┬').count(), 4, "in:\n{out}");
 }
+
+#[test]
+fn many_parallel_relationships_keep_labels_whole_and_lines_below() {
+    let input: String = (0..8)
+        .map(|k| format!("  A ||--o{{ B : \"relationship number {k}\"\n"))
+        .fold("erDiagram\n".to_string(), |s, l| s + &l);
+    let out = render(&input);
+    for k in 0..8 {
+        let label = format!("relationship number {k}");
+        assert_eq!(out.matches(&label).count(), 1, "`{label}` in:\n{out}");
+    }
+    // Eight cardinalities `1`, and the `1` of `relationship number 1`
+    let count = |w: &str| words(&out).iter().filter(|x| **x == w).count();
+    assert_eq!((count("1"), count("0..N")), (9, 8), "in:\n{out}");
+    // No line goes around the top of A: the drawing starts with its border.
+    let first = out.lines().next().unwrap().trim();
+    assert!(first.starts_with('┌') && first.ends_with('┐'), "in:\n{out}");
+}
