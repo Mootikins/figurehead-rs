@@ -20,7 +20,7 @@ mod place;
 mod rank;
 mod retry;
 mod route;
-pub(crate) mod router;
+mod router;
 #[cfg(test)]
 mod testing;
 mod texts;

@@ -2,18 +2,21 @@
 //!
 //! Renders the parsed C4 tree: elements as boxes containing the label, a
 //! `<<type>>` marker and the wrapped description; boundaries as captioned
-//! enclosing frames; relationships as labeled orthogonal arrows routed
-//! between box edges. All five C4 variants share this renderer (Dynamic
-//! diagrams additionally number their relationships in statement order).
+//! enclosing frames; relationships as labeled arrows that the graph core
+//! routes between the boxes of the row flow. All five C4 variants share
+//! this renderer (Dynamic diagrams additionally number their
+//! relationships in statement order).
 
-use super::database::{C4Boundary, C4Diagram, C4Element, C4Item, C4Rel, C4Type};
+use super::database::{C4Boundary, C4Diagram, C4Element, C4Item, C4Type};
 use super::layout::{self, Block};
-use crate::core::graph::router::{self, Dir, Pass, RectMask};
-use crate::core::{
-    skip, text_cells, wrap_label, AsciiCanvas, BoxChars, Diagnostics, LineChars, Rect, RenderConfig,
+use crate::core::graph::{
+    self, draw_routes, with_footnotes, EdgeGlyphs, End, GroupBox, GroupFlow, GroupId, Item, Lines,
+    Mark, MarkKind, Marks, NodeId, Sides, Size, StyleClass,
 };
-use std::collections::HashMap;
-use tracing::{debug, info, span, warn, Level};
+use crate::core::{
+    skip, text_cells, wrap_label, AsciiCanvas, BoxChars, Diagnostics, Direction, Rect, RenderConfig,
+};
+use tracing::{debug, info, span, Level};
 
 /// Maximum width for wrapped label text inside an element box
 const LABEL_WRAP: usize = 22;
@@ -23,15 +26,49 @@ const TEXT_WRAP: usize = 26;
 /// ASCII/Unicode renderer for C4 diagrams
 pub struct C4Renderer {
     config: RenderConfig,
+    gaps: layout::Gaps,
 }
 
 impl C4Renderer {
     pub fn new(config: RenderConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            gaps: layout::GAPS,
+        }
     }
 
     /// Render the diagram to a string
     pub fn render(&self, diagram: &C4Diagram, diagnostics: &mut Diagnostics) -> String {
+        // A gap between two blocks holds the longest relationship label
+        // beside its line, and a gap between two rows holds a run of a line
+        // with a label row on each side.
+        let longest = diagram
+            .rels
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                text_cells(&r.display_label())
+                    + if diagram.c4_type == C4Type::Dynamic {
+                        2 + (i + 1).to_string().len()
+                    } else {
+                        0
+                    }
+            })
+            .max();
+        let renderer = Self {
+            config: self.config,
+            gaps: match longest {
+                Some(w) => layout::Gaps {
+                    across: (w + 4).max(layout::GAPS.across),
+                    down: 4,
+                },
+                None => layout::GAPS,
+            },
+        };
+        renderer.render_with_gaps(diagram, diagnostics)
+    }
+
+    fn render_with_gaps(&self, diagram: &C4Diagram, diagnostics: &mut Diagnostics) -> String {
         let render_span = span!(
             Level::INFO,
             "render_c4",
@@ -48,48 +85,173 @@ impl C4Renderer {
             .iter()
             .map(|item| self.item_block(item, &element_chars, &boundary_chars))
             .collect();
-        let root = layout::flow(children);
-
-        let mut canvas = AsciiCanvas::new(root.width.max(1), 1);
+        let root = layout::flow(children, self.gaps);
         let y0 = if diagram.title.is_some() { 2 } else { 0 };
-        for (i, line) in root.lines.iter().enumerate() {
-            canvas.draw_text(0, y0 + i, line);
-        }
-        if let Some(title) = &diagram.title {
+        let rect_of = |alias: &str| {
+            root.rects
+                .iter()
+                .find(|(a, _)| a == alias)
+                .map(|(_, r)| Rect { y: r.y + y0, ..*r })
+        };
+
+        // The boxes of the row flow: the elements (and the title) are the
+        // nodes of the core, the aliased boundaries are its groups.
+        let mut elements: Vec<String> = Vec::new();
+        let mut boundaries: Vec<(String, usize)> = Vec::new();
+        collect(&diagram.items, &mut elements, &mut boundaries);
+        let mut node_rects: Vec<Rect> = elements.iter().filter_map(|a| rect_of(a)).collect();
+        let elements: Vec<String> = elements
+            .into_iter()
+            .filter(|a| rect_of(a).is_some())
+            .collect();
+        let boundaries: Vec<(String, usize, Rect)> = boundaries
+            .into_iter()
+            .filter_map(|(a, len)| Some((a.clone(), len, rect_of(&a)?)))
+            .collect();
+        let title = diagram.title.as_ref().map(|title| {
             let len = text_cells(title);
             let center = root.width.max(len) / 2;
-            canvas.draw_text(center - len / 2, 0, title);
+            (title, Rect::new(center - len / 2, 0, len, 1))
+        });
+        if let Some((_, r)) = title {
+            node_rects.push(r);
         }
-
-        let rects: HashMap<&str, Rect> = root
-            .rects
-            .iter()
-            .map(|(alias, r)| (alias.as_str(), Rect { y: r.y + y0, ..*r }))
-            .collect();
-
-        let mut element_aliases: Vec<String> = Vec::new();
-        let mut boundary_aliases: Vec<String> = Vec::new();
-        collect_aliases(&diagram.items, &mut element_aliases, &mut boundary_aliases);
-        let elements = RectMask::new(
-            element_aliases
+        // The innermost boundary that holds a rectangle
+        let holder = |r: &Rect| {
+            boundaries
                 .iter()
-                .filter_map(|alias| rects.get(alias.as_str()).copied()),
-        );
+                .enumerate()
+                .filter(|(_, (_, _, b))| b != r && b.contains(r))
+                .min_by_key(|(_, (_, _, b))| b.w * b.h)
+                .map(|(g, _)| GroupId(g))
+        };
+        let end_of = |alias: &str| {
+            elements
+                .iter()
+                .position(|a| a == alias)
+                .map(|v| End::Node(NodeId(v)))
+                .or_else(|| {
+                    boundaries
+                        .iter()
+                        .position(|(a, _, _)| a == alias)
+                        .map(|g| End::Group(GroupId(g)))
+                })
+        };
+        let rect_of_end = |end: End| match end {
+            End::Node(v) => node_rects[v.0],
+            End::Group(g) => boundaries[g.0].2,
+        };
 
+        let mut edges = Vec::new();
+        let mut texts = Vec::new();
+        let mut names = Vec::new();
         for (i, rel) in diagram.rels.iter().enumerate() {
-            self.draw_rel(
-                &mut canvas,
-                &rects,
-                &elements,
-                &boundary_aliases,
-                rel,
-                i,
-                diagram.c4_type,
-                diagnostics,
-            );
+            let (Some(from), Some(to)) = (end_of(&rel.from), end_of(&rel.to)) else {
+                let text = format!("{} -> {}", rel.from, rel.to);
+                skip!(diagnostics, None, text, "relationship endpoint not found");
+                continue;
+            };
+            let (a, b) = (rect_of_end(from), rect_of_end(to));
+            if a.contains(&b) || b.contains(&a) {
+                debug!(from = %rel.from, to = %rel.to, "skipping nested relationship");
+                continue;
+            }
+            let mut label = rel.display_label();
+            if diagram.c4_type == C4Type::Dynamic && !label.is_empty() {
+                label = format!("{}. {}", i + 1, label);
+            }
+            let label = Some(label).filter(|l| !l.is_empty());
+            edges.push(graph::Edge {
+                from,
+                to,
+                labels: graph::EdgeLabels {
+                    middle: label.as_deref().map(graph::padded_size),
+                    ..graph::EdgeLabels::default()
+                },
+                style: StyleClass(0),
+                marks: Marks {
+                    start: rel.bidirectional.then_some(MarkKind(0)),
+                    end: Some(MarkKind(0)),
+                },
+                visible: true,
+                alone: true,
+            });
+            texts.push(graph::EdgeLabels {
+                middle: label,
+                ..graph::EdgeLabels::default()
+            });
+            names.push(format!("{} to {}", rel.from, rel.to));
         }
 
-        let output = canvas.to_string();
+        let graph = graph::Graph {
+            direction: Direction::TopDown,
+            nodes: node_rects
+                .iter()
+                .map(|r| {
+                    let size = Size::new(r.w, r.h);
+                    graph::Node {
+                        size,
+                        group: holder(r),
+                        ports: Sides::off_corners(size),
+                        beside: None,
+                    }
+                })
+                .collect(),
+            groups: boundaries
+                .iter()
+                .map(|(_, len, r)| graph::Group {
+                    parent: holder(r),
+                    title: Size::new(len + 2, 1),
+                    flow: GroupFlow::Shared,
+                })
+                .collect(),
+            edges,
+            spacing: graph::Spacing {
+                node_gap: self.gaps.across,
+                rank_gap: self.gaps.down,
+                padding: 1,
+            },
+        };
+        let groups = boundaries
+            .iter()
+            .map(|(_, len, r)| GroupBox {
+                rect: *r,
+                title: Rect::new(r.x + 2, r.y, len + 2, 1),
+                dividers: Vec::new(),
+            })
+            .collect();
+        let size = Size::new(root.width.max(1), root.height() + y0);
+        let (out, (dx, dy)) = graph::layout_placed(&graph, node_rects.clone(), groups, size);
+        graph::debug_assert_sound(&graph, &out);
+
+        let mut canvas = AsciiCanvas::new(out.size.w.max(1), out.size.h.max(1));
+        for (i, line) in root.lines.iter().enumerate() {
+            canvas.draw_text(dx, dy + y0 + i, line);
+        }
+        if let Some((title, r)) = title {
+            canvas.draw_text(r.x + dx, r.y + dy, title);
+        }
+        let style = self.config.style;
+        draw_routes(&mut canvas, &out.edges, |e| EdgeGlyphs {
+            lines: Lines::solid(style),
+            start: graph.edges[e].marks.start.map(|_| Mark::arrow(style)),
+            end: Some(Mark::arrow(style)),
+        });
+        let placed = graph::label_texts(&out, &texts, 1);
+        for (text, x, y) in placed.texts.iter().flatten() {
+            canvas.draw_text(*x, *y, text);
+        }
+        let problems = graph::problems(&out, &placed, |item| match item {
+            Item::Edge(e) => names[e.0].clone(),
+            Item::Node(n) => elements
+                .get(n.0)
+                .cloned()
+                .unwrap_or_else(|| "the title".into()),
+            Item::Group(g) => boundaries[g.0].0.clone(),
+        });
+        diagnostics.layout(problems);
+
+        let output = with_footnotes(canvas.to_string(), &placed.footnotes);
         info!(output_len = output.len(), "c4 rendering completed");
         output
     }
@@ -117,7 +279,7 @@ impl C4Renderer {
             .iter()
             .map(|item| self.item_block(item, element_chars, boundary_chars))
             .collect();
-        let inner = layout::flow(children);
+        let inner = layout::flow(children, self.gaps);
         let mut block = layout::framed(inner, &boundary.caption(), boundary_chars);
         if !boundary.alias.is_empty() {
             block.rects.push((
@@ -126,504 +288,6 @@ impl C4Renderer {
             ));
         }
         block
-    }
-
-    // -----------------------------------------------------------------------
-    // Relationship drawing
-    // -----------------------------------------------------------------------
-
-    #[allow(clippy::too_many_arguments)]
-    fn draw_rel(
-        &self,
-        canvas: &mut AsciiCanvas,
-        rects: &HashMap<&str, Rect>,
-        elements: &RectMask,
-        boundary_aliases: &[String],
-        rel: &C4Rel,
-        index: usize,
-        c4_type: C4Type,
-        diagnostics: &mut Diagnostics,
-    ) {
-        let (Some(&a), Some(&b)) = (rects.get(rel.from.as_str()), rects.get(rel.to.as_str()))
-        else {
-            let text = format!("{} -> {}", rel.from, rel.to);
-            skip!(diagnostics, None, text, "relationship endpoint not found");
-            return;
-        };
-        if a.contains(&b) || b.contains(&a) {
-            debug!(from = %rel.from, to = %rel.to, "skipping nested relationship");
-            return;
-        }
-
-        // Regions the connector must not enter: every element box, plus any
-        // boundary that contains neither endpoint (the line passes "behind"
-        // those). Boundaries enclosing an endpoint stay open so the line can
-        // reach elements inside them.
-        let blocked = Blocked {
-            elements,
-            boundaries: boundary_aliases
-                .iter()
-                .filter_map(|alias| {
-                    rects
-                        .get(alias.as_str())
-                        .filter(|r| !r.contains(&a) && !r.contains(&b))
-                        .copied()
-                })
-                .collect(),
-        };
-
-        let chars = LineChars::new(self.config.style);
-        let corner = if self.config.style.is_ascii() {
-            '+'
-        } else {
-            '·'
-        };
-
-        let mut label = rel.display_label();
-        if c4_type == C4Type::Dynamic && !label.is_empty() {
-            label = format!("{}. {}", index + 1, label);
-        }
-
-        let x_lo = a.x.max(b.x);
-        let x_hi = (a.right().min(b.right())).saturating_sub(1);
-        let y_lo = a.y.max(b.y);
-        let y_hi = (a.bottom().min(b.bottom())).saturating_sub(1);
-        let x_overlap = x_lo <= x_hi;
-        let y_overlap = y_lo <= y_hi;
-        let vertically_separated = a.bottom() <= b.y || b.bottom() <= a.y;
-
-        if vertically_separated {
-            let (top, bottom, down) = if a.bottom() <= b.y {
-                (a, b, true)
-            } else {
-                (b, a, false)
-            };
-            if x_overlap {
-                let y_span = (top.bottom(), bottom.y.saturating_sub(1));
-                match pick_clear_column(canvas, &blocked, &chars, x_lo, x_hi, y_span.0, y_span.1) {
-                    Some(x) => {
-                        self.draw_vertical_rel(
-                            canvas, &blocked, x, top, bottom, down, rel, &chars, &label,
-                        );
-                    }
-                    None => {
-                        // Straight column would cut through boxes: detour
-                        if !self.route_rel(canvas, &blocked, a, b, rel, &chars, corner, &label) {
-                            let x = pick_free_column(
-                                canvas, &blocked, &chars, x_lo, x_hi, y_span.0, y_span.1,
-                            );
-                            self.draw_vertical_rel(
-                                canvas, &blocked, x, top, bottom, down, rel, &chars, &label,
-                            );
-                        }
-                    }
-                }
-            } else if l_rel_is_clear(&blocked, a, b)
-                || !self.route_rel(canvas, &blocked, a, b, rel, &chars, corner, &label)
-            {
-                self.draw_l_rel(canvas, &blocked, a, b, rel, &chars, corner, &label);
-            }
-        } else if !x_overlap && y_overlap {
-            match pick_clear_row(canvas, &blocked, &chars, y_lo, y_hi, a, b) {
-                Some(y) => self.draw_horizontal_rel(canvas, &blocked, y, a, b, rel, &chars, &label),
-                None => {
-                    if !self.route_rel(canvas, &blocked, a, b, rel, &chars, corner, &label) {
-                        let y = pick_free_row(canvas, &blocked, &chars, y_lo, y_hi, a, b);
-                        self.draw_horizontal_rel(canvas, &blocked, y, a, b, rel, &chars, &label);
-                    }
-                }
-            }
-        } else {
-            debug!(from = %rel.from, to = %rel.to, "skipping overlapping relationship");
-        }
-    }
-
-    /// Route a relationship around blocked boxes with an orthogonal
-    /// detour. Returns false when no route exists (caller falls back to
-    /// the straight drawing).
-    #[allow(clippy::too_many_arguments)]
-    fn route_rel(
-        &self,
-        canvas: &mut AsciiCanvas,
-        blocked: &Blocked,
-        a: Rect,
-        b: Rect,
-        rel: &C4Rel,
-        chars: &LineChars,
-        corner: char,
-        label: &str,
-    ) -> bool {
-        let starts = router::perimeter(a.x, a.y, a.w, a.h, true);
-        let goals = router::perimeter(b.x, b.y, b.w, b.h, false);
-        let width = canvas.width() + 6;
-        let height = canvas.height() + 4;
-
-        let is_h_char = |c: char| matches!(c, '─' | '═' | '╌' | '-' | '=');
-        let is_v_char = |c: char| matches!(c, '│' | '║' | '┆' | '|' | '#');
-        let passable = |x: usize, y: usize, d: Dir| -> Pass {
-            if in_blocked(blocked, x, y) {
-                return Pass::Blocked;
-            }
-            let c = canvas.get_char(x, y);
-            if c == ' ' {
-                // A blank cell inside caption text may be crossed
-                // vertically but not drawn on (would split the text)
-                if !d.is_horizontal() && splits_text(canvas, x, y) {
-                    return Pass::Cross(8);
-                }
-                return Pass::Free;
-            }
-            if is_h_char(c) {
-                return if d.is_horizontal() {
-                    Pass::Blocked
-                } else {
-                    Pass::Cross(if c == '═' || c == '=' { 10 } else { 2 })
-                };
-            }
-            if is_v_char(c) {
-                return if d.is_horizontal() {
-                    Pass::Cross(if c == '║' || c == '#' { 10 } else { 2 })
-                } else {
-                    Pass::Blocked
-                };
-            }
-            // Caption/label text may be crossed vertically at a steep
-            // price; arrowheads and corners of other connectors are hard
-            // obstacles so edges never appear to merge.
-            if !d.is_horizontal() && (c.is_alphanumeric() || matches!(c, '[' | ']' | ',')) {
-                Pass::Cross(12)
-            } else {
-                Pass::Blocked
-            }
-        };
-
-        let Some(path) = router::route(width, height, &starts, &goals, &passable) else {
-            debug!(from = %rel.from, to = %rel.to, "no detour route found");
-            return false;
-        };
-
-        // Direction from an attach cell toward the box it touches
-        let toward = |cell: (usize, usize), r: Rect, fallback: Dir| {
-            if cell.1 + 1 == r.y {
-                Dir::Down
-            } else if cell.1 == r.bottom() {
-                Dir::Up
-            } else if cell.0 + 1 == r.x {
-                Dir::Right
-            } else if cell.0 == r.right() {
-                Dir::Left
-            } else {
-                fallback
-            }
-        };
-
-        let n = path.len();
-        for i in 0..n {
-            let (x, y) = path[i];
-            if canvas.get_char(x, y) != ' ' {
-                continue; // crossing existing art: leave it intact
-            }
-            let first_move = if n > 1 {
-                router::dir_between(path[0], path[1])
-            } else {
-                Dir::Down
-            };
-            let in_dir = if i == 0 {
-                // Pretend the line comes out of the source box so the
-                // first cell connects to it (corner when it turns away)
-                toward(path[0], a, first_move.opposite()).opposite()
-            } else {
-                router::dir_between(path[i - 1], path[i])
-            };
-            let out_dir = if i + 1 < n {
-                router::dir_between(path[i], path[i + 1])
-            } else {
-                in_dir
-            };
-            if !in_dir.is_horizontal() && splits_text(canvas, x, y) {
-                continue; // pass through caption text without drawing
-            }
-            let c = if i == n - 1 {
-                arrow_for(chars, in_dir)
-            } else if i == 0 && rel.bidirectional {
-                arrow_for(chars, toward(path[0], a, out_dir.opposite()))
-            } else if in_dir == out_dir {
-                if in_dir.is_horizontal() {
-                    chars.horizontal
-                } else {
-                    chars.vertical
-                }
-            } else {
-                corner
-            };
-            canvas.set_char(x, y, c);
-        }
-
-        self.place_label_along_path(canvas, blocked, &path, label);
-        true
-    }
-
-    /// Place a label near the middle of a routed path, sliding along the
-    /// path until a free spot is found.
-    fn place_label_along_path(
-        &self,
-        canvas: &mut AsciiCanvas,
-        blocked: &Blocked,
-        path: &[(usize, usize)],
-        label: &str,
-    ) {
-        if label.is_empty() || path.is_empty() {
-            return;
-        }
-        let n = path.len();
-        let anchors = [n / 2, n / 3, 2 * n / 3, n / 4, 3 * n / 4, 0, n - 1];
-        for idx in anchors {
-            let (x, y) = path[idx.min(n - 1)];
-            if self.try_place_label_near_point(canvas, blocked, x, y, label) {
-                return;
-            }
-        }
-        warn!(label = %label, "no room to place relationship label");
-    }
-
-    /// Straight vertical connector between a box above and a box below.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_vertical_rel(
-        &self,
-        canvas: &mut AsciiCanvas,
-        blocked: &Blocked,
-        x: usize,
-        top: Rect,
-        bottom: Rect,
-        down: bool,
-        rel: &C4Rel,
-        chars: &LineChars,
-        label: &str,
-    ) {
-        let y_start = top.bottom();
-        let y_end = bottom.y.saturating_sub(1);
-        for y in y_start..=y_end {
-            set_vline_if_free(canvas, blocked, x, y, chars.vertical);
-        }
-        if down {
-            place_arrow_on_column(canvas, chars, x, y_end, y_start, chars.arrow_down);
-            if rel.bidirectional {
-                place_arrow_on_column(canvas, chars, x, y_start, y_end, chars.arrow_up);
-            }
-        } else {
-            place_arrow_on_column(canvas, chars, x, y_start, y_end, chars.arrow_up);
-            if rel.bidirectional {
-                place_arrow_on_column(canvas, chars, x, y_end, y_start, chars.arrow_down);
-            }
-        }
-        self.place_label_near_vertical(canvas, blocked, x, y_start, y_end, label);
-    }
-
-    /// Straight horizontal connector between two boxes side by side.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_horizontal_rel(
-        &self,
-        canvas: &mut AsciiCanvas,
-        blocked: &Blocked,
-        y: usize,
-        a: Rect,
-        b: Rect,
-        rel: &C4Rel,
-        chars: &LineChars,
-        label: &str,
-    ) {
-        let (left, right, rightward) = if a.right() <= b.x {
-            (a, b, true)
-        } else {
-            (b, a, false)
-        };
-        let x_start = left.right();
-        let x_end = right.x.saturating_sub(1);
-        for x in x_start..=x_end {
-            set_if_free(canvas, blocked, x, y, chars.horizontal);
-        }
-        if rightward {
-            place_arrow_on_row(canvas, chars, y, x_end, x_start, chars.arrow_right);
-            if rel.bidirectional {
-                place_arrow_on_row(canvas, chars, y, x_start, x_end, chars.arrow_left);
-            }
-        } else {
-            place_arrow_on_row(canvas, chars, y, x_start, x_end, chars.arrow_left);
-            if rel.bidirectional {
-                place_arrow_on_row(canvas, chars, y, x_end, x_start, chars.arrow_right);
-            }
-        }
-        let mid_x = (x_start + x_end) / 2;
-        self.place_label_near_point(canvas, blocked, mid_x, y, label);
-    }
-
-    /// L-shaped connector: vertical out of `a`, then horizontal into the
-    /// side of `b`.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_l_rel(
-        &self,
-        canvas: &mut AsciiCanvas,
-        blocked: &Blocked,
-        a: Rect,
-        b: Rect,
-        rel: &C4Rel,
-        chars: &LineChars,
-        corner: char,
-        label: &str,
-    ) {
-        let x = a.cx();
-        let y = b.cy();
-        let below = b.cy() > a.cy();
-        let (y_start, y_exit) = if below {
-            (a.bottom(), y)
-        } else {
-            (y, a.y.saturating_sub(1))
-        };
-        for yy in y_start.min(y_exit)..=y_start.max(y_exit) {
-            if yy != y {
-                set_vline_if_free(canvas, blocked, x, yy, chars.vertical);
-            }
-        }
-        set_if_free(canvas, blocked, x, y, corner);
-
-        let rightward = b.cx() > a.cx();
-        let (x_from, x_to) = if rightward {
-            (x + 1, b.x.saturating_sub(1))
-        } else {
-            (b.right(), x.saturating_sub(1))
-        };
-        for xx in x_from..=x_to.max(x_from) {
-            if xx != x {
-                set_if_free(canvas, blocked, xx, y, chars.horizontal);
-            }
-        }
-        if rightward {
-            place_arrow_on_row(canvas, chars, y, x_to, x_from, chars.arrow_right);
-        } else {
-            place_arrow_on_row(canvas, chars, y, x_from, x_to, chars.arrow_left);
-        }
-        if rel.bidirectional {
-            let (back_y, limit_y, back_arrow) = if below {
-                (a.bottom(), y, chars.arrow_up)
-            } else {
-                (a.y.saturating_sub(1), y, chars.arrow_down)
-            };
-            place_arrow_on_column(canvas, chars, x, back_y, limit_y, back_arrow);
-        }
-        self.place_label_near_point(canvas, blocked, x, y, label);
-    }
-
-    /// Try to place a label beside a vertical segment without covering
-    /// existing artwork; falls back to overwriting near the middle.
-    fn place_label_near_vertical(
-        &self,
-        canvas: &mut AsciiCanvas,
-        blocked: &Blocked,
-        x: usize,
-        y_start: usize,
-        y_end: usize,
-        label: &str,
-    ) {
-        if label.is_empty() {
-            return;
-        }
-        let len = text_cells(label);
-        let mid = (y_start + y_end) / 2;
-        for dy in offsets(y_end.saturating_sub(y_start) + 1) {
-            let y = mid as i64 + dy;
-            if y < y_start as i64 || y > y_end as i64 {
-                continue;
-            }
-            let y = y as usize;
-            // Prefer right of the line, sliding outward (a long slide can
-            // escape enclosing frames); then left.
-            for slide in 0..40 {
-                let cx = x + 2 + slide;
-                if region_is_free(canvas, blocked, cx, y, len) {
-                    canvas.draw_text(cx, y, label);
-                    return;
-                }
-                if x >= len + 2 + slide {
-                    let cx = x - len - 2 - slide;
-                    if region_is_free(canvas, blocked, cx, y, len) {
-                        canvas.draw_text(cx, y, label);
-                        return;
-                    }
-                }
-            }
-        }
-        // Last resort: the gap row next to the line start, only over blank
-        // cells; better an omitted label than corrupted artwork.
-        if (0..len).all(|i| {
-            canvas.get_char(x + 2 + i, y_start) == ' ' && !in_blocked(blocked, x + 2 + i, y_start)
-        }) {
-            canvas.draw_text(x + 2, y_start, label);
-        } else {
-            warn!(label = %label, "no room to place relationship label");
-        }
-    }
-
-    /// Try to place a label above/below a point; false when no free spot
-    /// was found.
-    fn try_place_label_near_point(
-        &self,
-        canvas: &mut AsciiCanvas,
-        blocked: &Blocked,
-        x: usize,
-        y: usize,
-        label: &str,
-    ) -> bool {
-        let len = text_cells(label);
-        let start_x = x.saturating_sub(len / 2);
-        // Ring search around the point: nearby rows first, sliding the label
-        // horizontally to find a fully free strip.
-        for dy in offsets(8).into_iter().skip(1) {
-            let cy = y as i64 + dy;
-            if cy < 0 {
-                continue;
-            }
-            let cy = cy as usize;
-            for slide in 0..12i64 {
-                for sx in [start_x as i64 + slide, start_x as i64 - slide] {
-                    if sx < 0 {
-                        continue;
-                    }
-                    if region_is_free(canvas, blocked, sx as usize, cy, len) {
-                        canvas.draw_text(sx as usize, cy, label);
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    /// Try to place a label above/below a point; warns when there is no
-    /// room anywhere nearby.
-    fn place_label_near_point(
-        &self,
-        canvas: &mut AsciiCanvas,
-        blocked: &Blocked,
-        x: usize,
-        y: usize,
-        label: &str,
-    ) {
-        if label.is_empty() {
-            return;
-        }
-        if !self.try_place_label_near_point(canvas, blocked, x, y, label) {
-            warn!(label = %label, "no room to place relationship label");
-        }
-    }
-}
-
-/// Arrow glyph pointing in a travel direction
-fn arrow_for(chars: &LineChars, d: Dir) -> char {
-    match d {
-        Dir::Up => chars.arrow_up,
-        Dir::Down => chars.arrow_down,
-        Dir::Left => chars.arrow_left,
-        Dir::Right => chars.arrow_right,
     }
 }
 
@@ -645,315 +309,27 @@ fn element_block(el: &C4Element, chars: &BoxChars) -> Block {
     block
 }
 
-/// Center-out offset sequence: 0, 1, -1, 2, -2, ...
-fn offsets(span: usize) -> Vec<i64> {
-    let mut out = vec![0];
-    for d in 1..=(span as i64) {
-        out.push(d);
-        out.push(-d);
-    }
-    out
-}
-
-/// Collect element and boundary aliases from the item tree.
-fn collect_aliases(items: &[C4Item], elements: &mut Vec<String>, boundaries: &mut Vec<String>) {
+/// Collect the element aliases, and the aliases and caption widths of the
+/// boundaries, from the item tree
+fn collect(items: &[C4Item], elements: &mut Vec<String>, boundaries: &mut Vec<(String, usize)>) {
     for item in items {
         match item {
             C4Item::Element(el) => elements.push(el.alias.clone()),
             C4Item::Boundary(b) => {
                 if !b.alias.is_empty() {
-                    boundaries.push(b.alias.clone());
+                    boundaries.push((b.alias.clone(), text_cells(&b.caption())));
                 }
-                collect_aliases(&b.children, elements, boundaries);
+                collect(&b.children, elements, boundaries);
             }
         }
     }
-}
-
-/// The cells that a connector must not enter
-struct Blocked<'a> {
-    elements: &'a RectMask,
-    boundaries: Vec<Rect>,
-}
-
-fn in_blocked(blocked: &Blocked, x: usize, y: usize) -> bool {
-    blocked.elements.contains(x, y) || blocked.boundaries.iter().any(|r| r.contains_point(x, y))
-}
-
-/// Draw `c` only on cells that are blank and outside all blocked regions,
-/// so connectors pass "behind" boxes instead of through them.
-fn set_if_free(canvas: &mut AsciiCanvas, blocked: &Blocked, x: usize, y: usize, c: char) {
-    if canvas.get_char(x, y) == ' ' && !in_blocked(blocked, x, y) {
-        canvas.set_char(x, y, c);
-    }
-}
-
-/// True if the cell sits between word characters (e.g. inside a boundary
-/// caption) where drawing a line char would split text.
-fn splits_text(canvas: &AsciiCanvas, x: usize, y: usize) -> bool {
-    let left = canvas.get_char(x.saturating_sub(1), y);
-    let right = canvas.get_char(x + 1, y);
-    left.is_alphanumeric() || right.is_alphanumeric()
-}
-
-/// [`set_if_free`] for vertical line chars: additionally refuses to draw in
-/// the middle of caption text it is crossing.
-fn set_vline_if_free(canvas: &mut AsciiCanvas, blocked: &Blocked, x: usize, y: usize, c: char) {
-    if canvas.get_char(x, y) == ' ' && !in_blocked(blocked, x, y) && !splits_text(canvas, x, y) {
-        canvas.set_char(x, y, c);
-    }
-}
-
-/// Place a vertical arrowhead at `y` if the cell is ours (line char or
-/// blank); otherwise back off toward `limit_y` to the nearest such cell.
-/// Overwrites `y` as a last resort so the arrow is never lost.
-fn place_arrow_on_column(
-    canvas: &mut AsciiCanvas,
-    chars: &LineChars,
-    x: usize,
-    y: usize,
-    limit_y: usize,
-    arrow: char,
-) {
-    let range: Vec<usize> = if y <= limit_y {
-        (y..=limit_y).collect()
-    } else {
-        (limit_y..=y).rev().collect()
-    };
-    for yy in range {
-        let c = canvas.get_char(x, yy);
-        if (c == ' ' && !splits_text(canvas, x, yy)) || c == chars.vertical {
-            canvas.set_char(x, yy, arrow);
-            return;
-        }
-    }
-    canvas.set_char(x, y, arrow);
-}
-
-/// Horizontal counterpart of [`place_arrow_on_column`].
-fn place_arrow_on_row(
-    canvas: &mut AsciiCanvas,
-    chars: &LineChars,
-    y: usize,
-    x: usize,
-    limit_x: usize,
-    arrow: char,
-) {
-    let range: Vec<usize> = if x <= limit_x {
-        (x..=limit_x).collect()
-    } else {
-        (limit_x..=x).rev().collect()
-    };
-    for xx in range {
-        let c = canvas.get_char(xx, y);
-        if c == ' ' || c == chars.horizontal {
-            canvas.set_char(xx, y, arrow);
-            return;
-        }
-    }
-    canvas.set_char(x, y, arrow);
-}
-
-/// Like [`pick_free_column`], but only returns columns whose whole span
-/// stays outside every blocked box; `None` when the straight connector
-/// would inevitably pass through a box and must be routed instead.
-fn pick_clear_column(
-    canvas: &AsciiCanvas,
-    blocked: &Blocked,
-    chars: &LineChars,
-    x_lo: usize,
-    x_hi: usize,
-    y_start: usize,
-    y_end: usize,
-) -> Option<usize> {
-    let mid = (x_lo + x_hi) / 2;
-    let conflict = |x: usize, y: usize| {
-        let c = canvas.get_char(x, y);
-        !in_blocked(blocked, x, y)
-            && (c == chars.vertical
-                || c == chars.arrow_up
-                || c == chars.arrow_down
-                || c == chars.horizontal)
-    };
-    let clear = |x: usize| (y_start..=y_end.max(y_start)).all(|y| !in_blocked(blocked, x, y));
-    let mut first_clear = None;
-    for dx in offsets(x_hi.saturating_sub(x_lo)) {
-        let x = mid as i64 + dx;
-        if x < x_lo as i64 || x > x_hi as i64 {
-            continue;
-        }
-        let x = x as usize;
-        if !clear(x) {
-            continue;
-        }
-        if first_clear.is_none() {
-            first_clear = Some(x);
-        }
-        let ok = (y_start..=y_end.max(y_start))
-            .all(|y| !conflict(x, y) && !conflict(x + 1, y) && !conflict(x.saturating_sub(1), y));
-        if ok {
-            return Some(x);
-        }
-    }
-    first_clear
-}
-
-/// Row counterpart of [`pick_clear_column`] for horizontal connectors.
-fn pick_clear_row(
-    canvas: &AsciiCanvas,
-    blocked: &Blocked,
-    chars: &LineChars,
-    y_lo: usize,
-    y_hi: usize,
-    a: Rect,
-    b: Rect,
-) -> Option<usize> {
-    let (left, right) = if a.right() <= b.x { (a, b) } else { (b, a) };
-    let x_start = left.right();
-    let x_end = right.x.saturating_sub(1);
-    let mid = (y_lo + y_hi) / 2;
-    let conflict = |x: usize, y: usize| {
-        let c = canvas.get_char(x, y);
-        !in_blocked(blocked, x, y)
-            && (c == chars.horizontal
-                || c == chars.arrow_left
-                || c == chars.arrow_right
-                || c == chars.vertical)
-    };
-    let clear = |y: usize| (x_start..=x_end.max(x_start)).all(|x| !in_blocked(blocked, x, y));
-    let mut first_clear = None;
-    for dy in offsets(y_hi.saturating_sub(y_lo)) {
-        let y = mid as i64 + dy;
-        if y < y_lo as i64 || y > y_hi as i64 {
-            continue;
-        }
-        let y = y as usize;
-        if !clear(y) {
-            continue;
-        }
-        if first_clear.is_none() {
-            first_clear = Some(y);
-        }
-        let ok = (x_start..=x_end.max(x_start))
-            .all(|x| !conflict(x, y) && !conflict(x, y + 1) && !conflict(x, y.saturating_sub(1)));
-        if ok {
-            return Some(y);
-        }
-    }
-    first_clear
-}
-
-/// True when the L-shaped connector between `a` and `b` stays outside all
-/// blocked boxes.
-fn l_rel_is_clear(blocked: &Blocked, a: Rect, b: Rect) -> bool {
-    let x = a.cx();
-    let y = b.cy();
-    let below = b.cy() > a.cy();
-    let (y_start, y_exit) = if below {
-        (a.bottom(), y)
-    } else {
-        (y, a.y.saturating_sub(1))
-    };
-    let v_ok = (y_start.min(y_exit)..=y_start.max(y_exit)).all(|yy| !in_blocked(blocked, x, yy));
-    let rightward = b.cx() > a.cx();
-    let (x_from, x_to) = if rightward {
-        (x + 1, b.x.saturating_sub(1))
-    } else {
-        (b.right(), x.saturating_sub(1))
-    };
-    let h_ok = (x_from..=x_to.max(x_from)).all(|xx| !in_blocked(blocked, xx, y));
-    v_ok && h_ok
-}
-
-/// Choose a column for a vertical connector within `[x_lo, x_hi]`,
-/// preferring (center-out) columns not already used by another connector.
-fn pick_free_column(
-    canvas: &AsciiCanvas,
-    blocked: &Blocked,
-    chars: &LineChars,
-    x_lo: usize,
-    x_hi: usize,
-    y_start: usize,
-    y_end: usize,
-) -> usize {
-    let mid = (x_lo + x_hi) / 2;
-    // Cells inside blocked regions are skipped when drawing, so only
-    // connector chars outside blocked regions count as conflicts.
-    let conflict = |x: usize, y: usize| {
-        let c = canvas.get_char(x, y);
-        !in_blocked(blocked, x, y)
-            && (c == chars.vertical
-                || c == chars.arrow_up
-                || c == chars.arrow_down
-                || c == chars.horizontal)
-    };
-    for dx in offsets(x_hi.saturating_sub(x_lo)) {
-        let x = mid as i64 + dx;
-        if x < x_lo as i64 || x > x_hi as i64 {
-            continue;
-        }
-        let x = x as usize;
-        // Also check neighbor columns so parallel connectors keep a gap.
-        let ok = (y_start..=y_end.max(y_start))
-            .all(|y| !conflict(x, y) && !conflict(x + 1, y) && !conflict(x.saturating_sub(1), y));
-        if ok {
-            return x;
-        }
-    }
-    mid
-}
-
-/// Row counterpart of [`pick_free_column`] for horizontal connectors.
-fn pick_free_row(
-    canvas: &AsciiCanvas,
-    blocked: &Blocked,
-    chars: &LineChars,
-    y_lo: usize,
-    y_hi: usize,
-    a: Rect,
-    b: Rect,
-) -> usize {
-    let (left, right) = if a.right() <= b.x { (a, b) } else { (b, a) };
-    let x_start = left.right();
-    let x_end = right.x.saturating_sub(1);
-    let mid = (y_lo + y_hi) / 2;
-    let conflict = |x: usize, y: usize| {
-        let c = canvas.get_char(x, y);
-        !in_blocked(blocked, x, y)
-            && (c == chars.horizontal
-                || c == chars.arrow_left
-                || c == chars.arrow_right
-                || c == chars.vertical)
-    };
-    for dy in offsets(y_hi.saturating_sub(y_lo)) {
-        let y = mid as i64 + dy;
-        if y < y_lo as i64 || y > y_hi as i64 {
-            continue;
-        }
-        let y = y as usize;
-        let ok = (x_start..=x_end.max(x_start))
-            .all(|x| !conflict(x, y) && !conflict(x, y + 1) && !conflict(x, y.saturating_sub(1)));
-        if ok {
-            return y;
-        }
-    }
-    mid
-}
-
-/// True if the label region (with one cell of margin each side) is blank
-/// and outside all blocked regions.
-fn region_is_free(canvas: &AsciiCanvas, blocked: &Blocked, x: usize, y: usize, len: usize) -> bool {
-    (0..len + 2).all(|i| {
-        let cx = (x + i).saturating_sub(1);
-        canvas.get_char(cx, y) == ' ' && !in_blocked(blocked, cx, y)
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::core::CharacterSet;
-    use crate::plugins::c4::database::{ElementClass, ElementVariant};
+    use crate::plugins::c4::database::{C4Rel, ElementClass, ElementVariant};
 
     fn person(alias: &str, label: &str, descr: Option<&str>) -> C4Element {
         C4Element {

@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- C4 diagrams keep their row flow, and the graph core routes the
+  relationships between the boxes. Lines do not overlap, and a label does
+  not cover another label or a line. The gaps between the boxes are wide
+  enough for the longest relationship label, so most drawings are wider.
+  Layout failures give diagnostics of the kind `Layout`.
 - Class diagrams use the graph core for the layout. The classes stand in
   ranks in the direction of the diagram (top to bottom by default), not
   in a grid of three. Namespaces are frames around their classes. A note

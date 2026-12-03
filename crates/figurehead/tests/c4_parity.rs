@@ -437,7 +437,7 @@ fn rel_routes_around_blocking_boundary() {
     let out = render(input);
     assert!(out.contains("talks"), "label kept:\n{}", out);
     assert!(
-        out.contains('▼') || out.contains('◀'),
+        out.contains('▼') || out.contains('◀') || out.contains('▶'),
         "arrow into Zed kept:\n{}",
         out
     );
@@ -447,16 +447,17 @@ fn rel_routes_around_blocking_boundary() {
     let bot = lines.iter().position(|l| l.contains('╚')).unwrap();
     // The connector must bypass the boundary, visible beside the frame on
     // every row the frame occupies -- not vanish behind it.
+    // The line can pass at the left or at the right of the frame.
     for (row, line) in lines.iter().enumerate().take(bot + 1).skip(top) {
-        let last_frame = line
+        let frame: Vec<usize> = line
             .char_indices()
-            .filter(|(_, c)| matches!(c, '║' | '╗' | '╝'))
+            .filter(|(_, c)| matches!(c, '║' | '╗' | '╝' | '╔' | '╚'))
             .map(|(i, _)| i)
-            .max()
-            .unwrap_or(0);
-        let tail = &line[last_frame..];
+            .collect();
+        let (first, last) = (frame[0], frame[frame.len() - 1]);
+        let (head, tail) = (&line[..first], &line[last..]);
         assert!(
-            tail.contains('│'),
+            head.contains('│') || tail.contains('│'),
             "bypass line missing beside boundary frame on row {}: {:?}\n{}",
             row,
             line,

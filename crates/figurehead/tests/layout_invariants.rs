@@ -312,7 +312,6 @@ fn class_sample_labels() {
 
 // A correct drawing can put the technology on its own row, so it is a separate label.
 #[test]
-#[ignore = "known layout defect: line characters replace the space in Sends e-mails"]
 fn c4_sample_labels() {
     let d = draw(C4);
     d.check_labels(&["Uses", "Reads and writes", "[XML/HTTPS]"]);
