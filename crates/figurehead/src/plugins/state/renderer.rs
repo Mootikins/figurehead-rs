@@ -138,6 +138,13 @@ impl StateRenderer {
                     canvas.draw_frame(b.rect, &chars);
                     canvas.draw_text(b.title.x + 1, b.rect.y + 1, title);
                     canvas.draw_divider(b.rect, b.rect.y + 2, &chars);
+                    // The dashed dividers between concurrent regions
+                    let dash = if self.is_unicode() { '┆' } else { ':' };
+                    for &x in &b.dividers {
+                        for y in b.rect.y + 3..b.rect.bottom() - 1 {
+                            canvas.set_char(x, y, dash);
+                        }
+                    }
                 }
                 for (r, shape) in out.nodes.iter().zip(&placed.shapes) {
                     self.draw_shape(&mut canvas, *r, shape);
@@ -456,7 +463,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "plan item B15: concurrent regions side by side, with a divider"]
     fn test_render_concurrent_regions_side_by_side() {
         let mut db = StateDatabase::new();
         db.add_transition(EdgeData::new("[*]", "Active")).unwrap();
@@ -488,7 +494,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "plan item B15: concurrent regions side by side, with a divider"]
     fn test_render_concurrent_regions_ascii() {
         let mut db = StateDatabase::new();
         db.add_transition(EdgeData::new("[*]", "Active")).unwrap();

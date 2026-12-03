@@ -35,7 +35,7 @@ use super::notes::{foot, Foot, NoteList};
 use super::order::order_units;
 use super::rank::{rank_units, Ranked};
 use super::tree::Tree;
-use super::{Direction, End, Graph, GroupBox, GroupId, NodeId, Rect, Side, Sides, Size};
+use super::{Direction, End, Graph, GroupBox, GroupFlow, GroupId, NodeId, Rect, Side, Sides, Size};
 
 /// The result of the placement stage
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -645,8 +645,8 @@ pub(crate) fn place_with(
                 dividers: Vec::new(),
             }
         })
-        .collect();
-    let lanes = ranked
+        .collect::<Vec<GroupBox>>();
+    let lanes: Vec<Vec<Rect>> = ranked
         .lanes
         .iter()
         .map(|units| {
@@ -656,6 +656,43 @@ pub(crate) fn place_with(
                 .collect()
         })
         .collect();
+    let nodes: Vec<Rect> = rects.nodes.into_iter().map(turn).collect();
+    let mut groups = groups;
+    // A Row group: a divider column in the middle of the gap between two
+    // child groups side by side, if no box, group or lane of the group is
+    // in that column. In LR and RL the children stand in one column, and a
+    // column divider would cross them: no dividers there.
+    // shortcut: no divider rows for LR and RL; add them when a diagram
+    // needs regions in a horizontal composite.
+    if !frame.across {
+        for g in 0..groups.len() {
+            if graph.groups[g].flow != GroupFlow::Row {
+                continue;
+            }
+            let r = groups[g].rect;
+            let mut children: Vec<Rect> = (0..groups.len())
+                .filter(|&h| graph.groups[h].parent == Some(GroupId(g)))
+                .map(|h| groups[h].rect)
+                .collect();
+            children.sort_by_key(|r| r.x);
+            let inside = |b: &Rect| {
+                b.x > r.x && b.y > r.y && b.right() < r.right() && b.bottom() < r.bottom()
+            };
+            let blocks: Vec<Rect> = nodes
+                .iter()
+                .chain(groups.iter().map(|b| &b.rect))
+                .chain(lanes.iter().flatten())
+                .copied()
+                .filter(inside)
+                .collect();
+            groups[g].dividers = children
+                .windows(2)
+                .filter(|w| w[1].x > w[0].right())
+                .map(|w| w[0].right() + (w[1].x - w[0].right()) / 2)
+                .filter(|&d| !blocks.iter().any(|b| b.x <= d && d < b.right()))
+                .collect();
+        }
+    }
     let size = frame.size(total);
     debug!(
         width = size.w,
@@ -687,7 +724,7 @@ pub(crate) fn place_with(
     };
     Placement {
         size,
-        nodes: rects.nodes.into_iter().map(turn).collect(),
+        nodes,
         groups,
         reversed: ranked.reversed,
         lanes,
@@ -826,6 +863,43 @@ mod tests {
             &placed.nodes[0],
             &placed.nodes[1]
         ));
+    }
+
+    /// Plan item B15: a Row group puts its child groups side by side, with
+    /// a divider column in the gap between two of them.
+    #[test]
+    fn a_row_group_has_a_divider_between_its_children() {
+        use super::super::{Group, GroupFlow};
+        let g = graph(
+            Direction::TopDown,
+            vec![
+                node(5, 3, Some(1)),
+                node(7, 3, Some(2)),
+                node(5, 3, Some(3)),
+            ],
+            vec![
+                Group {
+                    flow: GroupFlow::Row,
+                    ..group(None, Size::new(3, 1))
+                },
+                group(Some(0), Size::default()),
+                group(Some(0), Size::default()),
+                group(Some(0), Size::default()),
+            ],
+            vec![],
+        );
+        let placed = place(&g);
+        assert_eq!(violations(&g, &placed), []);
+        let row = &placed.groups[0];
+        let children = [1, 2, 3].map(|k| placed.groups[k].rect);
+        // Side by side, in one band
+        assert!(children
+            .windows(2)
+            .all(|w| w[0].right() < w[1].x && w[0].y == w[1].y));
+        assert_eq!(row.dividers.len(), 2, "{row:?}");
+        for (d, w) in row.dividers.iter().zip(children.windows(2)) {
+            assert!(w[0].right() <= *d && *d < w[1].x, "{d} {children:?}");
+        }
     }
 
     #[test]

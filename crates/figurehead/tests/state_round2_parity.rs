@@ -242,7 +242,6 @@ fn doc_concurrency_example_parses_into_three_regions() {
 }
 
 #[test]
-#[ignore = "plan item B15: concurrent regions side by side, with a divider"]
 fn doc_concurrency_example_renders_regions_with_dividers() {
     let output = render(CONCURRENCY_DOC_EXAMPLE);
     for state in [
@@ -269,7 +268,6 @@ fn doc_concurrency_example_renders_regions_with_dividers() {
 }
 
 #[test]
-#[ignore = "plan item B15: concurrent regions side by side, with a divider"]
 fn concurrency_ascii_mode_pure_ascii() {
     let output = render_ascii(CONCURRENCY_DOC_EXAMPLE);
     assert!(

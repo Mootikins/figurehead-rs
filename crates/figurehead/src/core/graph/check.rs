@@ -219,10 +219,11 @@ fn interior(r: &Rect) -> Rect {
 
 /// The cells of each divider column of a group, inside its border
 fn dividers(b: &GroupBox) -> impl Iterator<Item = Rect> + '_ {
+    // From below the title rows to the bottom border
     let inside = interior(&b.rect);
-    b.dividers
-        .iter()
-        .map(move |&x| Rect::new(x, inside.y, 1, inside.h))
+    let top = b.rect.y + b.title.h.max(1);
+    let h = inside.bottom().saturating_sub(top);
+    b.dividers.iter().map(move |&x| Rect::new(x, top, 1, h))
 }
 
 fn has_size(r: &Rect, size: Size) -> bool {

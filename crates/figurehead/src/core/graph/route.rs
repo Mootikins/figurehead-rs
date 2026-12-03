@@ -770,11 +770,13 @@ impl Statics {
                 blocks.push(Rect::new(x, y, 1, 1));
             }
             let inner_rows = (r.y + 1, r.bottom().saturating_sub(1));
-            for x in [r.x, r.right() - 1]
-                .into_iter()
-                .chain(b.dividers.iter().copied())
-            {
+            for x in [r.x, r.right() - 1] {
                 columns.push((x, inner_rows.0, inner_rows.1));
+            }
+            // A divider starts below the title rows (see `check::dividers`).
+            let below_title = r.y + b.title.h.max(1);
+            for &x in &b.dividers {
+                columns.push((x, below_title, inner_rows.1));
             }
             for y in [r.y, r.bottom() - 1] {
                 rows.push((y, r.x + 1, r.right().saturating_sub(1)));
