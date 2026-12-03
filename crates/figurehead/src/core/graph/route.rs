@@ -2253,6 +2253,37 @@ mod tests {
         assert_eq!(outside, []);
     }
 
+    /// Review of the B12 fixes, item 1 (b12-foot.mmd): the group grows by
+    /// the size of a label without room, so each loop gets a route, and
+    /// at most 6 of the 12 labels are footnotes, as before R8.
+    #[test]
+    fn a_group_grows_for_the_labels_of_its_loops() {
+        let mut list = Vec::new();
+        for v in 0..2 {
+            for _ in 0..6 {
+                let mut e = edge(n(v), n(v));
+                e.labels.middle = Some(Size::new(22, 1));
+                list.push(e);
+            }
+        }
+        list.push(edge(n(0), n(1)));
+        let g = graph(
+            Direction::LeftRight,
+            vec![node(7, 5, Some(0)), node(7, 5, Some(1))],
+            vec![group(None, Size::new(4, 1)), group(None, Size::new(4, 1))],
+            list,
+        );
+        let out = layout(&g);
+        let paths = out
+            .violations
+            .iter()
+            .filter(|v| v.rule == super::super::Rule::Path)
+            .count();
+        let notes = out.fallbacks.iter().filter(|f| f.note.is_some()).count();
+        assert_eq!(paths, 0, "{:?}", out.violations);
+        assert!(notes <= 6, "{notes} footnotes");
+    }
+
     /// Four edges from one node with one style share a trunk, unless they
     /// are alone
     #[test]

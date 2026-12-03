@@ -176,7 +176,7 @@ pub(super) fn growth(
             beside(&edges[u.edge], across + 2);
         }
         if again {
-            pad(u.edge, 2);
+            pad(u.edge, along.max(across) + 2);
         }
         if again && older.1.iter().any(|b| b.same(u)) {
             everywhere = everywhere.max(across + 2);
