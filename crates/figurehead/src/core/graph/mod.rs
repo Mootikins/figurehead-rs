@@ -679,7 +679,10 @@ impl Best {
         // The fallback routes of the best round get a route that enters no
         // box. Then the labels find their places again.
         let mut routes = self.routes;
-        let (labels, unplaced) = if routes.iter().flatten().any(|r| r.fallback) {
+        // A spent work budget stops each search at once: then the routes
+        // do not change, and the labels keep their places.
+        let (labels, unplaced) = if routes.iter().flatten().any(|r| r.fallback) && !router::spent()
+        {
             let occupied = route::route_fallbacks(&self.boxes, edges, &mut routes);
             place_labels(edges, &routes, &occupied, self.boxes.size)
         } else {
