@@ -164,6 +164,24 @@ impl Sides<Span> {
             left: down,
         }
     }
+
+    /// As `inside_corners`, but a side of 6 cells or more keeps its ports
+    /// one cell away from the corners, so that a junction does not touch
+    /// a corner (`++` in ASCII)
+    pub fn off_corners(size: Size) -> Self {
+        let mut ports = Self::inside_corners(size);
+        let inner = |len: usize| Span {
+            start: 2,
+            end: len - 2,
+        };
+        if size.w >= 6 {
+            (ports.top, ports.bottom) = (inner(size.w), inner(size.w));
+        }
+        if size.h >= 6 {
+            (ports.left, ports.right) = (inner(size.h), inner(size.h));
+        }
+        ports
+    }
 }
 
 /// The gaps of a layout, in cells
@@ -821,4 +839,20 @@ pub(crate) fn hidden_labels(graph: &Graph, layout: &Layout) -> usize {
         }
     }
     hidden
+}
+
+/// In a debug build, panic if the layout breaks a rule that it does not
+/// report, or hides a label. A plugin calls it after `layout`.
+pub(crate) fn debug_assert_sound(graph: &Graph, layout: &Layout) {
+    if cfg!(debug_assertions) {
+        let failed: Vec<Item> = layout.violations.iter().map(|v| v.item).collect();
+        let unreported = check(graph, layout)
+            .into_iter()
+            .find(|v| !failed.contains(&v.item) && !v.other.is_some_and(|o| failed.contains(&o)));
+        assert!(
+            unreported.is_none(),
+            "a broken rule without a violation: {unreported:?}"
+        );
+        assert_eq!(hidden_labels(graph, layout), 0, "a hidden label");
+    }
 }

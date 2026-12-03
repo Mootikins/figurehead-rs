@@ -126,22 +126,9 @@ fn text_size(text: &str) -> Size {
 
 /// The ports of a box: the sides that face the next and the previous rank.
 /// A line from a side across the ranks makes a long run beside the box.
-///
-/// A port stays one cell away from a corner if the side has room (6 cells
-/// or more), so that the junction does not touch the corner (`++` in
-/// ASCII).
+/// The ports stay one cell away from the corners (`Sides::off_corners`).
 fn ports(size: Size, direction: ErDirection) -> Sides<Span> {
-    let mut ports = Sides::inside_corners(size);
-    let inner = |len: usize| Span {
-        start: 2,
-        end: len - 2,
-    };
-    if size.w >= 6 {
-        (ports.top, ports.bottom) = (inner(size.w), inner(size.w));
-    }
-    if size.h >= 6 {
-        (ports.left, ports.right) = (inner(size.h), inner(size.h));
-    }
+    let mut ports = Sides::off_corners(size);
     let none = Span { start: 0, end: 0 };
     match direction {
         ErDirection::TB | ErDirection::BT => (ports.left, ports.right) = (none, none),
@@ -221,11 +208,7 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
     if widen(&mut graph, &out, db.direction()) {
         out = graph::layout(&graph);
     }
-    debug_assert!(
-        reports_each_broken_rule(&graph, &out),
-        "a broken layout rule without a violation"
-    );
-    debug_assert_eq!(graph::hidden_labels(&graph, &out), 0, "a hidden label");
+    graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,
         height = out.size.h,
@@ -370,14 +353,6 @@ fn problem(
         rule => format!("the layout breaks the rule {rule:?}"),
     };
     (part, reason)
-}
-
-/// True if the layout reports each rule that it breaks
-fn reports_each_broken_rule(graph: &Graph, out: &graph::Layout) -> bool {
-    let failed: Vec<Item> = out.violations.iter().map(|v| v.item).collect();
-    graph::check(graph, out)
-        .iter()
-        .all(|v| failed.contains(&v.item) || v.other.is_some_and(|o| failed.contains(&o)))
 }
 
 #[cfg(test)]
