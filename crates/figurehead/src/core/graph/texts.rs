@@ -133,3 +133,63 @@ pub(crate) fn problems(
         });
     labels.chain(others).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Fallback, Route, Side, Size};
+    use super::*;
+    use crate::core::Rect;
+
+    /// One edge with a middle label that is footnote `[1]`, and a start
+    /// label with room
+    #[test]
+    fn a_footnote_label_is_a_marker_and_a_list_line() {
+        let route = Route {
+            cells: vec![(0, 0), (0, 1), (0, 2)],
+            labels: EdgeLabels {
+                start: Some(Rect::new(1, 0, 3, 1)),
+                middle: Some(Rect::new(1, 1, 3, 1)),
+                end: None,
+            },
+            reversed: false,
+            fallback: false,
+            toward: (Side::Top, Side::Bottom),
+        };
+        let layout = Layout {
+            size: Size::new(4, 3),
+            nodes: Vec::new(),
+            groups: Vec::new(),
+            edges: vec![Some(route)],
+            violations: Vec::new(),
+            fallbacks: vec![Fallback {
+                edge: EdgeId(0),
+                place: Place::Middle,
+                note: Some(1),
+            }],
+        };
+        let texts = [EdgeLabels {
+            start: Some("1".to_string()),
+            middle: Some("owns".to_string()),
+            end: None,
+        }];
+        let placed = label_texts(&layout, &texts, 1);
+        assert_eq!(
+            placed.texts[0],
+            [("1".to_string(), 2, 0), ("[1]".to_string(), 1, 1)]
+        );
+        assert_eq!(placed.footnotes, ["[1] owns"]);
+        assert_eq!(placed.problems[0].note, Some(1));
+        let named = problems(&layout, &placed, |_| "A to B".to_string());
+        assert_eq!(
+            named,
+            [(
+                "A to B".to_string(),
+                "the label 'owns' has no room, so it is footnote [1] below the drawing".to_string()
+            )]
+        );
+        assert_eq!(
+            with_footnotes("x".to_string(), &placed.footnotes),
+            "x\n[1] owns"
+        );
+    }
+}

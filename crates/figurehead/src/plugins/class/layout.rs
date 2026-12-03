@@ -303,8 +303,23 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
                 .any(|n| n.for_class.as_deref() == Some(c.name.as_str()))
         })
         .collect();
+    // A class with a self relationship also has ports on its other
+    // sides: a self loop has no other rank.
+    let looped: Vec<bool> = classes
+        .iter()
+        .map(|c| {
+            database
+                .relationships()
+                .iter()
+                .any(|r| r.from == c.name && r.to == c.name)
+        })
+        .collect();
     let class_ports = |v: usize, size: Size| {
-        let mut ports = Sides::rank_sides(size, direction);
+        let mut ports = if looped[v] {
+            Sides::off_corners(size)
+        } else {
+            Sides::rank_sides(size, direction)
+        };
         let side = side_span(&classes[v], size.h);
         if ports.left.end > ports.left.start {
             (ports.left, ports.right) = (side, side);

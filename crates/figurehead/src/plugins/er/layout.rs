@@ -155,14 +155,27 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         ErDirection::LR => Direction::LeftRight,
         ErDirection::RL => Direction::RightLeft,
     };
+    // The ports face the ranks. A box with a self relationship also has
+    // ports on its other sides: a self loop has no other rank.
+    let looped: Vec<bool> = (0..boxes.len())
+        .map(|v| rels.iter().any(|&(_, from, to)| from == v && to == v))
+        .collect();
+    let ports = |v: usize, size: Size| {
+        if looped[v] {
+            Sides::off_corners(size)
+        } else {
+            Sides::rank_sides(size, direction)
+        }
+    };
     let graph = Graph {
         direction,
         nodes: boxes
             .iter()
-            .map(|(_, _, size)| Node {
+            .enumerate()
+            .map(|(v, (_, _, size))| Node {
                 size: *size,
                 group: None,
-                ports: Sides::rank_sides(*size, direction),
+                ports: ports(v, *size),
                 beside: None,
             })
             .collect(),
@@ -188,7 +201,7 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         spacing: SPACING,
     };
     let mut graph = graph;
-    let out = graph::layout_widened(&mut graph, |_, size| Sides::rank_sides(size, direction));
+    let out = graph::layout_widened(&mut graph, ports);
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,

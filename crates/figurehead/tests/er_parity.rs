@@ -630,10 +630,10 @@ fn twenty_self_relationships_hide_no_label() {
 }
 
 #[test]
-fn footnotes_name_each_hidden_label() {
+fn a_crowded_diagram_keeps_each_label() {
     // Five relationships each way between A and B, and five self
-    // relationships, left to right: a cardinality has no room near its
-    // line and becomes a footnote.
+    // relationships, left to right. Each label shows; a label without room
+    // near its line is a footnote, with a warning that names it.
     let mut input = "erDiagram\ndirection LR\n".to_string();
     for (from, to, name) in [("A", "B", "r"), ("B", "A", "s"), ("A", "A", "t")] {
         for k in 0..5 {
@@ -654,7 +654,6 @@ fn footnotes_name_each_hidden_label() {
     assert_eq!((count("1"), count("0..N")), (15, 15), "in:\n{out}");
     // Each marker `[n]` has a line `[n] text` below the drawing.
     let notes: Vec<&str> = out.lines().filter(|l| l.starts_with('[')).collect();
-    assert!(!notes.is_empty(), "no footnote in:\n{out}");
     for (k, line) in notes.iter().enumerate() {
         let marker = format!("[{}]", k + 1);
         assert!(line.starts_with(&format!("{marker} ")), "{line}");
