@@ -321,14 +321,14 @@ impl FlowchartRenderer {
         }
         canvas.set_char(top_right, y, '\\');
 
-        // Sides
+        // Sides: from the narrow top to the full base, in even steps
+        let slant = |row: usize| top_padding * (h - 1 - row) / (h - 1).max(1);
         for row in 1..h - 1 {
-            let left_x = x + row.min(top_padding);
-            let right_x = x + w - 1 - row.min(top_padding);
-            canvas.set_char(left_x, y + row, '/');
-            canvas.set_char(right_x, y + row, '\\');
+            canvas.set_char(x + slant(row), y + row, '/');
+            canvas.set_char(x + w - 1 - slant(row), y + row, '\\');
         }
-        draw_lines(canvas, node, label, 1 + top_padding);
+        // Each row of text one cell inside the sides of that row
+        draw_lines_in(canvas, node, label, |row| slant(row) + 2);
 
         // Base
         let base_left = if self.style.is_ascii() { '+' } else { '└' };
@@ -735,14 +735,13 @@ impl FlowchartRenderer {
         }
         canvas.set_char(x + w - 1, y, top_right);
 
-        // Sides converging inward
+        // Sides converging inward, in even steps to the narrow base
+        let slant = |row: usize| bottom_padding * row / (h - 1).max(1);
         for row in 1..h - 1 {
-            let left_x = x + row.min(bottom_padding);
-            let right_x = x + w - 1 - row.min(bottom_padding);
-            canvas.set_char(left_x, y + row, '\\');
-            canvas.set_char(right_x, y + row, '/');
+            canvas.set_char(x + slant(row), y + row, '\\');
+            canvas.set_char(x + w - 1 - slant(row), y + row, '/');
         }
-        draw_lines(canvas, node, label, 1 + bottom_padding);
+        draw_lines_in(canvas, node, label, |row| slant(row) + 2);
 
         // Narrow base
         let base_left = x + bottom_padding;
@@ -759,14 +758,24 @@ impl FlowchartRenderer {
 /// inside the left and the right side of the node, and the lines together
 /// centered in the rows between its top and its bottom row
 fn draw_lines(canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str, inset: usize) {
+    draw_lines_in(canvas, node, label, |_| inset);
+}
+
+/// As `draw_lines`, with the inset of each row (from the top of the node)
+fn draw_lines_in(
+    canvas: &mut AsciiCanvas,
+    node: &PositionedNode,
+    label: &str,
+    inset: impl Fn(usize) -> usize,
+) {
     let (x, y, w, h) = (node.x, node.y, node.width, node.height);
     let lines = wrap_node_label(label, MAX_LABEL_WIDTH);
     let start_y = y + h.saturating_sub(lines.len()) / 2;
-    let (left, right) = (x + inset, (x + w).saturating_sub(inset));
     for (i, line) in lines.iter().enumerate() {
         let row = start_y + i;
         if row > y && row + 1 < y + h {
             let width = text_cells(line.as_str());
+            let (left, right) = (x + inset(row - y), (x + w).saturating_sub(inset(row - y)));
             let at = left + right.saturating_sub(left + width) / 2;
             canvas.draw_text(at, row, line);
         }

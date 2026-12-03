@@ -1051,3 +1051,44 @@ fn each_shape_holds_each_line_of_its_label() {
         }
     }
 }
+
+/// Review b4, B12 fixes round 2, minor 1: a trapezoid with two lines
+/// widens from row to row, and each line has a free cell before and after
+/// it, inside the slants of its row.
+#[test]
+fn a_trapezoid_widens_and_its_lines_keep_room() {
+    for (input, open, close) in [
+        (
+            "flowchart TB\n  h[/trap A<br>longer line two\\]\n",
+            '/',
+            '\\',
+        ),
+        (
+            "flowchart TB\n  h[\\trap A<br>longer line two/]\n",
+            '\\',
+            '/',
+        ),
+    ] {
+        let output = render(&parse(input));
+        let rows: Vec<&str> = output.lines().filter(|l| l.contains(open)).collect();
+        let lefts: Vec<usize> = rows.iter().map(|l| l.find(open).unwrap()).collect();
+        let widening = open == '/';
+        for w in lefts.windows(2) {
+            assert!(
+                if widening { w[1] <= w[0] } else { w[1] >= w[0] },
+                "{output}"
+            );
+        }
+        for text in ["trap A", "longer line two"] {
+            let row = output.lines().find(|l| l.contains(text)).expect("a row");
+            let at = row.find(text).unwrap();
+            let before = row[..at].trim_end_matches(' ');
+            let after = row[at + text.len()..].trim_start_matches(' ');
+            assert!(before.ends_with(open) && at - before.len() >= 1, "{output}");
+            assert!(
+                after.starts_with(close) && row[at + text.len()..].starts_with(' '),
+                "{output}"
+            );
+        }
+    }
+}
