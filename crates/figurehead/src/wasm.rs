@@ -159,11 +159,13 @@ pub fn render_diagram_with_style(input: &str, style: &str) -> Result<String, JsV
 /// * `style` - Character set style ("ascii", "unicode", "unicode-math", or "compact")
 ///
 /// # Returns
-/// * JSON string with fields: output, warnings, error
+/// * JSON string with fields: output, warnings, diagnostics, error.
+///   `warnings` has each diagnostic as text. `diagnostics` has the same
+///   items as objects `{ "kind": "skipped" | "layout", "text": ... }`.
 #[cfg(any(target_arch = "wasm32", test))]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub fn render_diagram_json(input: &str, style: &str) -> String {
-    use crate::core::{CharacterSet, Diagnostics, RenderConfig};
+    use crate::core::{CharacterSet, DiagnosticKind, Diagnostics, RenderConfig};
     use crate::plugins::Orchestrator;
 
     let character_set: CharacterSet = match style.parse() {
@@ -172,6 +174,7 @@ pub fn render_diagram_json(input: &str, style: &str) -> String {
             return serde_json::json!({
                 "output": "",
                 "warnings": [],
+                "diagnostics": [],
                 "error": e
             })
             .to_string();
@@ -190,6 +193,17 @@ pub fn render_diagram_json(input: &str, style: &str) -> String {
         .iter()
         .map(ToString::to_string)
         .collect();
+    let kinds: Vec<serde_json::Value> = diagnostics
+        .items()
+        .iter()
+        .map(|d| {
+            let kind = match d.kind {
+                DiagnosticKind::Skipped => "skipped",
+                DiagnosticKind::Layout => "layout",
+            };
+            serde_json::json!({ "kind": kind, "text": d.to_string() })
+        })
+        .collect();
     let (output, error) = match result {
         Ok(output) => (output, None),
         Err(e) => (String::new(), Some(e.to_string())),
@@ -197,6 +211,7 @@ pub fn render_diagram_json(input: &str, style: &str) -> String {
     serde_json::json!({
         "output": output,
         "warnings": warnings,
+        "diagnostics": kinds,
         "error": error
     })
     .to_string()
@@ -219,6 +234,20 @@ mod tests {
         let warnings = result["warnings"].as_array().unwrap();
         assert_eq!(warnings.len(), 1, "{result}");
         assert!(warnings[0].as_str().unwrap().contains("@@@ x"), "{result}");
+    }
+
+    #[test]
+    fn diagnostics_give_the_kind() {
+        let skipped = json("classDiagram\nclass A\n@@@ x\n");
+        assert_eq!(skipped["diagnostics"][0]["kind"], "skipped", "{skipped}");
+        let input: String = (0..8)
+            .map(|k| format!("  A ||--o{{ B : \"relationship number {k}\"\n"))
+            .fold("erDiagram\n".to_string(), |s, l| s + &l);
+        let layout = json(&input);
+        let items = layout["diagnostics"].as_array().unwrap();
+        assert!(!items.is_empty(), "{layout}");
+        assert!(items.iter().all(|d| d["kind"] == "layout"), "{layout}");
+        assert_eq!(layout["warnings"].as_array().unwrap().len(), items.len());
     }
 
     #[test]

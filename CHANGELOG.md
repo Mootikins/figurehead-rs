@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The WASM function `render_diagram_json` gives `warnings` for all diagram
   types, not only for flowchart. It also gives the warnings together with an
   error.
+- `render_diagram_json` also gives `diagnostics`: the same items as
+  `warnings`, as objects with a `kind` (`skipped` or `layout`) and a
+  `text`. The `warnings` field stays.
 - `figurehead validate` shows each skip as `Line N: 'text': reason`. If the
   pipeline also fails, `validate` shows the error and then the skips. For a
   statement that a parser cannot read, the reason is short, for example
