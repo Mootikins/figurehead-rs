@@ -104,6 +104,7 @@ pub(super) fn growth(
     unplaced: &[Unplaced],
 ) -> Growth {
     let [before, older] = rounds;
+    let mut rowless = vec![0; ranks.bands.len().saturating_sub(1)];
     let mut everywhere = 0;
     let mut add = vec![0; ranks.bands.len().saturating_sub(1)];
     let mut margin = 0;
@@ -148,14 +149,26 @@ pub(super) fn growth(
         let along = if ranks.across { u.size.w } else { u.size.h };
         let (gaps, own) = gaps_of(ranks, &edges[u.edge], lanes, segment);
         let across = if ranks.across { u.size.h } else { u.size.w };
-        if !own || before.1.contains(u) {
+        let again = before.1.iter().any(|b| b.same(u));
+        if !own || again {
             beside(&edges[u.edge], across + 2);
         }
-        if before.1.contains(u) && older.1.contains(u) {
+        if again && older.1.iter().any(|b| b.same(u)) {
             everywhere = everywhere.max(across + 2);
         }
-        grow(gaps, along + 2);
+        grow(gaps.clone(), along + 2);
+        // The labels without a fallback row of their own need a row each.
+        if !u.row {
+            for g in gaps {
+                if let Some(r) = rowless.get_mut(g) {
+                    *r += along + 1;
+                }
+            }
+        }
     }
+    add.iter_mut()
+        .zip(&rowless)
+        .for_each(|(a, r)| *a = (*a).max(*r));
     room.sort_unstable();
     Growth {
         gaps: add,
@@ -442,8 +455,9 @@ mod tests {
     }
 
     /// The labels without room on the twelve ER-like graphs: at most this
-    /// number (a ratchet), in a time limit
-    const ER_LIKE_MISSES: usize = 12;
+    /// number (a ratchet), in a time limit. It was 12; it is 13 since the
+    /// retry prefers a round that gives each fallback label its own row.
+    const ER_LIKE_MISSES: usize = 13;
 
     #[test]
     fn er_like_graphs_have_room_for_their_labels() {

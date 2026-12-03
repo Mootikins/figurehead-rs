@@ -502,7 +502,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
         routed = route_with(&boxes, edges, kept, &first);
         (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
         // Stop when the failures do not fall in two rounds.
-        if routed.stuck.len() + unplaced.len() < best.failures {
+        if failures(&routed, &unplaced) < best.failures {
             best = Best::of(&boxes, &routed, &labels, &unplaced);
             calm = 0;
         } else {
@@ -513,6 +513,12 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
         }
     }
     best.layout()
+}
+
+/// The failures of one round. A label without a fallback row of its own
+/// counts two times, so a round that gives it a row is better.
+fn failures(routed: &Routed, unplaced: &[Unplaced]) -> usize {
+    routed.stuck.len() + unplaced.len() + unplaced.iter().filter(|u| !u.row).count()
 }
 
 /// The round of the retry with the fewest failures
@@ -533,7 +539,7 @@ impl Best {
         unplaced: &[Unplaced],
     ) -> Self {
         Self {
-            failures: routed.stuck.len() + unplaced.len(),
+            failures: failures(routed, unplaced),
             boxes: boxes.clone(),
             routes: routed.routes.clone(),
             violations: routed.violations.clone(),

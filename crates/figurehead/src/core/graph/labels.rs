@@ -14,9 +14,8 @@
 //! A label without room goes to the retry of `layout`, which grows the gap
 //! of the label.
 //!
-//! After all labels with room, a label without room takes the first of its
-//! places that covers only routes (no box, no other label). It stays a
-//! failure. If it has no such place, it gets no rectangle.
+//! After all labels with room, a label without room gets a fallback row of
+//! its own, beside its line (see `place_labels`). It stays a failure.
 
 use std::collections::HashMap;
 
@@ -39,6 +38,15 @@ pub(crate) struct Unplaced {
     pub edge: usize,
     pub place: Place,
     pub size: Size,
+    /// True if the label has a fallback row of its own (see `place_labels`)
+    pub row: bool,
+}
+
+impl Unplaced {
+    /// True for the same label of the same edge
+    pub fn same(&self, other: &Unplaced) -> bool {
+        (self.edge, self.place) == (other.edge, other.place)
+    }
 }
 
 /// Find a rectangle for each requested label of each routed edge.
@@ -88,30 +96,59 @@ pub(crate) fn place_labels(
                     edge: e,
                     place,
                     size: label,
+                    row: false,
                 }),
             }
         }
     }
-    // After all labels with room: a label without room can cover routes,
-    // but not a box or another label. It stays a failure.
-    for u in &unplaced {
+    // After all labels with room, a label without room gets a fallback:
+    // beside its own line (or centered on it), in a row with no other
+    // fallback label. It can cover other routes, but not a box or a label.
+    // The rows go from the start of the route, so their order follows the
+    // order of the edges. A label without such a row stands beside its line
+    // at the middle and can cover anything; the retry grows its gap.
+    let mut rows: Vec<usize> = Vec::new();
+    for u in &mut unplaced {
         let Some(route) = &routes[u.edge] else {
             continue;
         };
-        let open = |r: &Rect| {
+        let cells = &route.cells;
+        let ends = [cells[0], cells[cells.len() - 1]];
+        let s = u.size;
+        let anchors: Vec<usize> = match u.place {
+            Place::Middle => (1..cells.len().saturating_sub(1)).collect(),
+            Place::Start => (0..cells.len().min(NEAR_END + 1)).collect(),
+            Place::End => (cells.len().saturating_sub(NEAR_END + 1)..cells.len())
+                .rev()
+                .collect(),
+        };
+        let beside = |&(x, y): &(usize, usize)| {
+            let y = y.saturating_sub((s.h.saturating_sub(1)) / 2);
+            [Rect::new(x + 1, y, s.w, s.h), on_route((x, y), s)]
+        };
+        let fits = |r: &Rect| {
             r.right() <= size.w
                 && r.bottom() <= size.h
                 && !placed.overlaps(r)
-                && cells_of(r).all(|c| {
-                    c != route.cells[0]
-                        && c != route.cells[route.cells.len() - 1]
-                        && occupied.is_open(c)
-                })
+                && (r.y..r.bottom()).all(|y| !rows.contains(&y))
+                && cells_of(r).all(|c| !ends.contains(&c) && occupied.is_open(c))
         };
-        if let Some(rect) = candidates(&route.cells, u.place, u.size).find(open) {
-            placed.add(rect);
-            *out[u.edge].at_mut(u.place) = Some(rect);
+        let found = anchors.iter().flat_map(|&k| beside(&cells[k])).find(fits);
+        u.row = found.is_some();
+        let rect = found.unwrap_or_else(|| {
+            let (x, y) = cells[cells.len() / 2];
+            Rect::new(
+                (x + 1).min(size.w.saturating_sub(s.w)),
+                y.min(size.h.saturating_sub(s.h)),
+                s.w,
+                s.h,
+            )
+        });
+        if u.row {
+            rows.extend(rect.y..rect.bottom());
         }
+        placed.add(rect);
+        *out[u.edge].at_mut(u.place) = Some(rect);
     }
     (out, unplaced)
 }

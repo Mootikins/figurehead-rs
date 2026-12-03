@@ -543,4 +543,34 @@ fn many_parallel_relationships_keep_labels_whole_and_lines_below() {
     // No line goes around the top of A: the drawing starts with its border.
     let first = out.lines().next().unwrap().trim();
     assert!(first.starts_with('┌') && first.ends_with('┐'), "in:\n{out}");
+    // Each label stands in its own row, next to its own line (the lines
+    // leave A in the order of the relationships).
+    let grid: Vec<Vec<char>> = out.lines().map(|l| l.chars().collect()).collect();
+    let lines: Vec<usize> = (0..grid[2].len()).filter(|&x| grid[2][x] == '┬').collect();
+    assert_eq!(lines.len(), 8, "in:\n{out}");
+    let mut rows = Vec::new();
+    for (k, &x) in lines.iter().enumerate() {
+        let label: Vec<char> = format!("relationship number {k}").chars().collect();
+        let (y, start) = (0..grid.len())
+            .find_map(|y| {
+                let at = grid[y].windows(label.len()).position(|w| w == label)?;
+                Some((y, at))
+            })
+            .unwrap();
+        let end = start + label.len() - 1;
+        assert!(
+            // ER pads a label with one space at each side.
+            start == x + 2 || end + 2 == x || (start..=end).contains(&x),
+            "label {k} is not next to its line in:\n{out}"
+        );
+        // Labels 0 and 7 stand outside all lines (left of the first, right
+        // of the last), so they can share a row. Labels 1 to 6 stand between
+        // the lines: each one needs a row of its own.
+        if (1..7).contains(&k) {
+            rows.push(y);
+        }
+    }
+    rows.sort_unstable();
+    rows.dedup();
+    assert_eq!(rows.len(), 6, "two labels share a row in:\n{out}");
 }
