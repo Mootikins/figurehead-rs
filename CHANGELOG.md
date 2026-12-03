@@ -110,6 +110,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `accTitleNode`, is a node. Before, the parser ignored the statement.
 - Flowchart: a quoted text in a link, such as `A -- "text" --> B`, shows
   without its quotes, as in Mermaid, and it can continue on more lines.
+- A character that is not drawn, such as a control or a bidi control, does
+  not end a text unit. Before, a joiner before such a character gave a
+  different width when the drawn text was read again, so a border could
+  move.
 
 ## [0.5.0] - 2026-12-02
 

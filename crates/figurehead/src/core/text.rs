@@ -130,7 +130,9 @@ pub fn is_mark(c: char) -> bool {
 /// A unit is a character with its marks, a joined emoji, or a flag. A cut, or
 /// an overwrite of one cell, keeps or removes the full unit. A space does not
 /// take marks. A tab becomes a space. A mark that has no base gets one when
-/// [`push_unit`] writes it.
+/// [`push_unit`] writes it. A character that is not drawn, such as a control
+/// or a bidi control, does not end a unit, because the drawn text does not
+/// have it: thus the drawn text has the same units.
 ///
 /// A unit of one character uses the width of the character. A unit of more
 /// characters uses the width that `UnicodeWidthStr::width` gives for the full
@@ -161,23 +163,29 @@ pub(crate) fn text_units(text: &str) -> impl Iterator<Item = (&str, usize)> {
             continue;
         }
         let mut last = first;
+        let mut drawn = 1;
         for c in rest[len..].chars() {
-            if first == ' ' || is_plain(c) || is_ignored(c) {
+            if first == ' ' || is_plain(c) || c == '\t' {
                 break;
             }
-            let second_flag_letter = len == 4 && is_flag(last) && is_flag(c);
+            if is_ignored(c) {
+                len += c.len_utf8();
+                continue;
+            }
+            let second_flag_letter = drawn == 1 && is_flag(last) && is_flag(c);
             if !(is_mark(c) || last == ZERO_WIDTH_JOINER || second_flag_letter) {
                 break;
             }
             len += c.len_utf8();
             last = c;
+            drawn += 1;
         }
         let (unit, after) = rest.split_at(len);
         rest = after;
-        let width = if len == first.len_utf8() {
-            char_cells(first)
-        } else {
-            unit.width()
+        let width = match drawn {
+            1 => char_cells(first),
+            _ if unit.chars().any(is_ignored) => drawn_text(unit).width(),
+            _ => unit.width(),
         };
         // A mark with no base gets a base of one cell.
         return Some((unit, width + usize::from(is_mark(first))));
@@ -190,7 +198,12 @@ pub(crate) fn push_unit(out: &mut String, unit: &str) {
     if unit.chars().next().is_some_and(is_mark) {
         out.push(EMPTY_BASE);
     }
-    out.push_str(unit);
+    out.extend(unit.chars().filter(|&c| !is_ignored(c)));
+}
+
+/// The characters of `text` that are drawn
+fn drawn_text(text: &str) -> String {
+    text.chars().filter(|&c| !is_ignored(c)).collect()
 }
 
 /// True if [`text_units`] gives one unit of one cell for each character. Most
@@ -637,6 +650,31 @@ mod tests {
             canvas.set_char(1, 0, '#');
             assert_eq!(canvas.to_string(), "#ab", "{emoji}");
         }
+    }
+
+    #[test]
+    fn a_character_that_is_not_drawn_does_not_change_a_unit() {
+        let controls = ('\u{202a}'..='\u{202e}')
+            .chain('\u{2066}'..='\u{2069}')
+            .chain(['\u{200b}', '\u{1b}', '\u{feff}', '\u{ad}', '\u{61c}']);
+        for control in controls {
+            for text in [
+                format!("🏽\u{200d}{control}🏴"),
+                format!("👨\u{200d}{control}👩"),
+                format!("❤{control}\u{fe0f}"),
+                format!("e{control}\u{301}x"),
+                format!("{control}🏽\u{200d}"),
+            ] {
+                // The drawn text has no control, so it must have the same units.
+                let drawn = pad_text(&text, 0);
+                assert_eq!(text_cells(&drawn), text_cells(&text), "{text:?}");
+                let mut canvas = crate::core::AsciiCanvas::new(1, 1);
+                canvas.draw_text(0, 0, &format!("|{text}|"));
+                assert_eq!(canvas.width(), text_cells(&format!("|{text}|")), "{text:?}");
+            }
+        }
+        // A lone skin tone has a base of one cell, and the joined emoji uses 2.
+        assert_eq!(text_cells("🏽\u{200d}\u{202e}🏴"), 3);
     }
 
     proptest::proptest! {
