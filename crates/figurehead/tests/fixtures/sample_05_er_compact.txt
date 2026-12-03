@@ -15,11 +15,11 @@ places                                 |
  | int    orderNumber PK |             |
  | date   placedAt       |             |
  | string status         |             |
- +------+----------------+             |
-        | 1                            |
-        |                              |
-     contains     +--------------------+
-        | 1..N    | 0..N      ordered in
-       ++---------++
-       | LINE-ITEM |
-       +-----------+
+ +----+------------------+             |
+      | 1                              |
+      |                                |
+   contains         +------------------+
+      | 1..N        | 0..N     ordered in
+     ++-------------++
+     |   LINE-ITEM   |
+     +---------------+
