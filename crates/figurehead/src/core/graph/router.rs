@@ -127,13 +127,17 @@ pub fn route_turning(
     // Dense arrays over the states of the window: a search visits many of
     // them, and a hash map per state was the cost of the route stage.
     let states = width * height * 4;
-    let mut goal_set = vec![false; states];
+    // The arrays live from search to search (no allocation for each edge);
+    // a stamp tells which entries belong to this search.
+    let mut sc = SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    sc.begin(states);
+    let gen = sc.gen;
     let mut any_goal = false;
     // The box of the goals, for the lower bound of the cost to a goal
     let mut gbox = (usize::MAX, 0, usize::MAX, 0);
     for g in goals {
         if g.x < width && g.y < height && passable(g.x, g.y, g.dir) == Pass::Free {
-            goal_set[state(g.x, g.y, g.dir)] = true;
+            sc.goal[state(g.x, g.y, g.dir)] = gen;
             any_goal = true;
             gbox = (
                 gbox.0.min(g.x),
@@ -144,6 +148,7 @@ pub fn route_turning(
         }
     }
     if !any_goal {
+        SCRATCH.with(|s| *s.borrow_mut() = sc);
         return None;
     }
 
@@ -176,8 +181,6 @@ pub fn route_turning(
         gap.min(EARLY) as u32
     };
 
-    let mut dist = vec![u32::MAX; states];
-    let mut prev = vec![u32::MAX; states];
     // A* search: the heap orders states by their cost plus a lower bound of
     // the rest (one step for each cell to the box of the goals), so that a
     // search does not visit the whole window.
@@ -195,19 +198,19 @@ pub fn route_turning(
         }
         let id = state(s.x, s.y, s.dir);
         let cost = s.cost * STEP;
-        if cost < dist[id] {
-            dist[id] = cost;
+        if cost < sc.dist(id) {
+            sc.set(id, cost, u32::MAX);
             heap.push(Reverse((cost + bound(id), id)));
         }
     }
 
     let mut found: Option<usize> = None;
     while let Some(Reverse((f, id))) = heap.pop() {
-        let cost = dist[id];
+        let cost = sc.dist(id);
         if f > cost + bound(id) {
             continue;
         }
-        if goal_set[id] {
+        if sc.goal[id] == gen {
             found = Some(id);
             break;
         }
@@ -225,9 +228,8 @@ pub fn route_turning(
                 if let Some(k) = step_cost {
                     let nid = state(nx, ny, d);
                     let nc = cost + k;
-                    if nc < dist[nid] {
-                        dist[nid] = nc;
-                        prev[nid] = id as u32;
+                    if nc < sc.dist(nid) {
+                        sc.set(nid, nc, id as u32);
                         heap.push(Reverse((nc + bound(nid), nid)));
                     }
                 }
@@ -246,33 +248,83 @@ pub fn route_turning(
                 let nid = state(x, y, nd);
                 // Goals must be reached by movement, not by rotating in
                 // place on the goal cell (the line must visibly enter it)
-                if goal_set[nid] {
+                if sc.goal[nid] == gen {
                     continue;
                 }
                 let nc = cost + TURN_COST * STEP;
-                if nc < dist[nid] {
-                    dist[nid] = nc;
-                    prev[nid] = id as u32;
+                if nc < sc.dist(nid) {
+                    sc.set(nid, nc, id as u32);
                     heap.push(Reverse((nc + bound(nid), nid)));
                 }
             }
         }
     }
 
-    let mut id = found?;
-    let mut cells: Vec<(usize, usize)> = Vec::new();
-    loop {
-        let (x, y) = ((id / 4) % width, id / 4 / width);
-        if cells.last() != Some(&(x, y)) {
-            cells.push((x, y));
+    let cells = found.map(|mut id| {
+        let mut cells: Vec<(usize, usize)> = Vec::new();
+        loop {
+            let (x, y) = ((id / 4) % width, id / 4 / width);
+            if cells.last() != Some(&(x, y)) {
+                cells.push((x, y));
+            }
+            match sc.prev[id] {
+                u32::MAX => break,
+                p => id = p as usize,
+            }
         }
-        match prev[id] {
-            u32::MAX => break,
-            p => id = p as usize,
+        cells.reverse();
+        cells
+    });
+    SCRATCH.with(|s| *s.borrow_mut() = sc);
+    cells
+}
+
+/// The arrays of a search, kept from search to search
+#[derive(Default)]
+struct Scratch {
+    /// The search that wrote each entry
+    gen: u32,
+    stamp: Vec<u32>,
+    dist: Vec<u32>,
+    prev: Vec<u32>,
+    /// `gen` for each goal state of this search
+    goal: Vec<u32>,
+}
+
+impl Scratch {
+    /// Start a search over `states` states
+    fn begin(&mut self, states: usize) {
+        if self.stamp.len() < states {
+            self.stamp.resize(states, 0);
+            self.dist.resize(states, 0);
+            self.prev.resize(states, 0);
+            self.goal.resize(states, 0);
+        }
+        self.gen = self.gen.wrapping_add(1);
+        if self.gen == 0 {
+            self.stamp.fill(0);
+            self.goal.fill(0);
+            self.gen = 1;
         }
     }
-    cells.reverse();
-    Some(cells)
+
+    fn dist(&self, id: usize) -> u32 {
+        if self.stamp[id] == self.gen {
+            self.dist[id]
+        } else {
+            u32::MAX
+        }
+    }
+
+    fn set(&mut self, id: usize, dist: u32, prev: u32) {
+        self.stamp[id] = self.gen;
+        self.dist[id] = dist;
+        self.prev[id] = prev;
+    }
+}
+
+thread_local! {
+    static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
 }
 
 /// Candidate attach cells around a box's perimeter.

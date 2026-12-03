@@ -68,6 +68,11 @@ const CROSS_COST: u32 = 4;
 /// layout costs time in proportion to its area.
 const WINDOWS: [usize; 3] = [3, 12, 48];
 
+/// The largest window of a fallback search (see `Search::around`), in
+/// cells. A long stuck edge of a large graph had a window of 4700 x 2650
+/// cells, and its search took seconds and hundreds of MB.
+const AROUND_AREA: usize = 250_000;
+
 /// The most rounds in one window that remove a goal (see `Search::find`)
 const GOAL_ROUNDS: usize = 4;
 
@@ -1070,6 +1075,11 @@ impl Search<'_> {
                 (x1 + grow).min(size.w) - wx,
                 (y1 + grow).min(size.h) - wy,
             );
+            // A window larger than AROUND_AREA cells costs too much time
+            // and memory: then the straight line stays.
+            if window.w * window.h > AROUND_AREA {
+                return None;
+            }
             let local = |ts: &[Endpoint]| -> Vec<Endpoint> {
                 ts.iter()
                     .filter(|t| window.contains_point(t.x, t.y))
