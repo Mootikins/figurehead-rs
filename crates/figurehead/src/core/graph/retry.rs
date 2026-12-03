@@ -459,10 +459,8 @@ mod tests {
     }
 
     /// The labels without room on the twelve ER-like graphs: at most this
-    /// number (a ratchet), in a time limit. The measured value is 13: a
-    /// fallback route gets its search only after the last round, so the
-    /// rounds see the straight fallback lines.
-    const ER_LIKE_MISSES: usize = 13;
+    /// number (a ratchet), in a time limit. The measured value is 9.
+    const ER_LIKE_MISSES: usize = 9;
 
     #[test]
     fn er_like_graphs_have_room_for_their_labels() {

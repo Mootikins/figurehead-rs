@@ -308,7 +308,12 @@ pub(crate) fn route_with(
                 (search.direct(), true)
             }
         };
-        grid.add_route(edges, e, &cells, &runs[e]);
+        // A straight fallback line takes no cell: `route_fallbacks` moves
+        // it after the last round, so other routes and labels need not go
+        // around it.
+        if !fallback {
+            grid.add_route(edges, e, &cells, &runs[e]);
+        }
         let edge = &edges[e];
         let toward = (
             box_side(boxes, edge.from, edge.to, cells[0]),
