@@ -88,8 +88,11 @@ fn widen(
                 false,
             ),
         ];
+        // Two self loops of one box never share cells (R6: the same start
+        // and the same end), so each loop counts at both of its sides.
+        let looped = from == to;
         for (v, side, label, mark, start) in ends {
-            if share && !edge.alone && label.is_none() {
+            if share && !edge.alone && !looped && label.is_none() {
                 let trunk = (v, side, edge.style.0, mark, start);
                 if trunks.contains(&trunk) {
                     continue;

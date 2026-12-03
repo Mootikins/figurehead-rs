@@ -1092,3 +1092,22 @@ fn a_trapezoid_widens_and_its_lines_keep_room() {
         }
     }
 }
+
+/// Review b4, B12 fixes round 3, item I1 (b12f3-loops-nolabel.mmd): a node
+/// with six self loops grows for them, so each loop has a route.
+#[test]
+fn a_node_grows_for_its_self_loops() {
+    use figurehead::core::Diagnostics;
+    use figurehead::plugins::Orchestrator;
+    let input = format!("flowchart LR\n{}", "    A --> A\n".repeat(6));
+    let mut diagnostics = Diagnostics::default();
+    let output = Orchestrator::with_all_plugins()
+        .process_with(&input, &mut diagnostics)
+        .unwrap();
+    let failures: Vec<String> = diagnostics
+        .items()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert!(failures.is_empty(), "{failures:?}\n{output}");
+}
