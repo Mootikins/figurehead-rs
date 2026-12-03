@@ -99,6 +99,27 @@ pub struct StateDatabase {
     title: Option<String>,
 }
 
+/// A drop with a stack, not a recursion: the nested databases of a deep
+/// nest would need a deep stack.
+impl Drop for StateDatabase {
+    fn drop(&mut self) {
+        let mut stack: Vec<StateDatabase> = std::mem::take(&mut self.regions);
+        stack.extend(
+            std::mem::take(&mut self.composites)
+                .into_iter()
+                .map(|(_, c)| c),
+        );
+        while let Some(mut db) = stack.pop() {
+            stack.extend(std::mem::take(&mut db.regions));
+            stack.extend(
+                std::mem::take(&mut db.composites)
+                    .into_iter()
+                    .map(|(_, c)| c),
+            );
+        }
+    }
+}
+
 impl StateDatabase {
     pub fn new() -> Self {
         Self::default()
@@ -153,25 +174,47 @@ impl StateDatabase {
     /// True when `id` is declared in this database's own state list or
     /// anywhere in its nested tree (concurrent regions and composites)
     fn subtree_contains(&self, id: &str) -> bool {
-        self.state_index(id).is_some()
-            || self.regions.iter().any(|r| r.subtree_contains(id))
-            || self.composites.iter().any(|(_, c)| c.subtree_contains(id))
+        self.owner_path(id).is_some()
+    }
+
+    /// The path to the database (this one or a nested one) whose own state
+    /// list declares `id`: the first one in the order of a walk that tests
+    /// a database, then its regions, then its composites. A loop with a
+    /// stack, not a recursion, so a deep nest needs no deep stack.
+    fn owner_path(&self, id: &str) -> Option<Vec<ScopeStep>> {
+        let mut stack: Vec<(&StateDatabase, Vec<ScopeStep>)> = vec![(self, Vec::new())];
+        while let Some((db, path)) = stack.pop() {
+            if db.state_index(id).is_some() {
+                return Some(path);
+            }
+            // Pushed in reverse, so that the first region is tested first
+            let composites = db
+                .composites
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(k, (_, c))| (c, ScopeStep::Composite(k)));
+            let regions = db
+                .regions
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(k, r)| (r, ScopeStep::Region(k)));
+            for (child, step) in composites.chain(regions) {
+                let mut next = path.clone();
+                next.push(step);
+                stack.push((child, next));
+            }
+        }
+        None
     }
 
     /// Mutable access to the database (this one or a nested one) whose own
     /// state list declares `id`; `None` when `id` is undeclared in the
     /// subtree
     fn owning_db_mut(&mut self, id: &str) -> Option<&mut StateDatabase> {
-        if self.state_index(id).is_some() {
-            return Some(self);
-        }
-        if let Some(idx) = self.regions.iter().position(|r| r.subtree_contains(id)) {
-            return self.regions[idx].owning_db_mut(id);
-        }
-        self.composites
-            .iter_mut()
-            .find(|(_, c)| c.subtree_contains(id))
-            .and_then(|(_, c)| c.owning_db_mut(id))
+        let path = self.owner_path(id)?;
+        Some(self.scope_mut(&path))
     }
 
     /// Set (or create with) a description/label for a state, resolving the
@@ -363,10 +406,15 @@ impl StateDatabase {
 
     /// Find a state in this database or (recursively) its concurrent regions
     pub fn find_state(&self, id: &str) -> Option<&NodeData> {
-        self.state_positions
-            .get(id)
-            .map(|&index| &self.states[index])
-            .or_else(|| self.regions.iter().find_map(|r| r.find_state(id)))
+        // A walk with a stack, the first region first
+        let mut stack = vec![self];
+        while let Some(db) = stack.pop() {
+            if let Some(&index) = db.state_positions.get(id) {
+                return Some(&db.states[index]);
+            }
+            stack.extend(db.regions.iter().rev());
+        }
+        None
     }
 
     /// Add a note
@@ -374,14 +422,20 @@ impl StateDatabase {
     /// A note on a state inside a composite state or a region goes to the
     /// database of that state, as for a transition.
     pub fn add_note(&mut self, note: StateNote) {
-        let placement = note
-            .target
-            .as_deref()
-            .map_or(EndpointPlacement::Local, |id| self.locate_endpoint(id));
-        match placement {
-            EndpointPlacement::InComposite(idx) => self.composites[idx].1.add_note(note),
-            EndpointPlacement::InRegion(idx) => self.regions[idx].add_note(note),
-            EndpointPlacement::Local | EndpointPlacement::Unknown => self.notes.push(note),
+        let mut at = self;
+        loop {
+            let placement = note
+                .target
+                .as_deref()
+                .map_or(EndpointPlacement::Local, |id| at.locate_endpoint(id));
+            at = match placement {
+                EndpointPlacement::InComposite(idx) => &mut at.composites[idx].1,
+                EndpointPlacement::InRegion(idx) => &mut at.regions[idx],
+                EndpointPlacement::Local | EndpointPlacement::Unknown => {
+                    at.notes.push(note);
+                    return;
+                }
+            };
         }
     }
 
@@ -442,6 +496,27 @@ impl StateDatabase {
     /// of creating a duplicate top-level state, and a transition whose both
     /// endpoints live inside the same composite is delegated into it.
     pub fn add_transition(&mut self, transition: EdgeData) -> Result<()> {
+        // The database that takes the transition: a loop down the nest,
+        // not a recursion
+        let mut at = self;
+        let mut transition = transition;
+        loop {
+            match at.place_transition(transition)? {
+                Some((step, next)) => {
+                    at = match step {
+                        ScopeStep::Composite(k) => &mut at.composites[k].1,
+                        ScopeStep::Region(k) => &mut at.regions[k],
+                    };
+                    transition = next;
+                }
+                None => return Ok(()),
+            }
+        }
+    }
+
+    /// Add a transition at this level, or give the nested database that
+    /// takes it (both ends inside it) with the transition for it
+    fn place_transition(&mut self, transition: EdgeData) -> Result<Option<(ScopeStep, EdgeData)>> {
         // Handle [*] specially - first as source = start, as target = end
         let from = if transition.from == "[*]" {
             self.has_start = true;
@@ -464,22 +539,24 @@ impl StateDatabase {
         // transition belongs there
         match (&from_loc, &to_loc) {
             (EndpointPlacement::InComposite(f), EndpointPlacement::InComposite(t)) if f == t => {
-                return self.composites[*f].1.add_transition(EdgeData {
+                let next = EdgeData {
                     from,
                     to,
                     edge_type: transition.edge_type,
                     label: transition.label,
                     style: transition.style,
-                });
+                };
+                return Ok(Some((ScopeStep::Composite(*f), next)));
             }
             (EndpointPlacement::InRegion(f), EndpointPlacement::InRegion(t)) if f == t => {
-                return self.regions[*f].add_transition(EdgeData {
+                let next = EdgeData {
                     from,
                     to,
                     edge_type: transition.edge_type,
                     label: transition.label,
                     style: transition.style,
-                });
+                };
+                return Ok(Some((ScopeStep::Region(*f), next)));
             }
             _ => {}
         }
@@ -508,7 +585,7 @@ impl StateDatabase {
             style: transition.style.clone(),
         };
         self.transitions.push(modified);
-        Ok(())
+        Ok(None)
     }
 
     /// Check if diagram has a start terminal

@@ -239,11 +239,12 @@ Class: layout change for flowchart with a subgraph direction.
 
 **B13. State database as one arena (M).** Limit 5, state part.
 Test first: 1000 nested composites parse and drop on a 256 KiB stack.
-Change: `state/database.rs` stores all states in one list with a parent index, not in nested databases. Class: no change. Stop: zero diffs.
+Change (decision of 2026-12-03, option B): keep the nested databases for now. The parser reads composite bodies with a stack of frames, the subtree lookups use a loop with a stack, and the drop moves the nested databases onto a stack. Class: no change. Stop: zero diffs. The arena (one list of states with a parent index) follows as the last step of B14.
 
 **B14. State on the core (L).** Limits 3, 5 and 8.
 Tests first: a split with two long labels shows both. Two copies of `A --> B` with labels `x` and `y` show both; the test shows where the label is lost today. 2000 nested composites render in less than 1 s.
-Change: one `Graph` for the state tree; each composite is `Own`. Delete `state/layout.rs`, `Body`, `shifted_layout`, the edge functions.
+Change: one `Graph` for the state tree, built with a work list; each composite is `Own`. Delete `state/layout.rs`, `Body`, `shifted_layout`, the edge functions.
+Last step of B14: replace the nested `StateDatabase` with one list of states with a parent index, with read and write views. Then only the parser, the B14 code and the CLI use it. A nested tree lets each new recursive function overflow the stack again; the arena prevents that by its structure. The public API can break; state it in CHANGELOG [Unreleased].
 Class: layout change for state.
 
 **B15. State regions and notes (M).** `GroupFlow::Row` in the core for concurrent regions. State notes are `beside` nodes with dashed connectors. Delete `hstack_regions`, `plan_notes`, `draw_dashed_connector`. Class: layout change for state with regions or notes.
