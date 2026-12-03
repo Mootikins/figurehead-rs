@@ -1,4 +1,10 @@
 //! Stage 3: a chain of dummy nodes for each long edge.
+//!
+//! The long edges with the same target and the same look share their
+//! dummies (a trunk), where the edges are in the same rank. In the last gap
+//! before the target, each edge goes to its own port again (stage 6).
+
+use std::collections::BTreeMap;
 
 use super::acyclic::DagEdge;
 use super::rank::Ranked;
@@ -29,12 +35,21 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     let nodes = rank.len();
     let mut width = dag.width;
     let mut chains = Vec::with_capacity(dag.edges.len());
+    // The trunk dummy of each target, look and rank
+    let mut trunks = BTreeMap::new();
     for e in &dag.edges {
         let mut chain = vec![e.from];
         for r in rank[e.from] + 1..rank[e.to] {
-            chain.push(rank.len());
-            rank.push(r);
-            width.push(1);
+            let new = rank.len();
+            let unit = match e.share {
+                Some(look) => *trunks.entry((e.target(), look, r)).or_insert(new),
+                None => new,
+            };
+            if unit == new {
+                rank.push(r);
+                width.push(1);
+            }
+            chain.push(unit);
         }
         chain.push(e.to);
         chains.push(chain);
@@ -43,6 +58,10 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     let mut down = vec![Vec::new(); rank.len()];
     for chain in &chains {
         for w in chain.windows(2) {
+            // The edges of a trunk give one pair from each trunk dummy.
+            if w[0] >= nodes && down[w[0]].contains(&w[1]) {
+                continue;
+            }
             down[w[0]].push(w[1]);
             up[w[1]].push(w[0]);
         }
@@ -64,7 +83,7 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
 mod tests {
     use super::*;
     use crate::core::layered::acyclic::acyclic;
-    use crate::core::layered::rank::rank;
+    use crate::core::layered::rank::{rank, Ranked};
     use crate::core::layered::testing::graph;
 
     #[test]
@@ -82,5 +101,20 @@ mod tests {
     fn parallel_edges_keep_one_entry_each() {
         let l = normalize(rank(acyclic(&graph(2, &[(0, 1), (0, 1)]))));
         assert_eq!(l.down[0], [1, 1]);
+    }
+
+    /// 0 -> 2 and 1 -> 2 share the dummy in rank 2. 0 -> 2 has its own
+    /// dummy in rank 1, where 1 stands.
+    #[test]
+    fn long_edges_to_one_target_share_a_trunk() {
+        let dag = acyclic(&graph(3, &[(0, 2), (1, 2)]));
+        let l = normalize(Ranked {
+            dag,
+            rank: vec![0, 1, 3],
+        });
+        assert_eq!(l.chains[0], [0, 3, 4, 2]);
+        assert_eq!(l.chains[1], [1, 4, 2]);
+        assert_eq!(l.up[4], [3, 1]);
+        assert_eq!(l.down[4], [2]);
     }
 }

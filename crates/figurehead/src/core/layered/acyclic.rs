@@ -1,6 +1,6 @@
 //! Stage 1: remove the cycles.
 
-use crate::core::graph::{turned, EdgeId, End, Graph};
+use crate::core::graph::{turned, EdgeId, End, Graph, MarkKind};
 use crate::core::Direction;
 
 /// An edge of the graph without cycles. `from` and `to` are node indices.
@@ -13,6 +13,26 @@ pub(crate) struct DagEdge {
     pub reversed: bool,
     /// The least number of ranks from `from` to `to`
     pub minlen: usize,
+    /// False: the edge takes part in the ranks and the order, but it has no line
+    pub visible: bool,
+    /// The look of the line, if it may share cells with another line of
+    /// the same look and the same end (see `Edge::shares`). A second edge
+    /// with the same two ends never shares: the reader must see both.
+    pub share: Option<Look>,
+}
+
+/// The style, the start mark and the end mark of a line
+pub(crate) type Look = (u8, Option<MarkKind>, Option<MarkKind>);
+
+impl DagEdge {
+    /// The node at the `to` end of the graph edge
+    pub fn target(&self) -> usize {
+        if self.reversed {
+            self.from
+        } else {
+            self.to
+        }
+    }
 }
 
 /// The output of stage 1: a graph with no cycle
@@ -47,17 +67,30 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         .collect();
     let pairs: Vec<(usize, usize)> = plain.iter().map(|&(a, b, _)| (a, b)).collect();
     let turned = turned(graph.nodes.len(), &pairs);
+    let mut first = pairs.clone();
+    first.sort_unstable();
+    let mut seen = vec![false; first.len()];
     let edges = plain
         .into_iter()
         .zip(turned)
         .map(|((a, b, edge), reversed)| {
             let (from, to) = if reversed { (b, a) } else { (a, b) };
+            let e = &graph.edges[edge.0];
+            let k = first.partition_point(|&p| p < (a, b));
+            let parallel = std::mem::replace(&mut seen[k], true);
+            let share = (e.visible && e.shares() && !parallel).then_some((
+                e.style.0,
+                e.marks.start,
+                e.marks.end,
+            ));
             DagEdge {
                 from,
                 to,
                 edge,
                 reversed,
                 minlen: 1,
+                visible: e.visible,
+                share,
             }
         })
         .collect();
@@ -89,5 +122,12 @@ mod tests {
         let dag = acyclic(&graph(2, &[(0, 0), (0, 1)]));
         assert_eq!(dag.edges.len(), 1);
         assert_eq!(dag.edges[0].edge, EdgeId(1));
+    }
+
+    #[test]
+    fn a_second_parallel_edge_does_not_share() {
+        let dag = acyclic(&graph(2, &[(0, 1), (0, 1)]));
+        assert!(dag.edges[0].share.is_some());
+        assert!(dag.edges[1].share.is_none());
     }
 }

@@ -268,7 +268,8 @@ mod tests {
 
     #[test]
     fn dummies_stand_two_columns_apart() {
-        let dag = acyclic(&graph(4, &[(0, 2), (0, 3), (1, 2), (1, 3)]));
+        let mut dag = acyclic(&graph(4, &[(0, 2), (0, 3), (1, 2), (1, 3)]));
+        dag.edges.iter_mut().for_each(|e| e.share = None);
         let p = position(order(normalize(Ranked {
             dag,
             rank: vec![0, 0, 2, 2],
