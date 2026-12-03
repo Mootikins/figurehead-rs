@@ -594,7 +594,6 @@ fn a_fan_of_four_relationships_has_no_crossing() {
 }
 
 #[test]
-#[ignore = "slow: 46 s in a debug build; `footnotes_name_each_hidden_label` covers the same rules"]
 fn twenty_self_relationships_hide_no_label() {
     let input: String = (0..20)
         .map(|k| format!("  A ||--o{{ A : \"self relationship {k}\"\n"))

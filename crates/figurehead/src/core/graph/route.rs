@@ -1812,6 +1812,54 @@ mod tests {
         ..ROOMY
     };
 
+    /// A crowded random graph gives a real footnote: the label stage puts
+    /// the marker `[n]` beside the route, on cells that no box or other
+    /// label takes, and the text goes to the list below the drawing.
+    #[test]
+    fn a_crowded_graph_gives_a_real_footnote() {
+        use super::super::{label_texts, with_footnotes, EdgeLabels};
+        use proptest::strategy::ValueTree;
+        use proptest::test_runner::TestRunner;
+        let mut runner = TestRunner::deterministic();
+        let (g, out, note) = (0..200)
+            .find_map(|_| {
+                let g = graphs_with(LABELLED)
+                    .new_tree(&mut runner)
+                    .unwrap()
+                    .current();
+                let out = layout(&g);
+                let note = out.fallbacks.iter().find(|f| f.note.is_some()).copied()?;
+                Some((g, out, note))
+            })
+            .expect("a footnote in 200 crowded graphs");
+        let n = note.note.unwrap();
+        let route = out.edges[note.edge.0].as_ref().unwrap();
+        let mut labels = route.labels;
+        let rect = labels.at_mut(note.place).expect("a marker rectangle");
+        // The marker cell holds `[n]` and touches no box and no other label.
+        assert_eq!(rect.w, n.to_string().len() + 2);
+        assert_eq!(super::super::hidden_labels(&g, &out), 0);
+        let texts: Vec<EdgeLabels<String>> = g
+            .edges
+            .iter()
+            .map(|e| EdgeLabels {
+                start: e.labels.start.map(|_| "s".to_string()),
+                middle: e.labels.middle.map(|_| "m".to_string()),
+                end: e.labels.end.map(|_| "e".to_string()),
+            })
+            .collect();
+        let placed = label_texts(&out, &texts, 0);
+        let marker = format!("[{n}]");
+        assert!(placed.texts[note.edge.0].contains(&(marker.clone(), rect.x, rect.y)));
+        let drawing = with_footnotes(String::new(), &placed.footnotes);
+        assert!(
+            drawing
+                .lines()
+                .any(|l| l.starts_with(&format!("{marker} "))),
+            "{drawing}"
+        );
+    }
+
     /// Four edges from one node with one style share a trunk, unless they
     /// are alone
     #[test]
