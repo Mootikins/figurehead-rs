@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- State diagrams: each line of a choice state meets its glyph. The choice
+  is as wide as its glyph, and a bar on each side of the glyph fills the
+  room that the layout adds for more lines.
 - State diagrams: a transition between a state inside a composite state
   and a state outside it reaches the inner state (as in Mermaid); before,
   it ended at the composite. `StateDatabase::transitions` keeps the inner

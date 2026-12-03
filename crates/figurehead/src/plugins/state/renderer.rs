@@ -31,6 +31,15 @@ impl StateRenderer {
         !self.style.is_ascii()
     }
 
+    /// The diamond of a choice state
+    fn choice_glyph(&self) -> &'static str {
+        if self.is_unicode() {
+            "◇"
+        } else {
+            "<>"
+        }
+    }
+
     fn box_chars(&self) -> BoxChars {
         if self.is_unicode() {
             BoxChars::unicode()
@@ -57,8 +66,13 @@ impl StateRenderer {
                 canvas.draw_text_centered(r.cx(), mid, text);
             }
             Shape::Choice => {
-                let text = if self.is_unicode() { "◇" } else { "<>" };
-                canvas.draw_text_centered(r.cx(), mid, text);
+                // The core makes a choice wider for its lines: a bar on each
+                // side of the glyph lets each line meet the choice.
+                let glyph = self.choice_glyph();
+                let bar = if self.is_unicode() { '─' } else { '-' };
+                canvas.draw_horizontal_line(r.x, mid, r.w, bar);
+                let x = r.x + r.w.saturating_sub(text_cells(glyph)) / 2;
+                canvas.draw_text(x, mid, glyph);
             }
             Shape::Bar => {
                 let bar = if self.is_unicode() { '═' } else { '=' };
@@ -130,7 +144,7 @@ impl StateRenderer {
             state_count = database.state_count()
         )
         .entered();
-        let placed = layout(database);
+        let placed = layout(database, text_cells(self.choice_glyph()));
         diagnostics.layout(placed.problems.iter().cloned());
         // The floating notes stand below the diagram, one below the other,
         // with an empty row before each.
@@ -645,5 +659,36 @@ mod tests {
         let renderer = StateRenderer::new();
         let output = renderer.render(&db).unwrap();
         assert!(output.lines().next().unwrap().contains("Simple sample"));
+    }
+
+    /// Review b4 of B14, item I2 (b14-choice.mmd): the lines of a choice
+    /// meet a cell of its node, so the glyph row fills the node.
+    #[test]
+    fn the_choice_row_fills_its_node() {
+        let mut db = StateDatabase::new();
+        crate::core::Parser::parse(
+            &crate::plugins::state::StateParser::new(),
+            "stateDiagram-v2\n  state c <<choice>>\n  A --> c\n  c --> B\n  c --> C\n  B --> c\n",
+            &mut db,
+        )
+        .unwrap();
+        for style in [CharacterSet::Unicode, CharacterSet::Ascii] {
+            let renderer = StateRenderer::with_style(style);
+            let placed = layout(&db, text_cells(renderer.choice_glyph()));
+            let v = placed
+                .shapes
+                .iter()
+                .position(|s| *s == Shape::Choice)
+                .unwrap();
+            let r = placed.layout.as_ref().unwrap().nodes[v];
+            let output = renderer.render(&db).unwrap();
+            let row = output.lines().nth(r.y).unwrap().chars();
+            let cells: String = row
+                .chain(std::iter::repeat(' '))
+                .skip(r.x)
+                .take(r.w)
+                .collect();
+            assert!(!cells.contains(' '), "{style:?} {r:?} {cells:?}\n{output}");
+        }
     }
 }

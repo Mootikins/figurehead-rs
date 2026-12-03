@@ -19,8 +19,6 @@ use crate::core::graph::{
 };
 use crate::core::{text_cells, wrap_label, Direction, NodeShape};
 
-/// The width of a choice diamond
-const CHOICE_WIDTH: usize = 5;
 /// The width of a fork or join bar
 const BAR_WIDTH: usize = 9;
 /// The smallest width of a state box
@@ -96,8 +94,9 @@ struct Work<'a> {
     direction: Direction,
 }
 
-/// Lay out the state tree of `db` on the graph core
-pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
+/// Lay out the state tree of `db` on the graph core. A choice node is as
+/// wide as its glyph (`choice_width` cells), so that each line meets it.
+pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
     let _span = span!(Level::INFO, "state_layout", states = db.state_count()).entered();
     let top = direction_of(db.direction()).unwrap_or(Direction::TopDown);
     let mut nodes: Vec<Node> = Vec::new();
@@ -178,7 +177,7 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
             }
             let (shape, size) = match kind {
                 // A pseudo-state is one row: its glyph or its bar
-                StateKind::Choice => (Shape::Choice, Size::new(CHOICE_WIDTH, 1)),
+                StateKind::Choice => (Shape::Choice, Size::new(choice_width, 1)),
                 StateKind::Fork | StateKind::Join => (Shape::Bar, Size::new(BAR_WIDTH, 1)),
                 _ if state.shape == NodeShape::Terminal => (
                     Shape::Terminal {
@@ -307,10 +306,17 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
             // A pseudo-state of one row: lines meet it at the middle cell of
             // the left and the right side, and at each cell of the top and
             // the bottom but the ends (a terminal glyph has its center
-            // there)
-            let across = Span {
-                start: 1,
-                end: size.w.saturating_sub(1).max(1),
+            // there). A glyph of 1 or 2 cells has no ends to skip.
+            let across = if size.w <= 2 {
+                Span {
+                    start: 0,
+                    end: size.w,
+                }
+            } else {
+                Span {
+                    start: 1,
+                    end: size.w - 1,
+                }
             };
             let side = Span { start: 0, end: 1 };
             let none = Span { start: 0, end: 0 };
@@ -441,9 +447,10 @@ mod tests {
     /// border of a composite reaches the inner state (plan 2.1, D7).
     #[test]
     fn a_transition_across_a_composite_border_reaches_the_inner_state() {
-        let placed = layout(&parsed(
-            "stateDiagram-v2\n  state A {\n    X --> Z\n  }\n  X --> Y\n  W --> Z\n",
-        ));
+        let placed = layout(
+            &parsed("stateDiagram-v2\n  state A {\n    X --> Z\n  }\n  X --> Y\n  W --> Z\n"),
+            1,
+        );
         assert!(joined(&placed, "X", "Y"), "X --> Y");
         assert!(joined(&placed, "W", "Z"), "W --> Z");
         assert!(joined(&placed, "X", "Z"), "X --> Z");
