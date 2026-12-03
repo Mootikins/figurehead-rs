@@ -253,6 +253,8 @@ Class: layout change for state.
 Open items for B16 (recorded during B9 and B10, no work yet):
 - Trunk preference: a route that joins a shared trunk (same target, style and mark) gets a lower cost, so that inheritance edges into one parent form one UML tree. The router has no step that is free with an extra cost; class and C4 used the router, and since B10 only the core uses it.
 - `demo/classchart.html#11` has 3 crossings (1 before B9). The cause is not known.
+- Route time (C1, measured after bbec408, release). The cause: long lines through one gap. A line of 650 to 900 cells crosses many lines, and each crossing costs more than a step, so the A* search visits 57 to 90 % of the states of its window (b11-time-500: edge 560 visits 219k states in a window of 891 x 93 cells). Each retry round searches the same long lines again: 4.4M states in 4 rounds for 500 nodes, about 13M states for each round for 2000 nodes. Times: 500 nodes 0.53 s, 500 in subgraphs 2.5 s, 2000 nodes 27 s, 2000 in subgraphs 45 s (the guard stops it). Two options: a channel router for the long lines in a gap, or fewer retry rounds.
+- Compact canvas cells (C1). The canvas and the output are about half of the time and most of the memory of a large flowchart: 2000 nodes give 10M cells and 454 MB, and 2000 nodes in subgraphs give 21M cells and 1.1 GB (with the work budget spent).
 
 ### What the core makes unnecessary
 
