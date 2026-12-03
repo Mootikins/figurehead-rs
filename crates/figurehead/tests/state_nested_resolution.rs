@@ -312,7 +312,7 @@ fn a_state_nest_of_1000_levels_parses_and_drops_on_a_small_stack() {
         .spawn(move || {
             let db = parse(&input);
             // The innermost composite holds A.
-            let mut at = &db;
+            let mut at = db.root();
             for k in 0..depth {
                 at = at.composite(&format!("S{k}")).expect("a nested composite");
             }

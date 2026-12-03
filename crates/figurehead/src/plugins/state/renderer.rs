@@ -334,7 +334,7 @@ mod tests {
         let mut db = StateDatabase::new();
         db.add_transition(EdgeData::new("[*]", "First")).unwrap();
         {
-            let child = db.composite_mut("First").unwrap();
+            let mut child = db.composite_mut("First").unwrap();
             child
                 .add_transition(EdgeData::new("[*]", "second"))
                 .unwrap();
@@ -461,13 +461,13 @@ mod tests {
         let mut db = StateDatabase::new();
         db.add_transition(EdgeData::new("[*]", "Active")).unwrap();
         {
-            let child = db.composite_mut("Active").unwrap();
+            let mut child = db.composite_mut("Active").unwrap();
             {
-                let r1 = child.add_region();
+                let mut r1 = child.add_region();
                 r1.add_transition(EdgeData::new("[*]", "NumLockOff"))
                     .unwrap();
             }
-            let r2 = child.add_region();
+            let mut r2 = child.add_region();
             r2.add_transition(EdgeData::new("[*]", "CapsLockOff"))
                 .unwrap();
         }
@@ -493,7 +493,7 @@ mod tests {
         let mut db = StateDatabase::new();
         db.add_transition(EdgeData::new("[*]", "Active")).unwrap();
         {
-            let child = db.composite_mut("Active").unwrap();
+            let mut child = db.composite_mut("Active").unwrap();
             child
                 .add_region()
                 .add_transition(EdgeData::new("[*]", "A1"))

@@ -18,7 +18,8 @@ mod parser;
 mod renderer;
 
 pub use database::{
-    NotePosition, StateDatabase, StateKind, StateNote, END_TERMINAL, START_TERMINAL,
+    NotePosition, StateDatabase, StateKind, StateNote, StateScope, StateScopeMut, END_TERMINAL,
+    START_TERMINAL,
 };
 pub use detector::StateDetector;
 pub use parser::StateParser;

@@ -10,7 +10,9 @@ use std::collections::HashMap;
 
 use tracing::{debug, span, Level};
 
-use super::database::{NotePosition, StateDatabase, StateKind, END_TERMINAL, START_TERMINAL};
+use super::database::{
+    NotePosition, StateDatabase, StateKind, StateScope, END_TERMINAL, START_TERMINAL,
+};
 use crate::core::graph::{
     self, Edge, EdgeLabels, End, Graph, Group, GroupFlow, GroupId, Item, Layout, MarkKind, Marks,
     Node, NodeId, Side, Sides, Size, Spacing, Span, StyleClass,
@@ -85,7 +87,7 @@ fn state_size(label: &str) -> Size {
 
 /// One nested database on the work list
 struct Work<'a> {
-    db: &'a StateDatabase,
+    db: StateScope<'a>,
     /// The group of its states (`None` at the top level)
     group: Option<GroupId>,
     direction: Direction,
@@ -105,7 +107,7 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
     let mut labels: Vec<Option<String>> = Vec::new();
     let mut directions: Vec<Direction> = Vec::new();
     let mut work = vec![Work {
-        db,
+        db: db.root(),
         group: None,
         direction: top,
     }];
@@ -118,7 +120,7 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
         let depth = group.map_or(0, |g| titles[g.0].1 + 1);
         if db.has_regions() {
             // Each region is a group without a title in the composite.
-            for region in db.regions().iter().rev() {
+            for region in db.regions().into_iter().rev() {
                 let g = GroupId(groups.len());
                 groups.push(Group {
                     parent: group,

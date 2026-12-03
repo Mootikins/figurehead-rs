@@ -4,7 +4,7 @@
 //! (nested) states, pseudo-states (choice/fork/join), notes, class/style
 //! statements, and description statements.
 
-use super::database::{NotePosition, ScopeStep, StateDatabase, StateKind, StateNote};
+use super::database::{NotePosition, StateDatabase, StateKind, StateNote, StateScopeMut};
 use crate::core::{
     invalid_statement, preprocess, skip, Diagnostics, EdgeData, EdgeType, NodeData, NodeShape,
     Parser as CoreParser, StyleDefinition,
@@ -390,7 +390,7 @@ impl StateParser {
     }
 
     /// Apply a parsed statement to the database
-    fn apply_statement(&self, stmt: Statement, database: &mut StateDatabase) -> Result<()> {
+    fn apply_statement(&self, stmt: Statement, database: &mut StateScopeMut) -> Result<()> {
         match stmt {
             Statement::StateDecl { id, label, kind } => {
                 match kind {
@@ -514,25 +514,24 @@ impl StateParser {
         diagnostics: &mut Diagnostics,
     ) -> Result<usize> {
         // A frame: its lines, the line number of the first one, the next
-        // line, and the path to its database
+        // line, and its scope in the database
         struct Frame<'a> {
             lines: &'a [&'a str],
             first: usize,
             next: usize,
-            path: Vec<ScopeStep>,
+            scope: usize,
         }
         let mut applied = 0usize;
         let mut frames = vec![Frame {
             lines,
             first: 1,
             next: 0,
-            path: Vec::new(),
+            scope: 0,
         }];
         'frames: while let Some(frame) = frames.last_mut() {
-            let (lines, first) = (frame.lines, frame.first);
-            let path = frame.path.clone();
+            let (lines, first, scope) = (frame.lines, frame.first, frame.scope);
             let mut i = frame.next;
-            let database = database.scope_mut(&path);
+            let database = &mut database.scope_mut(scope);
             while i < lines.len() {
                 let raw = lines[i];
                 let number = Some(first + i);
@@ -590,7 +589,7 @@ impl StateParser {
                     if let Some(label) = label {
                         database.set_state_label(&id, &label)?;
                     }
-                    let index = database.composite_index(&id)?;
+                    let child = database.composite_mut(&id)?.scope();
                     let body = &lines[start..end];
                     trace!(state_id = %id, body_lines = body.len(), "Parsing composite state body");
                     applied += 1;
@@ -598,24 +597,19 @@ impl StateParser {
                     if let Some(frame) = frames.last_mut() {
                         frame.next = i;
                     }
-                    let mut inner = path.clone();
-                    inner.push(ScopeStep::Composite(index));
                     // Split the body into concurrent regions at top-level `--`
                     // dividers; the first region runs first.
                     let segments = Self::split_concurrent_regions(body);
                     let mut children = Vec::new();
                     if segments.len() > 1 {
                         debug!(state_id = %id, regions = segments.len(), "Concurrent regions");
-                        let child = database.scope_mut(&[ScopeStep::Composite(index)]);
                         for (offset, segment) in segments {
-                            child.add_region();
-                            let mut region = inner.clone();
-                            region.push(ScopeStep::Region(child.regions().len() - 1));
+                            let region = database.scope_in(child).add_region().scope();
                             children.push(Frame {
                                 lines: segment,
                                 first: first + start + offset,
                                 next: 0,
-                                path: region,
+                                scope: region,
                             });
                         }
                     } else {
@@ -623,7 +617,7 @@ impl StateParser {
                             lines: body,
                             first: first + start,
                             next: 0,
-                            path: inner,
+                            scope: child,
                         });
                     }
                     frames.extend(children.into_iter().rev());
@@ -778,7 +772,6 @@ impl CoreParser<StateDatabase> for StateParser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::Database;
 
     #[test]
     fn parse_statement_error_names_the_statement() {

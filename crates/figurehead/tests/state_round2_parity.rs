@@ -5,7 +5,7 @@
 //! colorizer. Examples come from the mermaid documentation
 //! (mermaid/packages/mermaid/src/docs/syntax/stateDiagram.md).
 
-use figurehead::core::{Database, Parser};
+use figurehead::core::Parser;
 use figurehead::plugins::state::{StateDatabase, StateParser, StateRenderer};
 use figurehead::CharacterSet;
 

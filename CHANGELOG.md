@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- `StateDatabase` is one list of scopes (the top level, each composite
+  body and each concurrent region), not a tree of nested databases.
+  `composite(id)`, `composites()` and `regions()` return `StateScope`
+  views; `composite_mut(id)` and `add_region()` return `StateScopeMut`
+  views. A walk of the tree is a loop, so a deep nest needs no deep stack.
+
 - `state::StateLayoutAlgorithm`, `state::StateLayoutResult` and
   `state::Orientation` are removed: state diagrams use the graph core.
 

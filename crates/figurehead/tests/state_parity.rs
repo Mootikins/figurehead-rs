@@ -3,7 +3,7 @@
 //! Each test uses real examples from the mermaid documentation
 //! (mermaid/packages/mermaid/src/docs/syntax/stateDiagram.md).
 
-use figurehead::core::{Database, Parser, StyleDefinition};
+use figurehead::core::{Parser, StyleDefinition};
 use figurehead::plugins::state::{
     NotePosition, StateDatabase, StateKind, StateParser, StateRenderer,
 };

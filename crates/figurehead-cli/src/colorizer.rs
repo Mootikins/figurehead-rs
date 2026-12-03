@@ -6,7 +6,7 @@
 use crossterm::style::{Color, Stylize};
 use figurehead::core::is_mark;
 use figurehead::plugins::flowchart::FlowchartDatabase;
-use figurehead::plugins::state::StateDatabase;
+use figurehead::plugins::state::{StateDatabase, StateScope};
 use figurehead::Database as DatabaseTrait;
 use std::collections::HashMap;
 
@@ -81,14 +81,30 @@ impl StyleInfo {
     /// are all visible to the colorizer.
     pub fn from_state_database(db: &StateDatabase) -> Self {
         let mut info = StyleInfo::default();
-        collect_state_styles(db, &mut info);
+        for scope in scopes(db) {
+            collect_state_styles(scope, &mut info);
+        }
         info
     }
 }
 
-/// Recursively collect classDefs, node classes, and inline styles from a
-/// state database subtree into `info`
-fn collect_state_styles(db: &StateDatabase, info: &mut StyleInfo) {
+/// Each scope of a state database: the top level, then the regions and
+/// the composite bodies of each scope, in the order of a walk of the tree
+/// (a loop with a stack, not a recursion)
+fn scopes(db: &StateDatabase) -> Vec<StateScope<'_>> {
+    let mut out = Vec::new();
+    let mut stack = vec![db.root()];
+    while let Some(scope) = stack.pop() {
+        out.push(scope);
+        stack.extend(scope.composites().into_iter().rev().map(|(_, c)| c));
+        stack.extend(scope.regions().into_iter().rev());
+    }
+    out
+}
+
+/// Collect the classDefs, node classes, and inline styles of one scope of
+/// a state database into `info`
+fn collect_state_styles(db: StateScope<'_>, info: &mut StyleInfo) {
     for (name, style) in db.class_definitions() {
         if let Some(fill) = &style.fill {
             info.class_defs.insert(name.to_string(), fill.to_string());
@@ -104,12 +120,6 @@ fn collect_state_styles(db: &StateDatabase, info: &mut StyleInfo) {
             }
         }
     }
-    for region in db.regions() {
-        collect_state_styles(region, info);
-    }
-    for (_, child) in db.composites() {
-        collect_state_styles(child, info);
-    }
 }
 
 /// Colorize state-diagram output based on styles from the parsed database
@@ -124,7 +134,9 @@ pub fn colorize_state_output(output: &str, db: &StateDatabase, styles: &StyleInf
     }
 
     let mut label_colors: HashMap<String, Color> = HashMap::new();
-    collect_state_label_colors(db, styles, &mut label_colors);
+    for scope in scopes(db) {
+        collect_state_label_colors(scope, styles, &mut label_colors);
+    }
 
     if label_colors.is_empty() {
         return output.to_string();
@@ -133,9 +145,9 @@ pub fn colorize_state_output(output: &str, db: &StateDatabase, styles: &StyleInf
     colorize_by_labels(output, &label_colors)
 }
 
-/// Recursively map rendered state labels to their resolved colors
+/// Map the rendered state labels of one scope to their resolved colors
 fn collect_state_label_colors(
-    db: &StateDatabase,
+    db: StateScope<'_>,
     styles: &StyleInfo,
     label_colors: &mut HashMap<String, Color>,
 ) {
@@ -145,12 +157,6 @@ fn collect_state_label_colors(
                 label_colors.insert(node.label.clone(), color);
             }
         }
-    }
-    for region in db.regions() {
-        collect_state_label_colors(region, styles, label_colors);
-    }
-    for (_, child) in db.composites() {
-        collect_state_label_colors(child, styles, label_colors);
     }
 }
 
