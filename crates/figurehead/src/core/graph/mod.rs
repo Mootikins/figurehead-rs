@@ -610,20 +610,20 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
 }
 
 /// The search states that the route searches of one layout may visit
-/// together: one for each `CELLS_PER_WORK` cells of the first layout and
-/// `EDGE_WORK` for each edge, at least `MIN_WORK`, so that no input runs
-/// for minutes. A failed edge after that gets its
-/// fallback route and a Violation.
+/// together: `CELL_WORK` for each cell of the first layout and
+/// `EDGE_WORK` for each edge, at least `MIN_WORK`. It is a guard against
+/// an input that would take minutes; a normal input does not spend it. A
+/// failed edge after that gets its fallback route and a Violation.
 fn work_budget(size: Size, edges: usize) -> u64 {
-    (size.w as u64 * size.h as u64 / CELLS_PER_WORK + EDGE_WORK * edges as u64).max(MIN_WORK)
+    (CELL_WORK * size.w as u64 * size.h as u64 + EDGE_WORK * edges as u64).max(MIN_WORK)
 }
 
-/// The cells of the first layout for each search state of the budget
-const CELLS_PER_WORK: u64 = 4;
+/// The search states for each cell of the first layout
+const CELL_WORK: u64 = 16;
 /// The least work budget: a small layout never meets the budget
 const MIN_WORK: u64 = 2_000_000;
 /// The search states for each edge
-const EDGE_WORK: u64 = 500;
+const EDGE_WORK: u64 = 1000;
 
 /// The failures of one round. A label without a fallback row of its own
 /// counts two times, so a round that gives it a row is better.
