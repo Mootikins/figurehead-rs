@@ -1,9 +1,19 @@
-┌──────────────────────┐             ┌──────────────────┐
-│   <<requirement>>    │             │   <<element>>    │
-│       test_req       │             │   test_entity    │
-├──────────────────────┤◀ satisfies ─├──────────────────┤
-│ id: 1                │             │ type: simulation │
-│ text: the test text. │             └──────────────────┘
+  ┌──────────────────┐
+  │   <<element>>    │
+  │   test_entity    │
+  ├──────────────────┤
+  │ type: simulation │
+  └─┬────────────────┘
+    │
+    │
+satisfies
+    ▼
+┌──────────────────────┐
+│   <<requirement>>    │
+│       test_req       │
+├──────────────────────┤
+│ id: 1                │
+│ text: the test text. │
 │ risk: high           │
 │ verifyMethod: test   │
 └──────────────────────┘
