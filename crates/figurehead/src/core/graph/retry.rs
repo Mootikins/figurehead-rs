@@ -127,6 +127,37 @@ pub(super) fn growth(
             }
         }
     };
+    // A gap outside the group that holds the edge (R8) does not help it:
+    // the side of the group that faces the gap grows instead. The result
+    // is the gaps inside (or without) the group, and these sides.
+    let (up, down) = match (ranks.across, ranks.back) {
+        (false, false) => (Side::Top, Side::Bottom),
+        (false, true) => (Side::Bottom, Side::Top),
+        (true, false) => (Side::Left, Side::Right),
+        (true, true) => (Side::Right, Side::Left),
+    };
+    let split = |e: usize, gaps: Vec<usize>| -> (Vec<usize>, Vec<(usize, Side)>) {
+        let Some((g, _)) = walls(e, None) else {
+            return (gaps, Vec::new());
+        };
+        let Some((first, last)) = ranks.group.get(g.0).copied().flatten() else {
+            return (gaps, Vec::new());
+        };
+        let mut sides = Vec::new();
+        let inner = gaps
+            .into_iter()
+            .filter(|&k| {
+                if k < first {
+                    sides.push((g.0, up));
+                } else if k >= last {
+                    sides.push((g.0, down));
+                }
+                first <= k && k < last
+            })
+            .collect();
+        (inner, sides)
+    };
+    let mut facing: Vec<(usize, Side, usize)> = Vec::new();
     let [before, older] = rounds;
     let mut rowless = vec![0; ranks.bands.len().saturating_sub(1)];
     let mut everywhere = 0;
@@ -157,13 +188,23 @@ pub(super) fn growth(
         if !own || before.0.contains(s) {
             margin = 2;
             beside(&edges[e], 2);
-            // In a group, the margin does not help: the side of the group
-            // nearest to the route grows.
-            pad(e, None, &|_| 2);
+            // In a group, the margin does not help. A self loop goes
+            // around its node: each side of the group grows, as the margin
+            // does around the layout. Another edge grows the side nearest
+            // to its route.
+            if edges[e].from == edges[e].to {
+                if let Some((g, _)) = walls(e, None) {
+                    facing.extend(Side::ALL.into_iter().map(|side| (g.0, side, 2)));
+                }
+            } else {
+                pad(e, None, &|_| 2);
+            }
         }
         if before.0.contains(s) && older.0.contains(s) {
             everywhere = 2;
         }
+        let (gaps, sides) = split(e, gaps);
+        facing.extend(sides.into_iter().map(|(g, side)| (g, side, 2)));
         grow(gaps, 2);
     }
     for u in unplaced {
@@ -175,6 +216,8 @@ pub(super) fn growth(
         };
         let along = if ranks.across { u.size.w } else { u.size.h };
         let (gaps, own) = gaps_of(ranks, &edges[u.edge], lanes, segment);
+        let (gaps, sides) = split(u.edge, gaps);
+        facing.extend(sides.into_iter().map(|(g, side)| (g, side, along + 2)));
         let across = if ranks.across { u.size.h } else { u.size.w };
         let again = before.1.iter().any(|b| b.same(u));
         if !own || again {
@@ -215,6 +258,12 @@ pub(super) fn growth(
     add.iter_mut()
         .zip(&rowless)
         .for_each(|(a, r)| *a = (*a).max(*r));
+    for (g, side, by) in facing {
+        match pads.iter_mut().find(|p| (p.0, p.1) == (g, side)) {
+            Some(p) => p.2 = p.2.max(by),
+            None => pads.push((g, side, by)),
+        }
+    }
     room.sort_unstable();
     pads.sort_unstable_by_key(|p| (p.0, p.1 as u8, p.2));
     Growth {

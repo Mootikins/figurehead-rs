@@ -2260,6 +2260,47 @@ mod tests {
         assert_eq!(outside, []);
     }
 
+    /// Review b4, B12 fixes round 2, item I1 (b12f2-foot2.mmd): a node with
+    /// six labelled self loops in a group, and a line to a node outside.
+    /// The failures inside the group grow the room inside the group, not
+    /// the rank gap outside it: no more failures than without the group
+    /// (b12f2-foot3.mmd), and no larger gap to the outside node.
+    #[test]
+    fn loops_in_a_group_grow_the_group_not_the_gap() {
+        let make = |grouped: bool| {
+            let mut list = Vec::new();
+            for _ in 0..6 {
+                let mut e = edge(n(0), n(0));
+                e.labels.middle = Some(Size::new(22, 1));
+                list.push(e);
+            }
+            list.push(edge(n(0), n(1)));
+            let group_of = grouped.then_some(0);
+            graph(
+                Direction::LeftRight,
+                vec![node(7, 5, group_of), node(5, 3, None)],
+                if grouped {
+                    vec![group(None, Size::new(4, 1))]
+                } else {
+                    vec![]
+                },
+                list,
+            )
+        };
+        let (plain, grouped) = (make(false), make(true));
+        let (a, b) = (layout(&plain), layout(&grouped));
+        let fails = |out: &Layout| out.violations.len();
+        assert!(
+            fails(&b) <= fails(&a),
+            "{:?} > {:?}",
+            b.violations,
+            a.violations
+        );
+        let gap_plain = a.nodes[1].x - a.nodes[0].right();
+        let gap_grouped = b.nodes[1].x - b.groups[0].rect.right();
+        assert!(gap_grouped <= gap_plain, "gap {gap_grouped} > {gap_plain}");
+    }
+
     /// Review of the B12 fixes, item 1 (b12-foot.mmd): the group grows by
     /// the size of a label without room, so each loop gets a route, and
     /// at most 6 of the 12 labels are footnotes, as before R8.
