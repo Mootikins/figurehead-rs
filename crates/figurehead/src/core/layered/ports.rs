@@ -7,6 +7,11 @@
 //! along the side. If not, the edges that may share a line (the same end
 //! at this node and the same look) take one cell together: one arrow
 //! (decision R-D1, choice c).
+//!
+//! A start or an end label stands beside its port, on the side away from
+//! the box, in the cells after the port column. On a side with such a
+//! label, each edge has its own cell, and the cells after each port hold
+//! its label: the ports and their labels stay inside the span.
 
 use super::acyclic::Look;
 use super::frame::Frame;
@@ -40,6 +45,27 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
                 .ports
                 .get(if lower { frame.lower } else { frame.upper });
             let cells = span.end.saturating_sub(span.start);
+            let widths: Vec<usize> = items
+                .iter()
+                .map(|&(k, _)| label_width(l, k, lower))
+                .collect();
+            if widths.iter().any(|&w| w > 0) {
+                // Each port, then its label
+                let need: usize = widths.iter().map(|w| 1 + w).sum();
+                if need > cells {
+                    crowded.extend(items.iter().map(|&(k, _)| k));
+                }
+                let mut at = left + span.start + cells.saturating_sub(need) / 2;
+                for (&(k, _), w) in items.iter().zip(widths) {
+                    if lower {
+                        ends[k].0 = at;
+                    } else {
+                        ends[k].1 = at;
+                    }
+                    at += 1 + w;
+                }
+                continue;
+            }
             // Each group of items takes one cell.
             let groups: Vec<Vec<usize>> = if items.len() <= cells {
                 items.iter().map(|&(k, _)| vec![k]).collect()
@@ -71,12 +97,27 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
 }
 
 /// The number of cells that the lower side and the upper side of each
-/// node need at least: one for each group of edges that can share a cell
+/// node need at least: one for each group of edges that can share a cell,
+/// or a cell for each edge and each start or end label on the side
 pub(crate) fn need(l: &Layered) -> Vec<[usize; 2]> {
+    let side = |items: &[(usize, usize)], lower: bool| {
+        let widths = items.iter().map(|&(k, _)| label_width(l, k, lower));
+        if widths.clone().any(|w| w > 0) {
+            widths.map(|w| 1 + w).sum()
+        } else {
+            merged(l, items, lower).len()
+        }
+    };
     at_sides(l)
         .iter()
-        .map(|[below, above]| [merged(l, below, true).len(), merged(l, above, false).len()])
+        .map(|[below, above]| [side(below, true), side(above, false)])
         .collect()
+}
+
+/// The width of the start or end label of dag edge `k` at its upper end
+/// (on the lower side of its node) or at its lower end
+fn label_width(l: &Layered, k: usize, lower: bool) -> usize {
+    l.edges[k].label_at(lower).map_or(0, |(across, _)| across)
 }
 
 /// The visible edges at the lower side and at the upper side of each
