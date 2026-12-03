@@ -9,7 +9,7 @@
 
 use super::channels::Channeled;
 use super::frame::Frame;
-use crate::core::graph::{EdgeLabels, Graph, Item, Layout, Path, Route, Rule, Violation};
+use crate::core::graph::{check, EdgeLabels, Graph, Layout, Path, Route};
 use crate::core::Rect;
 
 pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
@@ -92,24 +92,18 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             toward,
         });
     }
-    // The routes obey the rules by construction, except at a crowded side.
-    let violations = ported
-        .crowded
-        .iter()
-        .map(|&k| Violation {
-            rule: Rule::SharedCell,
-            item: Item::Edge(l.edges[k].edge),
-            other: None,
-        })
-        .collect();
-    Layout {
+    let mut layout = Layout {
         size: frame.extent(columns, rows),
         nodes,
         groups: Vec::new(),
         edges,
-        violations,
+        violations: Vec::new(),
         fallbacks: Vec::new(),
-    }
+    };
+    // The routes obey the rules by construction, except at a crowded
+    // side (see `ports::need`). The check finds each broken rule.
+    layout.violations = check(graph, &layout);
+    layout
 }
 
 /// Add the cells from the last cell of `cells` to `to`, on one axis

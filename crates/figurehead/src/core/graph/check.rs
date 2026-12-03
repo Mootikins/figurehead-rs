@@ -53,47 +53,61 @@ pub(crate) enum Rule {
     LeavesGroup,
 }
 
-/// One route cell
+/// One route cell, in 16 bytes: a large layout has many
 #[derive(Debug, Clone, Copy)]
 struct Visit {
-    x: usize,
-    y: usize,
-    edge: usize,
+    x: u32,
+    y: u32,
+    edge: u32,
     /// `None` at an end cell or a corner
     straight: Option<Axis>,
-    /// The end that the mark in this cell points to, if the cell holds a
-    /// mark
-    mark: Option<CellMark>,
+    /// The mark in this cell: 0 for none, 1 for the start mark, 2 for
+    /// the end mark (see `mark_at`)
+    mark: u8,
 }
 
-/// All route cells, sorted by row and by column, for a search by position
+impl Visit {
+    fn x(&self) -> usize {
+        self.x as usize
+    }
+
+    fn edge(&self) -> usize {
+        self.edge as usize
+    }
+
+    /// The end that the mark in this cell points to, and its kind
+    fn mark(&self, graph: &Graph) -> Option<CellMark> {
+        let edge = &graph.edges[self.edge()];
+        match self.mark {
+            1 => edge.marks.start.map(|m| (edge.from, m)),
+            2 => edge.marks.end.map(|m| (edge.to, m)),
+            _ => None,
+        }
+    }
+}
+
+/// All route cells, sorted by row, for a search by position
 struct Visits {
     by_row: Vec<Visit>,
-    by_column: Vec<Visit>,
 }
 
 impl Visits {
     fn new(mut by_row: Vec<Visit>) -> Self {
-        by_row.sort_by_key(|v| (v.y, v.x, v.edge));
-        let mut by_column = by_row.clone();
-        by_column.sort_by_key(|v| (v.x, v.y, v.edge));
-        Self { by_row, by_column }
+        by_row.sort_unstable_by_key(|v| (v.y, v.x, v.edge));
+        Self { by_row }
     }
 
     /// The visits in row `y`, columns `xs`
     fn row(&self, y: usize, xs: Range<usize>) -> &[Visit] {
-        let lo = self.by_row.partition_point(|v| (v.y, v.x) < (y, xs.start));
-        let hi = self.by_row.partition_point(|v| (v.y, v.x) < (y, xs.end));
+        let at = |v: &Visit, x: usize| (v.y as usize, v.x()) < (y, x);
+        let lo = self.by_row.partition_point(|v| at(v, xs.start));
+        let hi = self.by_row.partition_point(|v| at(v, xs.end));
         &self.by_row[lo..hi.max(lo)]
     }
 
     /// The visits in column `x`, rows `ys`
-    fn column(&self, x: usize, ys: Range<usize>) -> &[Visit] {
-        let lo = self
-            .by_column
-            .partition_point(|v| (v.x, v.y) < (x, ys.start));
-        let hi = self.by_column.partition_point(|v| (v.x, v.y) < (x, ys.end));
-        &self.by_column[lo..hi.max(lo)]
+    fn column(&self, x: usize, ys: Range<usize>) -> impl Iterator<Item = &Visit> {
+        ys.flat_map(move |y| self.row(y, x..x + 1))
     }
 
     /// The visits inside `r`, one row at a time
@@ -421,14 +435,19 @@ fn check_paths(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) -> Vi
             add(found, Rule::Path, item, None);
         }
 
+        let len = cells.len();
         for (k, &(x, y)) in cells.iter().enumerate() {
-            let straight = straight_at(cells, k);
-            let mark = mark_at(edge, k, cells.len());
+            // As `mark_at`
+            let mark = match (k == 0, k + 1 == len) {
+                (true, _) if edge.marks.start.is_some() => 1,
+                (_, true) if edge.marks.end.is_some() => 2,
+                _ => 0,
+            };
             visits.push(Visit {
-                x,
-                y,
-                edge: i,
-                straight,
+                x: x as u32,
+                y: y as u32,
+                edge: i as u32,
+                straight: straight_at(cells, k),
                 mark,
             });
         }
@@ -444,7 +463,7 @@ fn check_cells(layout: &Layout, visits: &Visits, found: &mut Vec<Violation>) {
             add(
                 found,
                 Rule::RouteInNode,
-                Item::Edge(EdgeId(v.edge)),
+                Item::Edge(EdgeId(v.edge())),
                 Some(node),
             );
         }
@@ -453,7 +472,7 @@ fn check_cells(layout: &Layout, visits: &Visits, found: &mut Vec<Violation>) {
     for (g, b) in layout.groups.iter().enumerate() {
         let r = b.rect;
         let mut breach = |v: &Visit| {
-            let item = Item::Edge(EdgeId(v.edge));
+            let item = Item::Edge(EdgeId(v.edge()));
             add(found, Rule::GroupFrame, item, Some(Item::Group(GroupId(g))));
         };
         visits.inside(b.title).for_each(&mut breach);
@@ -476,7 +495,7 @@ fn check_cells(layout: &Layout, visits: &Visits, found: &mut Vec<Violation>) {
         // across the border.
         for y in [r.y, r.bottom() - 1] {
             for v in visits.row(y, r.x..r.right()) {
-                if v.straight != Some(Axis::Down) || !inner_columns.contains(&v.x) {
+                if v.straight != Some(Axis::Down) || !inner_columns.contains(&v.x()) {
                     breach(v);
                 }
             }
@@ -504,46 +523,95 @@ type Cells = Vec<(usize, usize)>;
 
 /// R6
 fn check_shared(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec<Violation>) {
-    // Parallel edges: the same ends, the same cells
-    // (from, to, edge, sorted cells)
-    let mut routed: Vec<(End, End, usize, Cells)> = graph
+    // Parallel edges: the same ends, the same cells. Only the edges with
+    // the same ends need their cells.
+    let mut ends: Vec<(End, End, usize)> = graph
         .edges
         .iter()
         .zip(&layout.edges)
         .enumerate()
-        .filter_map(|(i, (e, r))| {
-            let mut cells = r.as_ref()?.cells.to_vec();
-            cells.sort_unstable();
-            Some((e.from, e.to, i, cells))
-        })
+        .filter(|(_, (_, r))| r.is_some())
+        .map(|(i, (e, _))| (e.from, e.to, i))
         .collect();
-    routed.sort_unstable();
-    for same_ends in routed.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
-        for (k, a) in same_ends.iter().enumerate() {
-            let hidden = |b: &(End, End, usize, Cells)| {
-                let within = |x: &Cells, y: &Cells| x.iter().all(|c| y.binary_search(c).is_ok());
-                within(&a.3, &b.3) || within(&b.3, &a.3)
-            };
-            for b in same_ends[k + 1..].iter().filter(|b| hidden(b)) {
-                let (a, b) = (Item::Edge(EdgeId(a.2)), Item::Edge(EdgeId(b.2)));
-                add(found, Rule::SharedCell, a, Some(b));
-            }
+    ends.sort_unstable();
+    for same_ends in ends.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+        if same_ends.len() < 2 {
+            continue;
         }
-    }
-
-    for same_cell in visits.by_row.chunk_by(|a, b| (a.x, a.y) == (b.x, b.y)) {
-        for (k, a) in same_cell.iter().enumerate() {
-            for b in &same_cell[k + 1..] {
-                let crossing = matches!((a.straight, b.straight), (Some(x), Some(y)) if x != y);
-                let shared =
-                    may_share(&graph.edges[a.edge], &graph.edges[b.edge]) && a.mark == b.mark;
-                if a.edge != b.edge && !crossing && !shared {
-                    let (a, b) = (Item::Edge(EdgeId(a.edge)), Item::Edge(EdgeId(b.edge)));
+        let cells: Vec<Cells> = same_ends
+            .iter()
+            .map(|&(_, _, i)| {
+                let mut cells = layout.edges[i]
+                    .as_ref()
+                    .map_or(Vec::new(), |r| r.cells.to_vec());
+                cells.sort_unstable();
+                cells
+            })
+            .collect();
+        let within = |x: &Cells, y: &Cells| x.iter().all(|c| y.binary_search(c).is_ok());
+        for k in 0..cells.len() {
+            for j in k + 1..cells.len() {
+                if within(&cells[k], &cells[j]) || within(&cells[j], &cells[k]) {
+                    let a = Item::Edge(EdgeId(same_ends[k].2));
+                    let b = Item::Edge(EdgeId(same_ends[j].2));
                     add(found, Rule::SharedCell, a, Some(b));
                 }
             }
         }
     }
+
+    // In one cell, two routes that cross straight are good. Each other
+    // pair must share. Thus the visits that do not go straight across
+    // must share with each other, and the visits that do not go straight
+    // down too. Each group can share if all its edges share a look and a
+    // mark, and all have the same start or all the same end: for three
+    // edges or more, two pairs that share by different ends force a third
+    // pair that does not. Only a group that cannot share needs the pairs,
+    // for the report.
+    let mut group: Vec<&Visit> = Vec::new();
+    for same_cell in visits.by_row.chunk_by(|a, b| (a.x, a.y) == (b.x, b.y)) {
+        if same_cell.len() < 2 {
+            continue;
+        }
+        for skip in [Axis::Across, Axis::Down] {
+            group.clear();
+            group.extend(same_cell.iter().filter(|v| v.straight != Some(skip)));
+            if group.len() < 2 || shares(graph, &group) {
+                continue;
+            }
+            for (k, a) in group.iter().enumerate() {
+                for b in &group[k + 1..] {
+                    let (ea, eb) = (&graph.edges[a.edge()], &graph.edges[b.edge()]);
+                    let shared = may_share(ea, eb) && a.mark(graph) == b.mark(graph);
+                    if a.edge != b.edge && !shared {
+                        let (a, b) = (Item::Edge(EdgeId(a.edge())), Item::Edge(EdgeId(b.edge())));
+                        add(found, Rule::SharedCell, a, Some(b));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// True if each pair of the visits in one cell may share it: the same
+/// edge, or two edges that `may_share` with the same mark
+fn shares(graph: &Graph, group: &[&Visit]) -> bool {
+    let first = group[0];
+    let edge = &graph.edges[first.edge()];
+    if group.iter().all(|v| v.edge == first.edge) {
+        return true;
+    }
+    let mark = first.mark(graph);
+    let alike = group.iter().all(|v| {
+        let e = &graph.edges[v.edge()];
+        e.shares() && e.style == edge.style && v.mark(graph) == mark
+    });
+    alike
+        && edge.shares()
+        && (group
+            .iter()
+            .all(|v| graph.edges[v.edge()].from == edge.from)
+            || group.iter().all(|v| graph.edges[v.edge()].to == edge.to))
 }
 
 /// True if each requested label has a rectangle of its size, and no other
@@ -596,8 +664,8 @@ fn check_labels(graph: &Graph, layout: &Layout, visits: &Visits, found: &mut Vec
         if !whole.contains(&label) {
             add(found, Rule::Label, item, None);
         }
-        for v in visits.inside(label).filter(|v| v.edge != edge) {
-            add(found, Rule::Label, item, Some(Item::Edge(EdgeId(v.edge))));
+        for v in visits.inside(label).filter(|v| v.edge() != edge) {
+            add(found, Rule::Label, item, Some(Item::Edge(EdgeId(v.edge()))));
         }
         // shortcut: each label against each group is O(labels x groups);
         // add an index if a diagram has many labels and many groups.

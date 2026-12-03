@@ -868,25 +868,30 @@ fn final_counts(best: &Best, edges: &[Edge], notes_before: usize) -> [usize; 3] 
 /// footnote counts again: a label in a footnote is farther from its line
 /// than a label that covers other lines.
 fn counts(out: &Layout) -> [usize; 3] {
-    let mut cells: Vec<((usize, usize), Option<Axis>)> = out
-        .edges
-        .iter()
-        .flatten()
-        .flat_map(|r| {
-            let cells = r.cells.to_vec();
-            (0..cells.len())
-                .map(|k| (cells[k], straight_at(&cells, k)))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    cells.sort_unstable_by_key(|c| c.0);
-    let crossings = cells
-        .chunk_by(|a, b| a.0 == b.0)
-        .filter(|same| {
-            same.iter().any(|c| c.1 == Some(Axis::Across))
-                && same.iter().any(|c| c.1 == Some(Axis::Down))
-        })
-        .count();
+    // Two bits for each cell: a route goes straight across it, a route
+    // goes straight down through it
+    let points = || out.edges.iter().flatten().flat_map(|r| r.cells.points());
+    let width = points().fold(out.size.w, |w, c| w.max(c.0 + 1));
+    let height = points().fold(out.size.h, |h, c| h.max(c.1 + 1));
+    let mut seen = vec![0u8; (width * height).div_ceil(4)];
+    let mut crossings = 0;
+    for route in out.edges.iter().flatten() {
+        let cells = route.cells.to_vec();
+        for (k, &(x, y)) in cells.iter().enumerate() {
+            let bit = match straight_at(&cells, k) {
+                Some(Axis::Across) => 1,
+                Some(Axis::Down) => 2,
+                None => continue,
+            };
+            let at = y * width + x;
+            let (byte, shift) = (at / 4, 2 * (at % 4));
+            let before = seen[byte] >> shift & 3;
+            seen[byte] |= bit << shift;
+            if before != 3 && before | bit == 3 {
+                crossings += 1;
+            }
+        }
+    }
     let notes = out.fallbacks.iter().filter(|f| f.note.is_some()).count();
     [texts::problem_count(out), notes, crossings]
 }

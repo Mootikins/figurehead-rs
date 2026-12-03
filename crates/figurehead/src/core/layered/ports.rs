@@ -18,11 +18,10 @@ use crate::core::graph::{Graph, Span};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ported {
     pub positioned: Positioned,
-    /// The port column of each dag edge at its upper end and at its lower end
+    /// The port column of each dag edge at its upper end and at its lower
+    /// end. Two groups of edges share a cell only if their side has too
+    /// few cells (see `need`).
     pub ends: Vec<(usize, usize)>,
-    /// The dag edges that share a port cell, but may not share it: their
-    /// side has too few cells (see `need`)
-    pub crowded: Vec<usize>,
 }
 
 pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
@@ -30,7 +29,6 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
     let l = &positioned.ordered.layered;
     let x = &positioned.x;
     let mut ends: Vec<(usize, usize)> = l.edges.iter().map(|e| (x[e.from], x[e.to])).collect();
-    let mut crowded = Vec::new();
     for (v, sides) in at_sides(l).iter_mut().enumerate() {
         let left = x[v] - l.width[v] / 2;
         let [below, above] = sides;
@@ -46,9 +44,6 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
             } else {
                 merged(l, items, lower)
             };
-            if groups.len() > cells {
-                crowded.extend(items.iter().map(|&(k, _)| k));
-            }
             for (g, group) in groups.iter().enumerate() {
                 let column = left + offset(span, g, groups.len());
                 for &k in group {
@@ -61,13 +56,7 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
             }
         }
     }
-    crowded.sort_unstable();
-    crowded.dedup();
-    Ported {
-        positioned,
-        ends,
-        crowded,
-    }
+    Ported { positioned, ends }
 }
 
 /// The number of cells that the lower side and the upper side of each
