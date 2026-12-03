@@ -220,7 +220,8 @@ fn interior(r: &Rect) -> Rect {
 
 /// The rows of a title of more rows below the top border, across the
 /// group inside its border: a state composite has its title row and its
-/// divider row there. No route and no box goes into them.
+/// divider row there. No box or label goes into them, and a route crosses
+/// them only straight down or up, as it crosses a border.
 pub(crate) fn title_band(b: &GroupBox) -> Option<Rect> {
     let inside = interior(&b.rect);
     (b.title.h > 1 && inside.w > 0).then(|| Rect::new(inside.x, inside.y, inside.w, b.title.h - 1))
@@ -455,8 +456,15 @@ fn check_cells(layout: &Layout, visits: &Visits, found: &mut Vec<Violation>) {
             add(found, Rule::GroupFrame, item, Some(Item::Group(GroupId(g))));
         };
         visits.inside(b.title).for_each(&mut breach);
+        // A route crosses the title rows straight down or up, as a border.
         if let Some(band) = title_band(b) {
-            visits.inside(band).for_each(&mut breach);
+            for y in band.y..band.bottom() {
+                for v in visits.row(y, band.x..band.right()) {
+                    if v.straight != Some(Axis::Down) {
+                        breach(v);
+                    }
+                }
+            }
         }
         if r.w == 0 || r.h == 0 {
             continue;

@@ -71,9 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could stand 2 columns apart (`1  0..N`).
 - Requirement: in LR and RL a line no longer meets a box on its divider
   row (the divider became `├`).
-- State diagrams: no line goes through the title row or the divider row
-  of a composite state. A line to an inner state enters at a side or at
-  the bottom. A composite state has one empty row below its divider.
+- State diagrams: a line crosses the title row and the divider row of a
+  composite state only straight down or up, and never covers the title
+  text. A composite state has one empty row below its divider, where the
+  arrow of a line from above stands.
 - State diagrams: a transition between two concurrent regions of one
   composite state is drawn across the divider, and the regions stay side
   by side. Before, it was not drawn, with no warning. A

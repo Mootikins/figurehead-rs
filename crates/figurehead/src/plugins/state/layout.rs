@@ -541,10 +541,11 @@ mod tests {
         );
     }
 
-    /// Review of B15, item I2 (demo/state.html#7): no route goes through
-    /// the title row or the divider row of a composite state.
+    /// Review of B15, item I2 and its review (demo/state.html#7): a route
+    /// crosses the title row and the divider row of a composite only
+    /// straight down or up, and Inactive --> Idle enters Idle from above.
     #[test]
-    fn no_route_crosses_the_title_or_the_divider_of_a_composite() {
+    fn a_route_crosses_the_title_rows_of_a_composite_only_straight() {
         let placed = layout(
             &parsed(
                 "stateDiagram-v2\n  state Active {\n    Idle\n  }\n  Inactive --> Idle: ACT\n  Active --> Active: LOG\n",
@@ -558,14 +559,29 @@ mod tests {
                 x > r.x && x + 1 < r.right() && (r.y + 1..=r.y + 2).contains(&y)
             };
             for route in out.edges.iter().flatten() {
-                assert!(!route.cells.iter().any(band), "{r:?} {:?}", route.cells);
+                let cells = &route.cells;
+                for k in 0..cells.len() {
+                    if band(&cells[k]) {
+                        let straight = k > 0
+                            && k + 1 < cells.len()
+                            && cells[k - 1].0 == cells[k].0
+                            && cells[k + 1].0 == cells[k].0;
+                        assert!(straight, "{r:?} {cells:?}");
+                    }
+                }
             }
         }
+        let (inactive, idle) = (state_box(&placed, "Inactive"), state_box(&placed, "Idle"));
+        assert!(
+            out.edges.iter().flatten().any(|route| {
+                let (first, last) = (route.cells[0], route.cells[route.cells.len() - 1]);
+                first.1 == inactive.bottom() && last.1 + 1 == idle.y
+            }),
+            "{:?}",
+            out.edges
+        );
     }
 
-    /// Review of B15, item I1 (b15-choice-side.mmd, b15-choice-lr.mmd):
-    /// each line meets the glyph of a choice, and no arrow lands on the
-    /// start of another line.
     #[test]
     fn each_line_of_a_choice_meets_its_glyph_at_its_own_cell() {
         let side = "stateDiagram-v2\n  state c <<choice>>\n  A --> c\n  c --> B\n  c --> C\n  D --> c\n  B --> c\n  C --> c\n";
