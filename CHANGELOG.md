@@ -136,6 +136,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because they do not agree on these widths.
 ### Fixed
 
+- Flowchart: a circle, a double circle, a box diamond, a hexagon, a
+  cylinder, a parallelogram and a trapezoid show each line of a `<br>`
+  label on its own row inside the shape. Before, these shapes joined the
+  lines on one row that was wider than the shape. A tall or inline
+  diamond still joins the lines, and its size now holds the joined text.
+
 - Graph layout: a line from outside a group to a member in its first rank
   no longer goes around the member to avoid the group title: the member
   stands beside the title, and the line meets it straight (plan rule 1.2).

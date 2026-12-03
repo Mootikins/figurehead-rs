@@ -133,7 +133,15 @@ impl FlowchartLayoutAlgorithm {
 
     /// Calculate node dimensions based on shape and label
     fn calculate_node_size(&self, label: &str, shape: NodeShape) -> (usize, usize) {
-        let wrapped_lines = self.wrap_label(label);
+        // A tall or inline diamond shows its lines joined on one row (see
+        // the renderer); the other shapes show each line.
+        use crate::core::DiamondStyle;
+        let one_row = shape == NodeShape::Diamond && self.config.diamond_style != DiamondStyle::Box;
+        let wrapped_lines = if one_row {
+            vec![label.replace('\n', " ")]
+        } else {
+            self.wrap_label(label)
+        };
         let label_width = wrapped_lines
             .iter()
             .map(|l| text_cells(l.as_str()))

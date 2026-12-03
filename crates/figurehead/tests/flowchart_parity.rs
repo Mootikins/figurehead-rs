@@ -1000,3 +1000,54 @@ fn quoted_link_label_on_two_lines_shows_two_lines() {
         assert!(!output.contains("twolines"), "{output}");
     }
 }
+
+/// Review of the B12 fixes, item 4 (docs/examples.md#4): each shape shows
+/// each line of a `<br>` label inside the shape, on its own row.
+#[test]
+fn each_shape_holds_each_line_of_its_label() {
+    use figurehead::core::{CharacterSet, DiamondStyle};
+    let shapes = [
+        ("((", "))"),
+        ("(((", ")))"),
+        ("{{", "}}"),
+        ("[(", ")]"),
+        ("[/", "/]"),
+        ("[\\", "\\]"),
+        ("[/", "\\]"),
+        ("[\\", "/]"),
+        ("{", "}"),
+    ];
+    for (open, close) in shapes {
+        let input = format!("flowchart TB\n  A{open}first line<br>second line{close}\n");
+        let db = parse(&input);
+        for (renderer, tall) in [
+            (FlowchartRenderer::new(), false),
+            (
+                FlowchartRenderer::with_styles(CharacterSet::Unicode, DiamondStyle::Tall),
+                true,
+            ),
+        ] {
+            let output = renderer.render(&db).unwrap();
+            // A tall diamond has one row as wide as its text: it shows the
+            // lines joined, inside the shape.
+            let texts: &[&str] = if tall && open == "{" {
+                &["first line second line"]
+            } else {
+                &["first line", "second line"]
+            };
+            for &text in texts {
+                let row = output
+                    .lines()
+                    .find(|l| l.contains(text))
+                    .unwrap_or_else(|| panic!("{open}{close}: no row with {text}:\n{output}"));
+                let at = row.find(text).unwrap();
+                let (before, after) = (&row[..at], &row[at + text.len()..]);
+                let joined = texts.len() == 2 && row.contains("first line second line");
+                assert!(
+                    !joined && before.trim() != "" && after.trim() != "",
+                    "{open}{close}: {text} is not inside the shape:\n{output}"
+                );
+            }
+        }
+    }
+}

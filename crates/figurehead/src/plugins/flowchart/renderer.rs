@@ -72,9 +72,13 @@ impl FlowchartRenderer {
         shape: NodeShape,
         label: &str,
     ) {
-        // Shapes that render the label on a single line can't show embedded
-        // newlines (from <br>); collapse them to spaces there.
+        // A tall or inline diamond has one row for its text: it shows the
+        // lines of a `<br>` label joined (its size uses the joined text).
         let flat_label = label.replace('\n', " ");
+        let diamond_label = match self.diamond_style {
+            DiamondStyle::Box => label,
+            DiamondStyle::Tall | DiamondStyle::Inline => flat_label.as_str(),
+        };
         match shape {
             NodeShape::Rectangle => {
                 self.draw_rectangle(canvas, node, label, BoxChars::rectangle(self.style))
@@ -84,16 +88,16 @@ impl FlowchartRenderer {
                 self.draw_rectangle(canvas, node, label, BoxChars::rounded(self.style))
             }
             NodeShape::Stadium => self.draw_stadium(canvas, node, label),
-            NodeShape::Diamond => self.draw_diamond(canvas, node, &flat_label),
-            NodeShape::Circle | NodeShape::Terminal => self.draw_circle(canvas, node, &flat_label),
-            NodeShape::DoubleCircle => self.draw_double_circle(canvas, node, &flat_label),
-            NodeShape::Hexagon => self.draw_hexagon(canvas, node, &flat_label),
+            NodeShape::Diamond => self.draw_diamond(canvas, node, diamond_label),
+            NodeShape::Circle | NodeShape::Terminal => self.draw_circle(canvas, node, label),
+            NodeShape::DoubleCircle => self.draw_double_circle(canvas, node, label),
+            NodeShape::Hexagon => self.draw_hexagon(canvas, node, label),
             NodeShape::Asymmetric => self.draw_asymmetric(canvas, node, label),
-            NodeShape::Cylinder => self.draw_cylinder(canvas, node, &flat_label),
-            NodeShape::Parallelogram => self.draw_parallelogram(canvas, node, &flat_label),
-            NodeShape::ParallelogramAlt => self.draw_parallelogram_alt(canvas, node, &flat_label),
-            NodeShape::Trapezoid => self.draw_trapezoid(canvas, node, &flat_label),
-            NodeShape::TrapezoidAlt => self.draw_trapezoid_alt(canvas, node, &flat_label),
+            NodeShape::Cylinder => self.draw_cylinder(canvas, node, label),
+            NodeShape::Parallelogram => self.draw_parallelogram(canvas, node, label),
+            NodeShape::ParallelogramAlt => self.draw_parallelogram_alt(canvas, node, label),
+            NodeShape::Trapezoid => self.draw_trapezoid(canvas, node, label),
+            NodeShape::TrapezoidAlt => self.draw_trapezoid_alt(canvas, node, label),
         }
     }
 
@@ -192,8 +196,7 @@ impl FlowchartRenderer {
         let mid_y = y + h / 2;
         canvas.set_char(x, mid_y, '<');
         canvas.set_char(x + w - 1, mid_y, '>');
-        let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
-        canvas.draw_text(label_x.max(x + 1), mid_y, label);
+        draw_lines(canvas, node, label, 1);
 
         // Upper and lower slants
         for row in 1..h - 1 {
@@ -248,14 +251,12 @@ impl FlowchartRenderer {
         canvas.set_char(x + w - 1, y, top_right);
 
         // Middle walls and label
-        let label_y = y + h / 2;
         for row in 1..h - 1 {
             let wall = if self.style.is_ascii() { '|' } else { '│' };
             canvas.set_char(x, y + row, wall);
             canvas.set_char(x + w - 1, y + row, wall);
         }
-        let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
-        canvas.draw_text(label_x.max(x + 1), label_y, label);
+        draw_lines(canvas, node, label, 1);
 
         // Bottom rim mirrors top
         let bottom_left = if self.style.is_ascii() { '+' } else { '╰' };
@@ -298,12 +299,8 @@ impl FlowchartRenderer {
                 canvas.set_char(left_x, row_y, '/');
                 canvas.set_char(right_x, row_y, '/');
             }
-
-            if row == h / 2 {
-                let label_x = left_x + (w.saturating_sub(text_cells(label))) / 2;
-                canvas.draw_text(label_x.max(left_x + 1), row_y, label);
-            }
         }
+        draw_lines(canvas, node, label, 2);
     }
 
     fn draw_trapezoid(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str) {
@@ -330,11 +327,8 @@ impl FlowchartRenderer {
             let right_x = x + w - 1 - row.min(top_padding);
             canvas.set_char(left_x, y + row, '/');
             canvas.set_char(right_x, y + row, '\\');
-            if row == h / 2 {
-                let label_x = left_x + (right_x + 1).saturating_sub(left_x + text_cells(label)) / 2;
-                canvas.draw_text(label_x.max(left_x + 1), y + row, label);
-            }
         }
+        draw_lines(canvas, node, label, 1 + top_padding);
 
         // Base
         let base_left = if self.style.is_ascii() { '+' } else { '└' };
@@ -371,12 +365,12 @@ impl FlowchartRenderer {
                 }
                 canvas.set_char(x + w - 1, y, corner);
 
-                // Middle row(s) with label
-                let mid_y = y + h / 2;
-                canvas.set_char(x, mid_y, vert);
-                canvas.set_char(x + w - 1, mid_y, vert);
-                let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
-                canvas.draw_text(label_x.max(x + 1), mid_y, label);
+                // Middle rows with the lines of the label
+                for row in y + 1..y + h - 1 {
+                    canvas.set_char(x, row, vert);
+                    canvas.set_char(x + w - 1, row, vert);
+                }
+                draw_lines(canvas, node, label, 1);
 
                 // Bottom row
                 canvas.set_char(x, y + h - 1, corner);
@@ -590,10 +584,7 @@ impl FlowchartRenderer {
             canvas.set_char(x + w - 1, y + row, ')');
         }
 
-        // Label
-        let label_y = y + h / 2;
-        let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
-        canvas.draw_text(label_x.max(x + 1), label_y, label);
+        draw_lines(canvas, node, label, 1);
 
         // Bottom
         for i in 0..w {
@@ -681,10 +672,7 @@ impl FlowchartRenderer {
             canvas.set_char(x + w - 1, y + row, ')');
         }
 
-        // Label
-        let label_y = y + h / 2;
-        let label_x = x + (w.saturating_sub(text_cells(label))) / 2;
-        canvas.draw_text(label_x.max(x + 2), label_y, label);
+        draw_lines(canvas, node, label, 2);
 
         // Bottom
         for i in 0..w {
@@ -723,12 +711,8 @@ impl FlowchartRenderer {
                 canvas.set_char(left_x, row_y, '\\');
                 canvas.set_char(right_x, row_y, '\\');
             }
-
-            if row == h / 2 {
-                let label_x = left_x + (w.saturating_sub(text_cells(label))) / 2;
-                canvas.draw_text(label_x.max(left_x + 1), row_y, label);
-            }
         }
+        draw_lines(canvas, node, label, 2);
     }
 
     /// Trapezoid-alt (inverted): wide top, narrow base
@@ -757,11 +741,8 @@ impl FlowchartRenderer {
             let right_x = x + w - 1 - row.min(bottom_padding);
             canvas.set_char(left_x, y + row, '\\');
             canvas.set_char(right_x, y + row, '/');
-            if row == h / 2 {
-                let label_x = left_x + (right_x + 1).saturating_sub(left_x + text_cells(label)) / 2;
-                canvas.draw_text(label_x.max(left_x + 1), y + row, label);
-            }
         }
+        draw_lines(canvas, node, label, 1 + bottom_padding);
 
         // Narrow base
         let base_left = x + bottom_padding;
@@ -771,6 +752,24 @@ impl FlowchartRenderer {
             canvas.set_char(i, y + h - 1, span_char);
         }
         canvas.set_char(base_right, y + h - 1, '/');
+    }
+}
+
+/// The lines of `label`, each centered between the columns `inset` cells
+/// inside the left and the right side of the node, and the lines together
+/// centered in the rows between its top and its bottom row
+fn draw_lines(canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str, inset: usize) {
+    let (x, y, w, h) = (node.x, node.y, node.width, node.height);
+    let lines = wrap_node_label(label, MAX_LABEL_WIDTH);
+    let start_y = y + h.saturating_sub(lines.len()) / 2;
+    let (left, right) = (x + inset, (x + w).saturating_sub(inset));
+    for (i, line) in lines.iter().enumerate() {
+        let row = start_y + i;
+        if row > y && row + 1 < y + h {
+            let width = text_cells(line.as_str());
+            let at = left + right.saturating_sub(left + width) / 2;
+            canvas.draw_text(at, row, line);
+        }
     }
 }
 
