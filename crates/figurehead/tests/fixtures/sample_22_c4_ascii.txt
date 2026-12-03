@@ -1,11 +1,12 @@
-                               System Context diagram for Internet Banking System
-                          Uses
-+-------------------------+    +--------------------------+    +---------------------+    +---------------------+
-| Banking Customer        |    | Internet Banking         |    | E-mail System       |    | Mainframe Banking   |
-| <<person>>              |--->| System                   |    | <<external system>> |    | System              |
-|                         |    | <<system>>               |--->|                     |    | <<external system>> |
-| A customer of the bank. |    |                          |    | The internal e-mail |    |                     |
-+-------------------------+    | Allows customers to view |    | system.             |    | Stores core banking |
-                               | account information.     |    +---------------------+    | information.        |
-                               +--------------------------+-Sends-e-mails-[SMTP]--------->+---------------------+
-                                                            Reads and writes [XML/HTTPS]
+                                                                         System Context diagram for Internet Banking System
+
++-------------------------+                                +--------------------------+                                +---------------------+                                +---------------------+
+| Banking Customer        |                                | Internet Banking         |                                | E-mail System       |                                | Mainframe Banking   |
+| <<person>>              +---------------Uses------------>| System                   +-------Sends e-mails [SMTP]---->| <<external system>> |                                | System              |
+|                         |                                | <<system>>               |                                |                     |                                | <<external system>> |
+| A customer of the bank. |                                |                          |                                | The internal e-mail |                                |                     |
++-------------------------+                                | Allows customers to view |                                | system.             |                                | Stores core banking |
+                                                           | account information.     |                                +---------------------+                                | information.        |
+                                                           +------------------------+-+                                                                                       +---------------------+
+                                                                                    |                                                                                           ^
+                                                                                    +--------------------------------Reads and writes [XML/HTTPS]-------------------------------+
