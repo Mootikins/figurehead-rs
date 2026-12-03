@@ -64,6 +64,8 @@ impl C4Renderer {
             config: self.config,
             gaps: layout::Gaps {
                 down: if labels.is_empty() { plain.down } else { 4 },
+                // Room for a line between two nested borders
+                pad: if labels.is_empty() { plain.pad } else { 2 },
                 labels,
                 ..plain
             },
@@ -283,7 +285,7 @@ impl C4Renderer {
             .map(|item| self.item_block(item, element_chars, boundary_chars))
             .collect();
         let inner = layout::flow(children, &self.gaps);
-        let mut block = layout::framed(inner, &boundary.caption(), boundary_chars);
+        let mut block = layout::framed(inner, &boundary.caption(), boundary_chars, self.gaps.pad);
         if !boundary.alias.is_empty() {
             block.rects.push((
                 boundary.alias.clone(),

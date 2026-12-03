@@ -561,7 +561,8 @@ fn failures(routed: &Routed, unplaced: &[Unplaced]) -> usize {
 /// Route the edges between boxes that the plugin placed itself (for
 /// example, the row flow of C4): no ranks and no retry. `nodes` and `groups`
 /// hold the rectangles of the nodes and the groups of `graph`, inside a
-/// layout of `size`. The routes can use a margin around the layout. A label
+/// layout of `size`. The routes can use a margin around the layout, as
+/// wide as the longest label plus 2. A label
 /// without room gets a fallback or a footnote, as in `layout`.
 ///
 /// The result is trimmed; the second value is the shift `(dx, dy)` of the
@@ -574,6 +575,19 @@ pub(crate) fn layout_placed(
     size: Size,
 ) -> (Layout, (usize, usize)) {
     let edges = &graph.edges;
+    // The margin holds the longest label beside a line that goes around
+    // the boxes; the trim removes the margin that no line uses.
+    let margin = edges
+        .iter()
+        .flat_map(|e| {
+            e.labels
+                .places()
+                .into_iter()
+                .flatten()
+                .map(|l| l.w.max(l.h))
+        })
+        .max()
+        .map_or(route::MARGIN, |w| (w + 2).max(route::MARGIN));
     let boxes = Boxes::new(
         graph,
         Placement {
@@ -585,13 +599,13 @@ pub(crate) fn layout_placed(
             ranks: Ranks::default(),
         },
     )
-    .grown(route::MARGIN);
+    .grown(margin);
     let mut routed = route(&boxes, edges);
     let occupied = route::route_fallbacks(&boxes, edges, &mut routed.routes);
     let (labels, unplaced) = place_labels(edges, &routed.routes, &occupied, boxes.size);
     let best = Best::of(&boxes, &routed, &labels, &unplaced);
     let (out, (x0, y0)) = best.finish(edges).trimmed_by();
-    (out, (route::MARGIN - x0, route::MARGIN - y0))
+    (out, (margin - x0, margin - y0))
 }
 
 /// The round of the retry with the fewest failures

@@ -15,6 +15,8 @@ pub const SHAPES_PER_ROW: usize = 4;
 pub struct Gaps {
     /// The least gap between two blocks of a row
     pub across: usize,
+    /// The space between a boundary border and its children
+    pub pad: usize,
     pub down: usize,
     /// Each relationship label: its two aliases and its width. A gap
     /// between two blocks holds the longest label of the relationships
@@ -27,6 +29,7 @@ impl Gaps {
     pub fn plain() -> Self {
         Self {
             across: 4,
+            pad: 1,
             down: 2,
             labels: Vec::new(),
         }
@@ -103,11 +106,18 @@ pub fn boxed(content: &[String], chars: &BoxChars, min_inner: usize) -> Vec<Stri
 /// ║ <inner block>   ║
 /// ╚═════════════════╝
 /// ```
-pub fn framed(inner: Block, caption: &str, chars: &BoxChars) -> Block {
+/// `pad` is the space between the border and the inner block: `pad`
+/// columns at each side, and `pad - 1` empty rows at the top and the bottom.
+pub fn framed(inner: Block, caption: &str, chars: &BoxChars, pad: usize) -> Block {
     let caption_len = text_cells(caption);
     // inner content width; must fit `═ caption ` in the top border
     let inner_w = inner.width.max(caption_len + 3);
-    let total_w = inner_w + 4; // border + pad each side
+    let total_w = inner_w + 2 + 2 * pad; // border + pad each side
+    let empty = String::new();
+    let rows = (0..pad - 1)
+        .map(|_| &empty)
+        .chain(&inner.lines)
+        .chain((0..pad - 1).map(|_| &empty));
 
     let mut lines = Vec::with_capacity(inner.height() + 2);
     let mut top = String::new();
@@ -121,9 +131,10 @@ pub fn framed(inner: Block, caption: &str, chars: &BoxChars) -> Block {
     top.push(chars.top_right);
     lines.push(top);
 
-    for line in &inner.lines {
+    let space = " ".repeat(pad);
+    for line in rows {
         lines.push(format!(
-            "{} {} {}",
+            "{}{space}{}{space}{}",
             chars.vertical,
             pad_text(line, inner_w),
             chars.vertical
@@ -143,8 +154,8 @@ pub fn framed(inner: Block, caption: &str, chars: &BoxChars) -> Block {
             (
                 alias,
                 Rect {
-                    x: r.x + 2,
-                    y: r.y + 1,
+                    x: r.x + 1 + pad,
+                    y: r.y + pad,
                     ..r
                 },
             )
@@ -262,7 +273,7 @@ mod tests {
     fn framed_embeds_caption() {
         let chars = BoxChars::double(CharacterSet::Ascii);
         let inner = simple_block(10, 2, "a");
-        let block = framed(inner, "Cap", &chars);
+        let block = framed(inner, "Cap", &chars, 1);
         assert!(block.lines[0].starts_with("#= Cap ="));
         assert_eq!(block.lines[0].chars().count(), block.width);
         // inner rect shifted by frame border + padding
