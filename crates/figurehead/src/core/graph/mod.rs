@@ -414,7 +414,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
     let (mut labels, mut unplaced) =
         place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
     // The layout may grow to at most 4 times its first width plus height.
-    let cap = 8 * (boxes.size.w + boxes.size.h);
+    let cap = 4 * (boxes.size.w + boxes.size.h);
     let mut best = Best::of(&boxes, &routed, &labels, &unplaced);
     let mut calm = 0;
     let mut before: (Vec<Stuck>, Vec<Unplaced>) = (Vec::new(), Vec::new());
