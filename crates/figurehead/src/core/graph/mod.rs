@@ -520,17 +520,29 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
         // a node got room (the boxes move across the ranks). The failed
         // edges go first, and the others go around them.
         let changed = retry::changed_gaps(&ranks, &placed.ranks);
+        // Room beside a node moves the boxes across the ranks. A kept route
+        // moves with its two ends if they move by the same amount; the
+        // route stage tests that it is still legal (`fits`).
+        let across = |r: &Rect| if ranks.across { r.y } else { r.x } as i64;
+        let shift_of = |end: End| -> i64 {
+            let (old, new) = match end {
+                End::Node(v) => (boxes.nodes[v.0], placed.nodes[v.0]),
+                End::Group(g) => (boxes.groups[g.0].rect, placed.groups[g.0].rect),
+            };
+            across(&new) - (across(&old) - old_margin as i64)
+        };
         let kept: Vec<Option<Route>> = routed
             .routes
             .iter()
             .enumerate()
             .map(|(e, r)| {
-                let stays = add.room.is_empty()
-                    && add.everywhere == 0
-                    && !again[e]
-                    && !retry::crosses_change(&ranks, &edges[e], &changed);
+                let stays = !again[e] && !retry::crosses_change(&ranks, &edges[e], &changed);
                 let r = r.as_ref().filter(|_| stays)?;
-                retry::moved(r, &ranks, &placed.ranks, (old_margin, margin))
+                let shift = shift_of(edges[e].from);
+                if shift != shift_of(edges[e].to) {
+                    return None;
+                }
+                retry::moved(r, &ranks, &placed.ranks, (old_margin, margin), shift)
             })
             .collect();
         let first: Vec<usize> = routed.stuck.iter().map(|s| s.edge.0).collect();

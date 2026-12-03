@@ -229,6 +229,7 @@ pub(super) fn moved(
     old: &Ranks,
     new: &Ranks,
     margins: (usize, usize),
+    shift: i64,
 ) -> Option<Route> {
     // The regions along the ranks, in the frame where the ranks go down:
     // the room before rank 0, then each rank band and the gap after it,
@@ -282,7 +283,7 @@ pub(super) fn moved(
     for &(x, y) in &route.cells {
         let (along, across) = if old.across { (x, y) } else { (y, x) };
         let t = usize::try_from(flow(along as i64 - from_margin)? + to_margin).ok()?;
-        let c = usize::try_from(across as i64 - from_margin + to_margin).ok()?;
+        let c = usize::try_from(across as i64 - from_margin + to_margin + shift).ok()?;
         cells.push(if old.across { (t, c) } else { (c, t) });
     }
     Some(Route {
