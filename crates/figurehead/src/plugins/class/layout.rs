@@ -211,11 +211,8 @@ fn class_box(class: &Class) -> (String, Vec<String>, Vec<String>, Size) {
     (display_name, attrs, methods, Size::new(width, height))
 }
 
-/// The ports on the left and the right side of a class box of height `h`:
-/// the largest section between the divider rows, so that a line does not
-/// meet the border on a divider (`┼`). The rows that a box grows go to its
-/// last section.
-fn side_span(class: &Class, h: usize) -> graph::Span {
+/// The divider rows of a class box (see `Sides::off_dividers`)
+fn dividers(class: &Class) -> Vec<usize> {
     let header = 2 + usize::from(class.annotation.is_some());
     let mut dividers = Vec::new();
     if !class.attributes.is_empty() || !class.methods.is_empty() {
@@ -224,26 +221,7 @@ fn side_span(class: &Class, h: usize) -> graph::Span {
     if !class.attributes.is_empty() && !class.methods.is_empty() {
         dividers.push(header + 1 + class.attributes.len());
     }
-    // The sections between the top border, the dividers and the bottom
-    // border; the largest one, one cell away from a corner if it can be.
-    let bounds: Vec<usize> = std::iter::once(0)
-        .chain(dividers)
-        .chain(std::iter::once(h.saturating_sub(1)))
-        .collect();
-    let (start, end) = bounds
-        .windows(2)
-        .map(|w| (w[0] + 1, w[1]))
-        .max_by_key(|&(a, b)| (b.saturating_sub(a), a))
-        .unwrap_or((1, h.saturating_sub(1)));
-    let (inner_start, inner_end) = (start.max(2), end.min(h.saturating_sub(2)));
-    if inner_end > inner_start {
-        graph::Span {
-            start: inner_start,
-            end: inner_end,
-        }
-    } else {
-        graph::Span { start, end }
-    }
+    dividers
 }
 
 /// The mark kind of a head: each kind of head has its own, so that two
@@ -310,17 +288,10 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
         })
         .collect();
     let class_ports = |v: usize, size: Size| {
-        let mut ports = if looped[v] {
-            Sides::off_corners(size)
-        } else {
-            Sides::rank_sides(size, direction)
-        };
-        let side = side_span(&classes[v], size.h);
-        if ports.left.end > ports.left.start {
-            (ports.left, ports.right) = (side, side);
-        }
+        let dividers = dividers(&classes[v]);
+        let mut ports = Sides::off_dividers(size, direction, looped[v], &dividers);
         if noted.get(v).copied().unwrap_or(false) {
-            ports.right = side;
+            ports.right = graph::section(size.h, &dividers);
         }
         ports
     };

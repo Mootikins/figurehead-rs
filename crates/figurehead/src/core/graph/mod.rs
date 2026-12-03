@@ -182,6 +182,24 @@ impl Sides<Span> {
         ports
     }
 
+    /// As `rank_sides` (or `off_corners` if `all`), but the left and the
+    /// right side only have ports in the largest section between the
+    /// divider rows, so that a line does not meet the border on a divider
+    /// (`┼`). `dividers` are the rows of the dividers, in order. The rows
+    /// that a box grows go to its last section.
+    pub fn off_dividers(size: Size, direction: Direction, all: bool, dividers: &[usize]) -> Self {
+        let mut ports = if all {
+            Self::off_corners(size)
+        } else {
+            Self::rank_sides(size, direction)
+        };
+        if ports.left.end > ports.left.start {
+            let side = section(size.h, dividers);
+            (ports.left, ports.right) = (side, side);
+        }
+        ports
+    }
+
     /// As `inside_corners`, but a side of 6 cells or more keeps its ports
     /// one cell away from the corners, so that a junction does not touch
     /// a corner (`++` in ASCII)
@@ -198,6 +216,29 @@ impl Sides<Span> {
             (ports.left, ports.right) = (inner(size.h), inner(size.h));
         }
         ports
+    }
+}
+
+/// The largest section of a side of `h` rows between the borders and the
+/// divider rows: one cell away from a corner if it can be
+pub(crate) fn section(h: usize, dividers: &[usize]) -> Span {
+    let bounds: Vec<usize> = std::iter::once(0)
+        .chain(dividers.iter().copied())
+        .chain(std::iter::once(h.saturating_sub(1)))
+        .collect();
+    let (start, end) = bounds
+        .windows(2)
+        .map(|w| (w[0] + 1, w[1]))
+        .max_by_key(|&(a, b)| (b.saturating_sub(a), a))
+        .unwrap_or((1, h.saturating_sub(1)));
+    let (inner_start, inner_end) = (start.max(2), end.min(h.saturating_sub(2)));
+    if inner_end > inner_start {
+        Span {
+            start: inner_start,
+            end: inner_end,
+        }
+    } else {
+        Span { start, end }
     }
 }
 

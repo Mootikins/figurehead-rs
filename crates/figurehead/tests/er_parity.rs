@@ -669,3 +669,29 @@ fn a_crowded_diagram_keeps_each_label() {
         assert!(named, "{texts:?}");
     }
 }
+
+#[test]
+fn a_side_line_does_not_meet_a_divider() {
+    // LR (docs#10): a line on the divider row below the name turned the
+    // divider into `┼`.
+    let input = "erDiagram
+    direction LR
+    CUSTOMER ||--o{ ORDER : places
+    CUSTOMER {
+        string name
+        string custNumber
+        string sector
+    }
+    ORDER ||--|{ LINE-ITEM : contains
+    ORDER {
+        int orderNumber
+        string deliveryAddress
+    }
+    LINE-ITEM {
+        string productCode
+        int quantity
+        float pricePerUnit
+    }";
+    let out = render(input);
+    assert!(!out.contains('┼'), "{out}");
+}

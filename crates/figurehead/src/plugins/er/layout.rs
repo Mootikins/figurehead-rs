@@ -154,12 +154,10 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
     let looped: Vec<bool> = (0..boxes.len())
         .map(|v| rels.iter().any(|&(_, from, to)| from == v && to == v))
         .collect();
+    // An entity with attributes has a divider below its name (row 2).
     let ports = |v: usize, size: Size| {
-        if looped[v] {
-            Sides::off_corners(size)
-        } else {
-            Sides::rank_sides(size, direction)
-        }
+        let dividers: &[usize] = if boxes[v].1.is_empty() { &[] } else { &[2] };
+        Sides::off_dividers(size, direction, looped[v], dividers)
     };
     let graph = Graph {
         direction,

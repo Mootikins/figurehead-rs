@@ -128,6 +128,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because they do not agree on these widths.
 ### Fixed
 
+- ER: in LR and RL, a line met an entity box on the divider row below its
+  name, and the divider became `┼`. The side ports of an entity are now the
+  attribute rows, as for a class box.
+
 - A JSON log shows each skipped flowchart statement one time. The event
   `Skipped invalid statements` is removed. Before, it showed the statements
   again as escaped Debug text.
