@@ -129,6 +129,10 @@ struct Cell {
     /// False if routes of different weights meet in the cell
     one_weight: bool,
     mark: Option<char>,
+    /// True while each route in the cell goes straight through it
+    straight: bool,
+    /// The lines of a route that goes straight down or up through the cell
+    down: Option<Lines>,
 }
 
 /// Draw each route on the canvas, with the glyphs of its edge.
@@ -142,6 +146,9 @@ struct Cell {
 ///   of different weights meet (a thick and a dotted line cross) has the
 ///   light weight of its character set. Thus the order of the edges does
 ///   not change a glyph.
+/// - Where routes cross straight (each route goes straight through the
+///   cell), the cell shows the vertical route, as a bridge: `┼` means a
+///   join only.
 /// - A mark wins over a line.
 /// - An end without a mark joins the border of its box, with the weight of
 ///   the border.
@@ -185,7 +192,14 @@ pub(crate) fn draw_routes(
                 lines: g.lines,
                 one_weight: true,
                 mark: None,
+                straight: true,
+                down: None,
             });
+            let vertical = mask == LINE_UP | LINE_DOWN;
+            entry.straight &= vertical || mask == LINE_LEFT | LINE_RIGHT;
+            if vertical {
+                entry.down = Some(g.lines);
+            }
             entry.mask |= mask;
             entry.one_weight &= entry.lines.weight == g.lines.weight;
             entry.mark = entry.mark.or(mark);
@@ -200,8 +214,15 @@ pub(crate) fn draw_routes(
             if matches!(below, '+' | '#') {
                 return below;
             }
+            let all = LINE_UP | LINE_DOWN | LINE_LEFT | LINE_RIGHT;
             match line_bits(below) {
                 Some((bits, weight)) => line_glyph(style, weight, cell.mask | bits),
+                // Two routes cross: the vertical one goes over the other
+                // (`┼` only where routes join).
+                None if cell.straight && cell.mask == all => {
+                    let down = cell.down.unwrap_or(cell.lines);
+                    line_glyph(down.style, down.weight, LINE_UP | LINE_DOWN)
+                }
                 None if cell.one_weight => line_glyph(style, cell.lines.weight, cell.mask),
                 None => line_glyph(style, LineWeight::Light, cell.mask),
             }
@@ -391,7 +412,9 @@ mod tests {
         draw_routes(&mut canvas, &[a, b, c], glyphs);
         let got = canvas.to_string();
         let rows: Vec<&str> = got.lines().map(str::trim_end).collect();
-        assert_eq!(rows[1], "────┼────");
+        // Route c crosses the trunk: the trunk goes over it (the owner's
+        // rule: `┼` only where lines join).
+        assert_eq!(rows[1], "────│────");
         assert_eq!(rows[2], "  ┌─┴─┐");
         assert_eq!(rows[3], "  │   │");
     }
@@ -437,7 +460,8 @@ mod tests {
             let routes = [routes[order[0]].clone(), routes[order[1]].clone()];
             let weights = [Lines::thick(style), Lines::dotted(style)];
             draw_routes(&mut canvas, &routes, |e| plain(weights[order[e]]));
-            assert_eq!(canvas.get_char(2, 2), '┼', "{order:?}");
+            // A crossing shows the vertical line going over: no `┼`.
+            assert_eq!(canvas.get_char(2, 2), '┃', "{order:?}");
             assert_eq!(canvas.get_char(2, 0), '┃');
             assert_eq!(canvas.get_char(0, 2), '┄');
         }

@@ -28,7 +28,7 @@ pub(crate) fn layout_widened(
     if widen(graph, &out, (slack, share), ports) || grown {
         layout(graph)
     } else {
-        out
+        super::reported(out)
     }
 }
 

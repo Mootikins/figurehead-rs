@@ -485,7 +485,15 @@ pub(crate) fn inside(
 /// room can cover routes (see `place_labels`), but never a box or another
 /// label. If it has no such place either, it gets no rectangle.
 pub(crate) fn layout(graph: &Graph) -> Layout {
-    layout_with(graph, true).0
+    reported(layout_with(graph, true).0)
+}
+
+/// `out`, after a debug event with its number of crossings. A crossing
+/// shows only the vertical line in the drawing, so tools (cmp.py) read
+/// the number from the event.
+pub(crate) fn reported(out: Layout) -> Layout {
+    tracing::debug!(crossings = counts(&out)[2], "graph layout");
+    out
 }
 
 /// The layout, with the trim of unused growth if `trim` (see
@@ -1017,7 +1025,7 @@ pub(crate) fn layout_placed(
     let (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, &boxes, 0);
     let best = Best::of(&boxes, &routed, &labels, &unplaced);
     let (out, (x0, y0)) = best.finish(edges, 0).trimmed_by();
-    (out, (margin - x0, margin - y0))
+    (reported(out), (margin - x0, margin - y0))
 }
 
 /// The round of the retry with the fewest failures

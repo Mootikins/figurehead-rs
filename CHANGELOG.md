@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Graph core: a box with no line into it stands one rank before its
   nearest target, not in the first rank. Its lines are short and cross
   fewer lines (flowchart demo 6 and 7: 17 crossings to 8).
+- Graph core: where two lines cross, the cell shows the vertical line
+  going over the other (`│`, or `|` in ASCII), not `┼`. Thus `┼` only
+  marks a join of lines. The debug event "graph layout" gives the number
+  of crossings.
 - Graph core: a line with a label (a middle, start or end label) shares no
   cell with another line, so that its label reads as the label of that
   line only. A box grows for its labelled lines.
