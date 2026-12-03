@@ -194,7 +194,13 @@ pub(crate) fn draw_routes(
     for (&(x, y), cell) in &cells {
         let c = cell.mark.unwrap_or_else(|| {
             let style = cell.lines.style;
-            match line_bits(canvas.get_char(x, y)) {
+            let below = canvas.get_char(x, y);
+            // An ASCII junction (`+`, or `#` of a double border) has no
+            // known directions; it stays, so that the border is not cut.
+            if matches!(below, '+' | '#') {
+                return below;
+            }
+            match line_bits(below) {
                 Some((bits, weight)) => line_glyph(style, weight, cell.mask | bits),
                 None if cell.one_weight => line_glyph(style, cell.lines.weight, cell.mask),
                 None => line_glyph(style, LineWeight::Light, cell.mask),
@@ -259,6 +265,36 @@ mod tests {
         );
         draw_routes(&mut canvas, &[r], |_| glyphs);
         canvas.to_string()
+    }
+
+    /// A route across a double border in ASCII keeps the border
+    #[test]
+    fn a_route_across_an_ascii_double_border_keeps_it() {
+        let mut canvas = AsciiCanvas::new(9, 3);
+        canvas.draw_frame(
+            Rect::new(2, 0, 5, 3),
+            &BoxChars::double(CharacterSet::Ascii),
+        );
+        let r = route(
+            &[
+                (0, 1),
+                (1, 1),
+                (2, 1),
+                (3, 1),
+                (4, 1),
+                (5, 1),
+                (6, 1),
+                (7, 1),
+            ],
+            (Side::Left, Side::Right),
+        );
+        let lines = Lines::solid(CharacterSet::Ascii);
+        draw_routes(&mut canvas, &[r], |_| EdgeGlyphs {
+            lines,
+            start: None,
+            end: None,
+        });
+        assert_eq!(canvas.to_string().lines().nth(1), Some("--#---#-"));
     }
 
     #[test]
