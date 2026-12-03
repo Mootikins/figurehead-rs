@@ -16,10 +16,10 @@ places                                 |
  | date   placedAt       |             |
  | string status         |             |
  +----+------------------+             |
-      | 1                              |
-      |                                |
-   contains         +------------------+
-      | 1..N        | 0..N     ordered in
+      | 1           +------------------+
+      |             |        ordered in
+   contains         |
+      | 1..N        | 0..N
      ++-------------++
      |   LINE-ITEM   |
      +---------------+
