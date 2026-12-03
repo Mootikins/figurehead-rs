@@ -259,6 +259,12 @@ mod tests {
         }];
         let placed = label_texts(&layout, &texts, 1);
         let named = problems(&layout, &placed, |_| String::new());
-        assert_eq!(super::super::counts(&layout).0, named.len());
+        assert_eq!(super::super::counts(&layout)[0], named.len());
+        // A footnote counts again: a trim must not move a label from its
+        // line into a footnote.
+        let mut covers = layout.clone();
+        covers.fallbacks[0].note = None;
+        assert_eq!(super::super::counts(&covers), [1, 0, 0]);
+        assert_eq!(super::super::counts(&layout), [1, 1, 0]);
     }
 }

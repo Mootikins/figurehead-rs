@@ -725,9 +725,9 @@ fn keep(
 ///
 /// Each attempt places the graph again with less growth; the routes move
 /// with their ends (`keep`), and the route stage tests each kept route.
-/// An attempt is taken only if the final layout has no more violations
-/// and no more crossings than the layout before the trim. All attempts
-/// together are at most `TRIM_TRIES`:
+/// An attempt is taken only if the final layout has no more problems, no
+/// more footnotes and no more crossings than the layout before the trim
+/// (`counts`). All attempts together are at most `TRIM_TRIES`:
 /// - the room of all nodes at once: none, else half;
 /// - the unused pad cells of all sides of all groups at once (the lines
 ///   next to the border, after the normal padding, with no box, group or
@@ -765,8 +765,8 @@ fn trim_pads(graph: &Graph, mut best: Best, notes_before: usize) -> Best {
             notes_before,
         );
         let candidate = Best::of(&boxes, &routed, &labels, &unplaced);
-        let (violations, crossings) = final_counts(&candidate, edges, notes_before);
-        if violations > limit.0 || crossings > limit.1 {
+        let counts = final_counts(&candidate, edges, notes_before);
+        if counts.iter().zip(&limit).any(|(n, most)| n > most) {
             return false;
         }
         *best = candidate;
@@ -825,13 +825,16 @@ fn trim_pads(graph: &Graph, mut best: Best, notes_before: usize) -> Best {
     best
 }
 
-/// The problems and the crossings of the final layout of `best`
-fn final_counts(best: &Best, edges: &[Edge], notes_before: usize) -> (usize, usize) {
+/// The problems, the footnotes and the crossings of the final layout of
+/// `best`
+fn final_counts(best: &Best, edges: &[Edge], notes_before: usize) -> [usize; 3] {
     counts(&best.clone().finish(edges, notes_before))
 }
 
-/// The problems and the crossings of a final layout
-fn counts(out: &Layout) -> (usize, usize) {
+/// The problems, the footnotes and the crossings of a final layout. A
+/// footnote counts again: a label in a footnote is farther from its line
+/// than a label that covers other lines.
+fn counts(out: &Layout) -> [usize; 3] {
     let mut cells: Vec<((usize, usize), Option<Axis>)> = out
         .edges
         .iter()
@@ -846,7 +849,8 @@ fn counts(out: &Layout) -> (usize, usize) {
                 && same.iter().any(|c| c.1 == Some(Axis::Down))
         })
         .count();
-    (texts::problem_count(out), crossings)
+    let notes = out.fallbacks.iter().filter(|f| f.note.is_some()).count();
+    [texts::problem_count(out), notes, crossings]
 }
 
 /// The number of lines (rows or columns) next to the border of group `g`
