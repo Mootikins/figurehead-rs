@@ -124,8 +124,22 @@ fn text_size(text: &str) -> Size {
 
 /// The ports of a box: the sides that face the next and the previous rank.
 /// A line from a side across the ranks makes a long run beside the box.
+///
+/// A port stays one cell away from a corner if the side has room (6 cells
+/// or more), so that the junction does not touch the corner (`++` in
+/// ASCII).
 fn ports(size: Size, direction: ErDirection) -> Sides<Span> {
     let mut ports = Sides::inside_corners(size);
+    let inner = |len: usize| Span {
+        start: 2,
+        end: len - 2,
+    };
+    if size.w >= 6 {
+        (ports.top, ports.bottom) = (inner(size.w), inner(size.w));
+    }
+    if size.h >= 6 {
+        (ports.left, ports.right) = (inner(size.h), inner(size.h));
+    }
     let none = Span { start: 0, end: 0 };
     match direction {
         ErDirection::TB | ErDirection::BT => (ports.left, ports.right) = (none, none),
@@ -266,7 +280,7 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
 
 /// Make each box large enough across the sides where its lines meet it:
 /// for each line, the line, the wider of its two end labels and one free
-/// cell before and after the label.
+/// cell before and after the label, plus the two cells beside the corners.
 /// The result is true if a box grew.
 fn widen(graph: &mut Graph, out: &graph::Layout, direction: ErDirection) -> bool {
     let down = matches!(direction, ErDirection::TB | ErDirection::BT);
@@ -312,10 +326,10 @@ fn widen(graph: &mut Graph, out: &graph::Layout, direction: ErDirection) -> bool
         let mut size = node.size;
         size.w = size
             .w
-            .max(need[Side::Top as usize].max(need[Side::Bottom as usize]) + 1);
+            .max(need[Side::Top as usize].max(need[Side::Bottom as usize]) + 3);
         size.h = size
             .h
-            .max(need[Side::Left as usize].max(need[Side::Right as usize]) + 1);
+            .max(need[Side::Left as usize].max(need[Side::Right as usize]) + 3);
         if size != node.size {
             node.size = size;
             node.ports = ports(size, direction);
