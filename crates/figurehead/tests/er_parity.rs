@@ -478,6 +478,26 @@ fn label_does_not_overwrite_connector_corner() {
     );
 }
 
+#[test]
+fn label_does_not_overwrite_connector_corner_in_a_tight_layout() {
+    // With a tight run, the label used to start on the corner cell. The
+    // line then ended at the label: `─ xx` with no corner.
+    let out = render("erDiagram\n  A ||--|| B : xx\n  CC\n");
+    let row = out
+        .lines()
+        .find(|l| l.contains(" xx") || l.starts_with("xx"))
+        .unwrap_or_else(|| panic!("label missing in:\n{}", out));
+    let chars: Vec<char> = row.chars().collect();
+    let at = row.find("xx").map(|b| row[..b].chars().count()).unwrap();
+    let before = at.checked_sub(1).and_then(|k| chars.get(k)).copied();
+    let after = chars.get(at + 2).copied();
+    assert!(
+        before != Some('─') && after != Some('─'),
+        "a line ends at the label in:\n{}",
+        out
+    );
+}
+
 /// The words of a drawing: the text between spaces and line glyphs
 fn words(out: &str) -> Vec<&str> {
     out.split(|c: char| c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c))
