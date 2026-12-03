@@ -94,21 +94,31 @@ fn at_sides(l: &Layered) -> Vec<[Vec<(usize, usize)>; 2]> {
 
 /// The items of one side in groups: the edges with the same end at this
 /// node and the same look share one cell. An edge that does not share is
-/// alone. A group stands at the place of its first item.
+/// alone. A group stands at the mean place of its items, so that its
+/// lines cross few others.
 fn merged(l: &Layered, items: &[(usize, usize)], lower: bool) -> Vec<Vec<usize>> {
-    // (key, dag edges) of each group. The key: true at the start of the
-    // graph edge, and the look.
+    // (key, places of the items) of each group. The key: true at the start
+    // of the graph edge, and the look.
     let mut groups: Vec<(Option<Key>, Vec<usize>)> = Vec::new();
-    for &(k, _) in items {
+    for (i, &(k, _)) in items.iter().enumerate() {
         let e = &l.edges[k];
         // The end of the graph edge at this node: its start or its end
         let key = e.share.map(|look| (e.reversed != lower, look));
         match groups.iter_mut().find(|g| key.is_some() && g.0 == key) {
-            Some(g) => g.1.push(k),
-            None => groups.push((key, vec![k])),
+            Some(g) => g.1.push(i),
+            None => groups.push((key, vec![i])),
         }
     }
-    groups.into_iter().map(|g| g.1).collect()
+    // The mean place `sum / count`, compared as integers; then the first place
+    let mean = |g: &(Option<Key>, Vec<usize>)| (g.1.iter().sum::<usize>(), g.1.len());
+    groups.sort_by(|a, b| {
+        let ((sa, na), (sb, nb)) = (mean(a), mean(b));
+        (sa * nb).cmp(&(sb * na)).then(a.1[0].cmp(&b.1[0]))
+    });
+    groups
+        .into_iter()
+        .map(|g| g.1.into_iter().map(|i| items[i].0).collect())
+        .collect()
 }
 
 /// The end of an edge at a node (true: its start) and its look
