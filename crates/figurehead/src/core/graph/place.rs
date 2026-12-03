@@ -1191,6 +1191,8 @@ mod tests {
     #[test]
     fn a_lane_to_a_member_stays_inside_the_group() {
         // W -> Z -> Y with Z and Y in group 0, and X -> Y across rank 1.
+        // X -> Z keeps X in rank 0 (a source stands next to its nearest
+        // target).
         let g = graph(
             Direction::TopDown,
             vec![
@@ -1200,7 +1202,7 @@ mod tests {
                 node(3, 3, Some(0)),
             ],
             vec![group(None, Size::default())],
-            edges(&[(1, 2), (2, 3), (0, 3)]),
+            edges(&[(1, 2), (2, 3), (0, 3), (0, 2)]),
         );
         let placed = place(&g);
         assert_eq!(violations(&g, &placed), []);

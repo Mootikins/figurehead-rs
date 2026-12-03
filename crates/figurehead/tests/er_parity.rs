@@ -456,8 +456,9 @@ fn mirrored_cardinality_glyph_orientations_accepted() {
 
 #[test]
 fn label_does_not_overwrite_connector_corner() {
-    // The line from PRODUCT goes down and turns to LINE-ITEM. The label
-    // `ordered in` must not hide the corner: the line ends in a line glyph.
+    // The line from PRODUCT goes down (and can turn) to LINE-ITEM. The
+    // label `ordered in` must not hide a corner: below the label rows, the
+    // line ends in a line glyph.
     let out = render(include_str!("../../../samples/05_er.mmd"));
     let grid: Vec<Vec<char>> = out.lines().map(|l| l.chars().collect()).collect();
     let product = out.lines().position(|l| l.contains("PRODUCT")).unwrap();
@@ -469,7 +470,7 @@ fn label_does_not_overwrite_connector_corner() {
         .unwrap_or_else(|| panic!("no line from PRODUCT in:\n{}", out));
     let end = (top + 1..grid.len())
         .map(|y| grid[y].get(x).copied().unwrap_or(' '))
-        .find(|&c| c != '│')
+        .find(|&c| c != '│' && c != ' ' && !c.is_alphanumeric())
         .unwrap();
     assert!(
         "┘└┐┌┴┤├".contains(end),

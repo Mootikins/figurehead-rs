@@ -60,7 +60,9 @@ pub(super) fn turned(nodes: usize, pairs: &[(usize, usize)]) -> Vec<bool> {
     turned
 }
 
-/// The rank of each node: the length of the longest path that ends at it.
+/// The rank of each node: the length of the longest path that ends at it,
+/// but a source (a node with no pair into it) stands one rank before its
+/// nearest target.
 ///
 /// `pairs` must have no cycle, except self loops, which the function
 /// ignores.
@@ -71,6 +73,9 @@ pub(super) fn ranks(nodes: usize, pairs: &[(usize, usize)]) -> Vec<usize> {
         out[a].push(b);
         waiting[b] += 1;
     }
+    let sources: Vec<usize> = (0..nodes)
+        .filter(|&v| waiting[v] == 0 && !out[v].is_empty())
+        .collect();
     let mut rank = vec![0; nodes];
     // Kahn's algorithm: a node is ready when all its sources have a rank.
     let mut ready: Vec<usize> = (0..nodes).filter(|&v| waiting[v] == 0).collect();
@@ -84,6 +89,14 @@ pub(super) fn ranks(nodes: usize, pairs: &[(usize, usize)]) -> Vec<usize> {
         }
     }
     debug_assert!(waiting.iter().all(|&w| w == 0), "the pairs have a cycle");
+    // A source stands one rank before its nearest target, so that its
+    // lines are short (a line from rank 0 to the last rank crosses the
+    // lines of each rank between).
+    for v in sources {
+        if let Some(near) = out[v].iter().map(|&w| rank[w]).min() {
+            rank[v] = near - 1;
+        }
+    }
     rank
 }
 
@@ -326,6 +339,15 @@ mod tests {
     fn the_longest_path_sets_the_rank() {
         let pairs = [(0, 2), (0, 1), (1, 2)];
         assert_eq!(ranks(3, &pairs), [0, 1, 2]);
+    }
+
+    /// Plan item B16 (flowchart demo#6): a source stands one rank before
+    /// its nearest target, not in rank 0, so that its line is short.
+    #[test]
+    fn a_source_stands_next_to_its_nearest_target() {
+        // 0 -> 1 -> 2 -> 3, and 4 -> 3
+        let pairs = [(0, 1), (1, 2), (2, 3), (4, 3)];
+        assert_eq!(ranks(5, &pairs), [0, 1, 2, 3, 2]);
     }
 
     #[test]
