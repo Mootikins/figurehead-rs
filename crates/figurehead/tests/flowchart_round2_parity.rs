@@ -259,7 +259,6 @@ fn subgraph_direction_is_stored() {
 }
 
 #[test]
-#[ignore = "item B12: the graph core places a subgraph with its own direction as a shared one"]
 fn subgraph_direction_honored_in_layout() {
     let parser = FlowchartParser::new();
     let mut db = FlowchartDatabase::new();
@@ -300,7 +299,6 @@ fn subgraph_direction_honored_in_layout() {
 }
 
 #[test]
-#[ignore = "item B12: the graph core places a subgraph with its own direction as a shared one"]
 fn subgraph_direction_renders_vertical_cluster() {
     let output = render_flow(SUBGRAPH_DIRECTION_INPUT);
     assert!(output.contains("TOP"), "missing cluster title:\n{}", output);
