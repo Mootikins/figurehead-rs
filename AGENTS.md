@@ -128,8 +128,10 @@ boxes and lines too.
 6. **Draw**: draw the boxes and the frames, then `draw_routes` with the
    `EdgeGlyphs` of each line. `label_texts` gives the place of each label
    text, and `with_footnotes` adds the footnotes of the labels without room.
-7. **Report**: send `problems(&layout, &texts, name)` to
-   `diagnostics.layout(...)`. A line or a label that the layout cannot
+7. **Report**: send `problems(&out, &placed, |item| ...)` to
+   `diagnostics.layout(...)`. `out` is the layout, `placed` is the result
+   of `label_texts`, and the closure gives the name of an edge, a node or
+   a group. A line or a label that the layout cannot
    place must give a problem. It must never go missing in silence.
 
 `check()` tests each layout against the rules R1 to R8 (see `check::Rule`).
