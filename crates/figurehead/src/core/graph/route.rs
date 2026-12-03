@@ -1280,16 +1280,23 @@ impl Search<'_> {
         used: &HashSet<(usize, usize)>,
     ) -> Option<Vec<(usize, usize)>> {
         let fixed = self.statics.raster(window);
+        // The terminals of each cell, and the start cells: an index, so that
+        // a step does not scan all ports (a wide box has hundreds)
+        let mut at: HashMap<(usize, usize), Vec<&Terminal>> = HashMap::new();
+        for t in starts.iter().chain(goals) {
+            at.entry(t.cell).or_default().push(t);
+        }
+        let start_cells: HashSet<(usize, usize)> = starts.iter().map(|t| t.cell).collect();
         let passable = |lx: usize, ly: usize, d: Dir| {
             let cell = (window.x + lx, window.y + ly);
             let kind = fixed[ly * window.w + lx];
             // A cell of the route so far is closed, except the start of this
             // search, which is the last cell of the route.
-            if used.contains(&cell) && starts.iter().all(|t| t.cell != cell) {
+            if used.contains(&cell) && !start_cells.contains(&cell) {
                 return Pass::Blocked;
             }
-            let mut terminals = starts.iter().chain(goals).filter(|t| t.cell == cell);
-            let mut ends = terminals.clone().filter(|t| t.dir == d).peekable();
+            let here: &[&Terminal] = at.get(&cell).map_or(&[], Vec::as_slice);
+            let mut ends = here.iter().filter(|t| t.dir == d).peekable();
             if ends.peek().is_some() {
                 // A step out of a start or into a goal: no crossing there.
                 // One cell can be a start and a goal: a mark of either one
@@ -1302,7 +1309,7 @@ impl Search<'_> {
             }
             // A start cell allows only its own direction, so that the route
             // leaves it straight. A route can pass a goal cell.
-            if terminals.any(|t| starts.iter().any(|s| s.cell == t.cell)) {
+            if start_cells.contains(&cell) {
                 return Pass::Blocked;
             }
             self.rule(cell, fixed[ly * window.w + lx], d, None)
