@@ -75,3 +75,31 @@ fn a_nest_of_2000_composites_renders_in_time() {
         start.elapsed()
     );
 }
+
+/// Review b4 of B14, item I3 (demo/state.html#8): a `<br />` and a `\n`
+/// in a transition label start a new line of the label.
+#[test]
+fn a_transition_label_has_a_line_for_each_break() {
+    let input = "stateDiagram-v2\n  [*] --> S1\n  S1 --> S2: a br tag<br />to create multiple<br />lines.\n  S1 --> S3: a newline character\\nto create\\nlines.\n";
+    let db = parse(input);
+    let labels: Vec<_> = db
+        .transitions()
+        .iter()
+        .filter_map(|t| t.label.clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "a br tag\nto create multiple\nlines.",
+            "a newline character\nto create\nlines."
+        ]
+    );
+    let output = render(input);
+    for line in ["to create multiple", "to create", "lines."] {
+        assert!(output.lines().any(|row| row.contains(line)), "{output}");
+    }
+    assert!(
+        !output.contains("<br") && !output.contains("\\n"),
+        "{output}"
+    );
+}

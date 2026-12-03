@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- State diagrams: a `<br>` or the text `\n` in a transition label starts
+  a new line of the label, as in Mermaid. Before, the label showed them as
+  text on one long row.
 - State diagrams: each line of a choice state meets its glyph. The choice
   is as wide as its glyph, and a bar on each side of the glyph fills the
   room that the layout adds for more lines.

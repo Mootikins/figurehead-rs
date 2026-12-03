@@ -423,7 +423,9 @@ impl StateParser {
                 to_class,
             } => {
                 let edge = match label {
-                    Some(lbl) => EdgeData::with_label(&from, &to, EdgeType::Arrow, lbl),
+                    Some(lbl) => {
+                        EdgeData::with_label(&from, &to, EdgeType::Arrow, label_lines(&lbl))
+                    }
                     None => EdgeData::new(&from, &to),
                 };
                 database.add_transition(edge)?;
@@ -767,6 +769,16 @@ impl CoreParser<StateDatabase> for StateParser {
     fn name(&self) -> &'static str {
         "state"
     }
+}
+
+/// The lines of a transition label: a `<br>` breaks a line, as in a
+/// flowchart label, and so does the text `\n`, as in Mermaid
+fn label_lines(label: &str) -> String {
+    crate::core::split_breaks(label)
+        .flat_map(|part| part.split("\\n"))
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
