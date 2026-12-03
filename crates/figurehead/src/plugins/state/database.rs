@@ -45,19 +45,6 @@ pub struct StateNote {
     pub text: String,
 }
 
-/// Where a transition endpoint id resolves relative to a scope
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum EndpointPlacement {
-    /// Declared in this scope's own state list (or a scoped terminal)
-    Local,
-    /// Declared inside the nested tree of the indexed composite child
-    InComposite(usize),
-    /// Declared inside the indexed concurrent region
-    InRegion(usize),
-    /// Not declared anywhere in this scope's subtree
-    Unknown,
-}
-
 /// One level of the state tree: the top level, the body of a composite
 /// state, or a concurrent region
 #[derive(Debug, Default)]
@@ -88,6 +75,8 @@ struct Scope {
     notes: Vec<StateNote>,
     /// Declared layout direction (TB/TD/BT/LR/RL)
     direction: Option<String>,
+    /// The scope that holds this one (`None` for the top level)
+    parent: Option<usize>,
 }
 
 /// State diagram database: one list of scopes (the top level, composite
@@ -101,6 +90,9 @@ struct Scope {
 #[derive(Debug)]
 pub struct StateDatabase {
     scopes: Vec<Scope>,
+    /// The scopes that declare each state id, in the order of their
+    /// declaration (mostly one), for a lookup that does not walk the tree
+    declared: HashMap<String, Vec<usize>>,
     /// Diagram title (from YAML frontmatter)
     title: Option<String>,
 }
@@ -109,6 +101,7 @@ impl Default for StateDatabase {
     fn default() -> Self {
         Self {
             scopes: vec![Scope::default()],
+            declared: HashMap::new(),
             title: None,
         }
     }
@@ -493,6 +486,7 @@ impl StateDatabase {
 
     /// Add a state that is not in the scope
     fn push_state(&mut self, at: usize, state: NodeData) {
+        self.declared.entry(state.id.clone()).or_default().push(at);
         let scope = &mut self.scopes[at];
         scope
             .state_positions
@@ -532,17 +526,58 @@ impl StateDatabase {
     /// `id`: the first one in the order of a walk that tests a scope, then
     /// its regions, then its composites. A loop with a stack.
     fn owner(&self, at: usize, id: &str) -> Option<usize> {
-        let mut stack = vec![at];
-        while let Some(at) = stack.pop() {
-            let scope = &self.scopes[at];
-            if scope.state_positions.contains_key(id) {
-                return Some(at);
+        // The scopes that declare `id` inside `at`: mostly one, found by
+        // the parents of each scope that declares it
+        let inside: Vec<usize> = self
+            .declared
+            .get(id)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&c| self.path(at, c).is_some())
+            .collect();
+        match inside.as_slice() {
+            [] => None,
+            [one] => Some(*one),
+            // More than one: the first in the order of the walk
+            _ => {
+                let mut stack = vec![at];
+                while let Some(at) = stack.pop() {
+                    if inside.contains(&at) {
+                        return Some(at);
+                    }
+                    let scope = &self.scopes[at];
+                    // Pushed in reverse, so that the first region is tested
+                    // first
+                    stack.extend(scope.composites.iter().rev().map(|(_, c)| *c));
+                    stack.extend(scope.regions.iter().rev());
+                }
+                None
             }
-            // Pushed in reverse, so that the first region is tested first
-            stack.extend(scope.composites.iter().rev().map(|(_, c)| *c));
-            stack.extend(scope.regions.iter().rev());
         }
-        None
+    }
+
+    /// The scopes from below `at` down to `to` (empty if `to` is `at`), by
+    /// the parent of each scope; `None` if `to` is not inside `at`
+    fn path(&self, at: usize, to: usize) -> Option<Vec<usize>> {
+        let mut path = Vec::new();
+        let mut c = to;
+        while c != at {
+            path.push(c);
+            c = self.scopes[c].parent?;
+        }
+        path.reverse();
+        Some(path)
+    }
+
+    /// The path from below `at` to the scope that declares `id` (see
+    /// `owner`, `path`); empty for a terminal id, which belongs to each
+    /// level
+    fn endpoint_path(&self, at: usize, id: &str) -> Option<Vec<usize>> {
+        if id == START_TERMINAL || id == END_TERMINAL {
+            return Some(Vec::new());
+        }
+        self.path(at, self.owner(at, id)?)
     }
 
     /// The owner of `id` (see `owner`), after a new state in `at` if no
@@ -573,7 +608,10 @@ impl StateDatabase {
             return Ok(*child);
         }
         let child = self.scopes.len();
-        self.scopes.push(Scope::default());
+        self.scopes.push(Scope {
+            parent: Some(at),
+            ..Scope::default()
+        });
         self.scopes[at].composites.push((id.to_string(), child));
         Ok(child)
     }
@@ -581,56 +619,23 @@ impl StateDatabase {
     /// A new concurrent region of `at`
     pub(crate) fn region_scope(&mut self, at: usize) -> usize {
         let region = self.scopes.len();
-        self.scopes.push(Scope::default());
+        self.scopes.push(Scope {
+            parent: Some(at),
+            ..Scope::default()
+        });
         self.scopes[at].regions.push(region);
         region
     }
 
-    /// Where a transition endpoint lives relative to scope `at`
-    fn locate_endpoint(&self, at: usize, id: &str) -> EndpointPlacement {
-        // Terminal ids are always scoped to the current level; composites
-        // have their own scoped terminals with the same internal ids, so
-        // they must never be resolved into a nested scope.
-        if id == START_TERMINAL || id == END_TERMINAL {
-            return EndpointPlacement::Local;
-        }
-        let scope = &self.scopes[at];
-        if scope.state_positions.contains_key(id) {
-            return EndpointPlacement::Local;
-        }
-        if let Some(k) = scope
-            .regions
-            .iter()
-            .position(|&r| self.owner(r, id).is_some())
-        {
-            return EndpointPlacement::InRegion(k);
-        }
-        if let Some(k) = scope
-            .composites
-            .iter()
-            .position(|(_, c)| self.owner(*c, id).is_some())
-        {
-            return EndpointPlacement::InComposite(k);
-        }
-        EndpointPlacement::Unknown
-    }
-
-    fn add_note_at(&mut self, mut at: usize, note: StateNote) {
-        // Down the nest in a loop
-        loop {
-            let placement = note
-                .target
-                .as_deref()
-                .map_or(EndpointPlacement::Local, |id| self.locate_endpoint(at, id));
-            at = match placement {
-                EndpointPlacement::InComposite(k) => self.scopes[at].composites[k].1,
-                EndpointPlacement::InRegion(k) => self.scopes[at].regions[k],
-                EndpointPlacement::Local | EndpointPlacement::Unknown => {
-                    self.scopes[at].notes.push(note);
-                    return;
-                }
-            };
-        }
+    fn add_note_at(&mut self, at: usize, note: StateNote) {
+        // The scope that declares the target (the note goes there), or `at`
+        let to = note
+            .target
+            .as_deref()
+            .and_then(|id| self.endpoint_path(at, id))
+            .and_then(|path| path.last().copied())
+            .unwrap_or(at);
+        self.scopes[to].notes.push(note);
     }
 
     fn add_transition_at(&mut self, mut at: usize, transition: EdgeData) -> Result<()> {
@@ -647,34 +652,28 @@ impl StateDatabase {
         } else {
             transition.to.clone()
         };
-        // Down the nest while both endpoints live inside the same nested
-        // scope: the transition belongs there
-        let (mut from_loc, mut to_loc);
-        loop {
-            from_loc = self.locate_endpoint(at, &from);
-            to_loc = self.locate_endpoint(at, &to);
-            at = match (&from_loc, &to_loc) {
-                (EndpointPlacement::InComposite(f), EndpointPlacement::InComposite(t))
-                    if f == t =>
-                {
-                    self.scopes[at].composites[*f].1
-                }
-                (EndpointPlacement::InRegion(f), EndpointPlacement::InRegion(t)) if f == t => {
-                    self.scopes[at].regions[*f]
-                }
-                _ => break,
-            };
+        // The paths to the scopes that declare the endpoints. While both
+        // go into the same nested scope, the transition belongs there.
+        let from_path = self.endpoint_path(at, &from).unwrap_or_default();
+        let to_path = self.endpoint_path(at, &to).unwrap_or_default();
+        let mut k = 0;
+        while k < from_path.len() && k < to_path.len() && from_path[k] == to_path[k] {
+            at = from_path[k];
+            k += 1;
         }
-        // Otherwise the transition renders at this level; endpoints inside
-        // a composite attach to their composite ancestor
-        let from = match from_loc {
-            EndpointPlacement::InComposite(k) => self.scopes[at].composites[k].0.clone(),
-            _ => from,
+        // Otherwise the transition renders at this level; an endpoint
+        // inside a composite attaches to its composite (not inside a
+        // region: a region has no state of its own here)
+        let attach = |path: &[usize], id: String| match path.get(k) {
+            Some(&child) => self.scopes[at]
+                .composites
+                .iter()
+                .find(|(_, c)| *c == child)
+                .map_or(id, |(name, _)| name.clone()),
+            None => id,
         };
-        let to = match to_loc {
-            EndpointPlacement::InComposite(k) => self.scopes[at].composites[k].0.clone(),
-            _ => to,
-        };
+        let from = attach(&from_path, from);
+        let to = attach(&to_path, to);
         self.ensure_state_internal(at, &from)?;
         self.ensure_state_internal(at, &to)?;
         self.scopes[at].transitions.push(EdgeData {
