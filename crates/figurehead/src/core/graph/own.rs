@@ -290,7 +290,11 @@ pub(super) fn layout(graph: &Graph, flat: &dyn Fn(&Graph, usize) -> Layout) -> O
                 } else {
                     graph.groups[g].title
                 },
-                flow: GroupFlow::Shared,
+                // A Row group keeps its dividers in the part.
+                flow: match graph.groups[g].flow {
+                    GroupFlow::Row => GroupFlow::Row,
+                    _ => GroupFlow::Shared,
+                },
             })
             .collect();
         let edges = std::mem::take(&mut member_edges[c]);
@@ -417,6 +421,28 @@ mod tests {
             flow: GroupFlow::Own(d),
             ..group(parent, Size::new(3, 1))
         }
+    }
+
+    /// Review of B15, item I3 (b14-sameid.mmd): a Row group in the part of
+    /// a layout with `Own` groups keeps its divider.
+    #[test]
+    fn a_row_group_keeps_its_divider_with_own_groups() {
+        let g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, Some(3)), node(5, 3, Some(2))],
+            vec![
+                super::super::Group {
+                    flow: GroupFlow::Row,
+                    ..group(None, Size::new(3, 1))
+                },
+                group(Some(0), Size::default()),
+                group(Some(0), Size::default()),
+                own(Some(1), Direction::TopDown),
+            ],
+            vec![],
+        );
+        let out = layout(&g);
+        assert_eq!(out.groups[0].dividers.len(), 1, "{:?}", out.groups);
     }
 
     #[test]
