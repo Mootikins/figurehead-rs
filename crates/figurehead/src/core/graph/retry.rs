@@ -459,9 +459,8 @@ mod tests {
     }
 
     /// The labels without room on the twelve ER-like graphs: at most this
-    /// number (a ratchet), in a time limit. It was 12; it is 13 since the
-    /// retry prefers a round that gives each fallback label its own row.
-    const ER_LIKE_MISSES: usize = 13;
+    /// number (a ratchet), in a time limit. The measured value is 10.
+    const ER_LIKE_MISSES: usize = 10;
 
     #[test]
     fn er_like_graphs_have_room_for_their_labels() {
