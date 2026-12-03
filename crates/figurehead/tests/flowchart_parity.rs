@@ -849,6 +849,51 @@ fn a_flowchart_nested_1000_levels_deep_renders_on_a_small_stack() {
     });
 }
 
+/// A flowchart with `depth` nested subgraphs whose directions alternate
+/// (TB, LR), one node in each
+fn nested_with_directions(depth: usize) -> String {
+    let mut input = String::from("flowchart TB\n");
+    for level in 0..depth {
+        let d = if level % 2 == 0 { "TB" } else { "LR" };
+        input.push_str(&format!("subgraph S{level}\ndirection {d}\nN{level}\n"));
+    }
+    input.push_str(&"end\n".repeat(depth));
+    input
+}
+
+#[test]
+fn a_flowchart_with_300_nested_directions_renders_on_a_small_stack() {
+    // Each subgraph has its own layout (item B12): a work list, not a
+    // recursion, so the stack does not grow with the depth.
+    on_small_stack(|| {
+        let output = render(&parse(&nested_with_directions(300)));
+        assert!(output.contains("N299"));
+    });
+}
+
+/// Mermaid docs, "Limitation": a link to the subgraph keeps its direction,
+/// and a link into it gives the direction of the graph.
+#[test]
+fn a_subgraph_keeps_its_direction_unless_a_link_crosses_its_border() {
+    let output = render(&parse(
+        "flowchart LR\n  subgraph subgraph1\n    direction TB\n    top1[top] --> bottom1[bottom]\n  end\n  subgraph subgraph2\n    direction TB\n    top2[top] --> bottom2[bottom]\n  end\n  outside --> subgraph1\n  outside ---> top2\n",
+    ));
+    let lines: Vec<&str> = output.lines().collect();
+    let (top, bottom) = (
+        |l: &&str| l.contains(" top "),
+        |l: &&str| l.contains(" bottom "),
+    );
+    // subgraph2: LR, top and bottom in one row
+    assert!(lines.iter().any(|l| top(l) && bottom(l)), "{output}");
+    // subgraph1: TB, bottom below top
+    let top = lines.iter().position(|l| top(l) && !bottom(l));
+    let bottom = lines.iter().position(|l| bottom(l) && !l.contains(" top "));
+    assert!(
+        matches!((top, bottom), (Some(t), Some(b)) if t < b),
+        "{output}"
+    );
+}
+
 #[test]
 fn a_subgraph_without_end_is_reported_and_keeps_its_members() {
     use figurehead::core::Diagnostics;

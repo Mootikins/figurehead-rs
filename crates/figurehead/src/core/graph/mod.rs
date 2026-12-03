@@ -16,6 +16,7 @@ mod draw;
 mod labels;
 mod notes;
 mod order;
+mod own;
 mod place;
 mod rank;
 mod retry;
@@ -30,6 +31,7 @@ mod widen;
 pub(crate) use check::{check, Rule};
 pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
 pub(crate) use labels::{place_labels, Place, Unplaced};
+pub(crate) use own::flows;
 pub(crate) use place::{place, place_with, Placement, Ranks};
 pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};
 pub(crate) use texts::{
@@ -474,6 +476,11 @@ pub(crate) fn inside(
 /// room can cover routes (see `place_labels`), but never a box or another
 /// label. If it has no such place either, it gets no rectangle.
 pub(crate) fn layout(graph: &Graph) -> Layout {
+    own::layout(graph, layout_flat).unwrap_or_else(|| layout_flat(graph))
+}
+
+/// The layout of `graph` with each group as a `Shared` group
+fn layout_flat(graph: &Graph) -> Layout {
     let edges = &graph.edges;
     let label_count: usize = edges
         .iter()

@@ -50,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Flowchart: a subgraph with a `direction` of its own gets its own layout
+  in that direction, as in Mermaid. If a link joins a node in the subgraph
+  to a node outside it, the subgraph uses the direction of its parent; a
+  link to the subgraph itself keeps its direction. Before, the core placed
+  each subgraph in the direction of the chart.
+
 - The graph layout (flowchart, ER, class, requirement, C4) has a work budget
   as a guard: the route searches of one layout visit at most 16 search
   states for each cell of the first layout plus 1000 for each edge. A normal

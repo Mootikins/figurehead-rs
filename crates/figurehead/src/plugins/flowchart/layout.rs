@@ -263,11 +263,9 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     group: database
                         .node_subgraph(&n.id)
                         .and_then(|s| group_index(&s.id)),
-                    ports: if looped(&n.id) {
-                        Sides::off_corners(size)
-                    } else {
-                        Sides::rank_sides(size, direction)
-                    },
+                    // The ports follow the direction of the node's layout:
+                    // see `direction_of` below.
+                    ports: Sides::off_corners(size),
                     beside: None,
                 }
             })
@@ -284,8 +282,6 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                     let t = graph::padded_size(&s.title);
                     Size::new(t.w + 1, t.h)
                 },
-                // shortcut: the core places an Own group as a Shared one;
-                // item B12 adds the layout of its own direction.
                 flow: match s.direction {
                     Some(d) if d != direction => GroupFlow::Own(d),
                     _ => GroupFlow::Shared,
@@ -324,17 +320,42 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                 padding: self.config.padding,
             },
         };
-        // A node grows when its lines at one side need more ports than it
-        // has (8 edges from a 5-wide box went around the box).
-        let mut graph = graph;
+        // The direction of the layout of each node: that of the innermost
+        // group with its own layout (after the border rule of the core), or
+        // that of the chart
+        let flows = graph::flows(&graph);
+        let direction_of: Vec<_> = graph
+            .nodes
+            .iter()
+            .map(|n| {
+                let mut at = n.group;
+                for _ in 0..=graph.groups.len() {
+                    match at {
+                        Some(g) => match flows[g.0] {
+                            Some(d) => return d,
+                            None => at = graph.groups[g.0].parent,
+                        },
+                        None => break,
+                    }
+                }
+                direction
+            })
+            .collect();
         let looped_at: Vec<bool> = nodes.iter().map(|n| looped(&n.id)).collect();
-        let out = graph::layout_widened(&mut graph, 1, true, |v, size| {
+        let ports = |v: usize, size: Size| {
             if looped_at[v] {
                 Sides::off_corners(size)
             } else {
-                Sides::rank_sides(size, direction)
+                Sides::rank_sides(size, direction_of[v])
             }
-        });
+        };
+        // A node grows when its lines at one side need more ports than it
+        // has (8 edges from a 5-wide box went around the box).
+        let mut graph = graph;
+        for (v, node) in graph.nodes.iter_mut().enumerate() {
+            node.ports = ports(v, node.size);
+        }
+        let out = graph::layout_widened(&mut graph, 1, true, ports);
         graph::debug_assert_sound(&graph, &out);
         debug!(
             width = out.size.w,
