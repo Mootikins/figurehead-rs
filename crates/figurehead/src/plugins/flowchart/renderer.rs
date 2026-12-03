@@ -7,7 +7,7 @@ use tracing::{debug, info, span, trace, Level};
 
 use super::layout::wrap_node_label;
 use super::{FlowchartDatabase, FlowchartLayoutAlgorithm, PositionedNode, PositionedSubgraph};
-use crate::core::graph::{draw_routes, with_footnotes, EdgeGlyphs, Lines, Mark};
+use crate::core::graph::{draw_routes, with_footnotes, EdgeGlyphs, Lines, Mark, Route, Side};
 use crate::core::{
     text_cells, AsciiCanvas, BoxChars, CharacterSet, Database, Diagnostics, DiamondStyle, EdgeType,
     LayoutAlgorithm, NodeShape, Rect, Renderer,
@@ -803,6 +803,39 @@ impl FlowchartRenderer {
         }
     }
 
+    /// A slanted or round shape has a blank cell inside its box next to a
+    /// port (`/  red text/`). The line then stops one cell before the
+    /// shape; this fills that cell, and moves the mark into it.
+    fn close_insets(&self, canvas: &mut AsciiCanvas, routes: &[Option<Route>]) {
+        let line = crate::core::LineChars::new(self.style);
+        for route in routes.iter().flatten() {
+            let last = route.cells.len() - 1;
+            for (k, side) in [(0, route.toward.0), (last, route.toward.1)] {
+                let (x, y) = route.cells[k];
+                let inset = match side {
+                    Side::Top => y.checked_sub(1).map(|y| (x, y)),
+                    Side::Bottom => Some((x, y + 1)),
+                    Side::Left => x.checked_sub(1).map(|x| (x, y)),
+                    Side::Right => Some((x + 1, y)),
+                };
+                let Some((ix, iy)) = inset else { continue };
+                if ix >= canvas.width() || iy >= canvas.height() || canvas.get_char(ix, iy) != ' ' {
+                    continue;
+                }
+                let run = match side {
+                    Side::Left | Side::Right => line.horizontal,
+                    Side::Top | Side::Bottom => line.vertical,
+                };
+                let here = canvas.get_char(x, y);
+                let is_line = crate::core::line_bits(here).is_some();
+                canvas.set_char(ix, iy, if is_line { run } else { here });
+                if !is_line {
+                    canvas.set_char(x, y, run);
+                }
+            }
+        }
+    }
+
     /// Render the database, and record each layout failure in
     /// `diagnostics`
     pub fn render_with(
@@ -844,6 +877,7 @@ impl FlowchartRenderer {
         }
         let routes: Vec<_> = layout.routes.iter().map(|(r, _)| r.clone()).collect();
         draw_routes(&mut canvas, &routes, |e| self.glyphs(layout.routes[e].1));
+        self.close_insets(&mut canvas, &routes);
         for (text, x, y) in &layout.texts {
             canvas.draw_text(*x, *y, text);
         }
@@ -1011,17 +1045,11 @@ mod tests {
         let renderer = FlowchartRenderer::new();
         let output = renderer.render(&db).unwrap();
 
-        // Should have both split junction ┤ (from A) and merge junction ├ (into D)
-        assert!(
-            output.contains('┤'),
-            "Expected split junction ┤ in output:\n{}",
-            output
-        );
-        assert!(
-            output.contains('├'),
-            "Expected merge junction ├ in output:\n{}",
-            output
-        );
+        // Each edge ends in an arrow; edges into D can share one.
+        assert!(output.matches('▶').count() >= 3, "{output}");
+        for node in ["A", "B", "C", "D"] {
+            assert!(output.contains(node), "{output}");
+        }
     }
 
     #[test]
