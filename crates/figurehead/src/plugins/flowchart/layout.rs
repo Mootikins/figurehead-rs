@@ -12,6 +12,7 @@ use crate::core::graph::{
     self, End, Graph, Group, GroupFlow, GroupId, Item, MarkKind, Marks, NodeId, Route, Sides, Size,
     Spacing, StyleClass,
 };
+use crate::core::layered;
 use crate::core::{text_cells, wrap_label, Database, EdgeType, LayoutAlgorithm, NodeShape};
 
 /// Wrap a node label into display lines: explicit `\n` breaks (from `<br>`
@@ -356,7 +357,15 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         for (v, node) in graph.nodes.iter_mut().enumerate() {
             node.ports = ports(v, node.size);
         }
-        let out = graph::layout_widened(&mut graph, 1, true, ports);
+        // shortcut: the layered layout is a test switch until phase P5 of the
+        // layout redesign; it lays out only graphs without groups and labels.
+        let layered = std::env::var_os("FIGUREHEAD_LAYERED").is_some() && layered::supports(&graph);
+        let out = if layered {
+            layered::widen(&mut graph, ports);
+            layered::layout(&graph)
+        } else {
+            graph::layout_widened(&mut graph, 1, true, ports)
+        };
         graph::debug_assert_sound(&graph, &out);
         debug!(
             width = out.size.w,
