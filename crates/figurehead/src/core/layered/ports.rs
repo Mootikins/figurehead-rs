@@ -2,15 +2,11 @@
 //!
 //! The columns here are across the ranks, in the frame of a top-down
 //! layout (see `frame`). For each node, each of its two rank sides gets
-//! the edges at that side, sorted by the column of the far unit. The
-//! cells spread along the side. The choices, the first that fits:
-//!
-//! 1. Each edge has its own cell, with a free cell between two cells.
-//! 2. The edges that may share a line (the same end at this node and the
-//!    same look) take one cell together, one arrow (decision R-D1,
-//!    choice c), with a free cell between two cells.
-//! 3. Each edge has its own cell, with no free cell between.
-//! 4. The groups of choice 2, with no free cell between.
+//! the edges at that side, sorted by the column of the far unit. If the
+//! side has a cell for each edge, each edge gets its own cell, spread
+//! along the side. If not, the edges that may share a line (the same end
+//! at this node and the same look) take one cell together: one arrow
+//! (decision R-D1, choice c).
 
 use super::acyclic::Look;
 use super::frame::Frame;
@@ -42,20 +38,11 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
                 .ports
                 .get(if lower { frame.lower } else { frame.upper });
             let cells = span.end.saturating_sub(span.start);
-            // Each group of items takes one cell. `count` cells with a free
-            // cell between need `2 * count - 1` cells; `offset` leaves the
-            // free cells then.
-            let fits = |count: usize, gap: bool| {
-                count * (1 + usize::from(gap)) <= cells + usize::from(gap)
-            };
-            let alone = || items.iter().map(|&(k, _)| vec![k]).collect();
-            let merged = merged(l, items, lower);
-            let groups: Vec<Vec<usize>> = if fits(items.len(), true) {
-                alone()
-            } else if fits(merged.len(), true) || !fits(items.len(), false) {
-                merged
+            // Each group of items takes one cell.
+            let groups: Vec<Vec<usize>> = if items.len() <= cells {
+                items.iter().map(|&(k, _)| vec![k]).collect()
             } else {
-                alone()
+                merged(l, items, lower)
             };
             for (g, group) in groups.iter().enumerate() {
                 let column = left + offset(span, g, groups.len());
@@ -135,19 +122,5 @@ mod tests {
         assert_eq!(three, [3, 5, 7]);
         let six: Vec<_> = (0..6).map(|i| offset(span, i, 6)).collect();
         assert_eq!(six, [2, 3, 4, 5, 6, 7]);
-    }
-
-    /// With `2 * count - 1` cells or more, two cells are never next to
-    /// each other.
-    #[test]
-    fn the_cells_keep_a_free_cell_between_them_when_they_can() {
-        for count in 1..20 {
-            for len in 2 * count - 1..3 * count {
-                let span = Span { start: 0, end: len };
-                for i in 1..count {
-                    assert!(offset(span, i, count) >= offset(span, i - 1, count) + 2);
-                }
-            }
-        }
     }
 }
