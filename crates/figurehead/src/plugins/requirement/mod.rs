@@ -13,12 +13,9 @@ pub use database::{
     Direction, Element, Node, Relationship, RelationshipKind, Requirement, RequirementDatabase,
     RequirementKind, RiskLevel, VerifyMethod,
 };
-pub use layout::{
-    ArrowDirection, PositionedNode, PositionedRelationship, RequirementLayoutAlgorithm,
-    RequirementLayoutResult,
-};
+use layout::RequirementLayoutAlgorithm;
 pub use parser::{RequirementParser, Statement};
-pub use renderer::RequirementRenderer;
+use renderer::RequirementRenderer;
 
 use crate::core::{first_word, Diagnostics, DiagramPipeline, RenderConfig};
 use anyhow::Result;
@@ -53,7 +50,7 @@ impl DiagramPipeline for RequirementPipeline {
         &self,
         input: &str,
         config: &RenderConfig,
-        _diagnostics: &mut Diagnostics,
+        diagnostics: &mut Diagnostics,
     ) -> Result<String> {
         let statements = RequirementParser::new().parse_diagram(input)?;
 
@@ -74,8 +71,9 @@ impl DiagramPipeline for RequirementPipeline {
             "parsed requirement diagram"
         );
 
-        let layout = RequirementLayoutAlgorithm::new().layout(&database)?;
-        let output = RequirementRenderer::new(config.style).render(&layout)?;
+        let layout = RequirementLayoutAlgorithm::new().layout(&database);
+        diagnostics.layout(layout.problems.iter().cloned());
+        let output = RequirementRenderer::new(config.style).render(&layout);
         info!(
             width = layout.width,
             height = layout.height,

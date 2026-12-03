@@ -3,15 +3,12 @@
 //! Renders positioned requirement/element boxes and labeled relationship
 //! edges to ASCII or Unicode text.
 
-use anyhow::Result;
-
-use super::layout::{
-    ArrowDirection, CornerKind, PositionedNode, PositionedRelationship, RequirementLayoutResult,
-};
-use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet, LineChars, Rect};
+use super::layout::{PositionedNode, RequirementLayoutResult};
+use crate::core::graph::{draw_routes, with_footnotes, EdgeGlyphs, Lines, Mark};
+use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet};
 
 /// Requirement diagram renderer
-pub struct RequirementRenderer {
+pub(crate) struct RequirementRenderer {
     charset: CharacterSet,
 }
 
@@ -30,8 +27,8 @@ impl RequirementRenderer {
     /// Draw a node box: tag header, name, separator, fields
     fn draw_node(&self, canvas: &mut AsciiCanvas, node: &PositionedNode) {
         let chars = BoxChars::rectangle(self.charset);
-        let frame = Rect::new(node.x, node.y, node.width, node.height);
-        let (x, y, inner) = (node.x, node.y, node.width - 2);
+        let frame = node.rect;
+        let (x, y, inner) = (frame.x, frame.y, frame.w - 2);
         canvas.clear_inside(frame);
         Self::draw_centered(canvas, x + 1, y + 1, inner, &node.type_tag);
         Self::draw_centered(canvas, x + 1, y + 2, inner, &node.name);
@@ -46,88 +43,24 @@ impl RequirementRenderer {
         }
     }
 
-    /// Corner character for the current charset
-    fn corner_char(&self, kind: CornerKind) -> char {
-        let chars = BoxChars::rectangle(self.charset);
-        match kind {
-            CornerKind::TopLeft => chars.top_left,
-            CornerKind::TopRight => chars.top_right,
-            CornerKind::BottomLeft => chars.bottom_left,
-            CornerKind::BottomRight => chars.bottom_right,
-        }
-    }
-
-    /// Draw one relationship's line segments and corners
-    fn draw_edge_lines(&self, canvas: &mut AsciiCanvas, rel: &PositionedRelationship) {
-        let lines = LineChars::new(self.charset);
-
-        for seg in &rel.segments {
-            if seg.y1 == seg.y2 {
-                for x in seg.x1..=seg.x2 {
-                    canvas.set_char(x, seg.y1, lines.horizontal);
-                }
-            } else {
-                for y in seg.y1..=seg.y2 {
-                    canvas.set_char(seg.x1, y, lines.vertical);
-                }
-            }
-        }
-
-        for &(x, y, kind) in &rel.corners {
-            canvas.set_char(x, y, self.corner_char(kind));
-        }
-    }
-
-    /// Draw one relationship's arrow head (after all lines, so crossing
-    /// edges cannot erase it)
-    fn draw_arrow(&self, canvas: &mut AsciiCanvas, rel: &PositionedRelationship) {
-        let lines = LineChars::new(self.charset);
-        let arrow_char = match rel.arrow_direction {
-            ArrowDirection::Up => lines.arrow_up,
-            ArrowDirection::Down => lines.arrow_down,
-            ArrowDirection::Left => lines.arrow_left,
-            ArrowDirection::Right => lines.arrow_right,
-        };
-        canvas.set_char(rel.arrow.0, rel.arrow.1, arrow_char);
-    }
-
-    /// Draw a relationship label (drawn last so it stays visible)
-    fn draw_label(canvas: &mut AsciiCanvas, rel: &PositionedRelationship) {
-        let text = if rel.label_on_line {
-            format!(" {} ", rel.label)
-        } else {
-            rel.label.clone()
-        };
-        let width = text_cells(text.as_str());
-        let start_x = rel.label_center.0.saturating_sub(width / 2);
-        canvas.draw_text(start_x, rel.label_center.1, &text);
-    }
-
     /// Render the layout to text
-    pub fn render(&self, layout: &RequirementLayoutResult) -> Result<String> {
+    pub fn render(&self, layout: &RequirementLayoutResult) -> String {
         if layout.nodes.is_empty() {
-            return Ok(String::new());
+            return String::new();
         }
-
-        let mut canvas = AsciiCanvas::new(layout.width + 1, layout.height + 1);
-
-        for rel in &layout.relationships {
-            self.draw_edge_lines(&mut canvas, rel);
-        }
-
-        for rel in &layout.relationships {
-            self.draw_arrow(&mut canvas, rel);
-        }
-
+        let mut canvas = AsciiCanvas::new(layout.width, layout.height);
         for node in &layout.nodes {
             self.draw_node(&mut canvas, node);
         }
-
-        for rel in &layout.relationships {
-            Self::draw_label(&mut canvas, rel);
+        draw_routes(&mut canvas, &layout.routes, |_| EdgeGlyphs {
+            lines: Lines::solid(self.charset),
+            start: None,
+            end: Some(Mark::arrow(self.charset)),
+        });
+        for (text, x, y) in &layout.texts {
+            canvas.draw_text(*x, *y, text);
         }
-
-        Ok(canvas.to_string())
+        with_footnotes(canvas.to_string(), &layout.footnotes)
     }
 }
 
@@ -141,8 +74,8 @@ mod tests {
     use super::*;
 
     fn render(db: &RequirementDatabase, charset: CharacterSet) -> String {
-        let layout = RequirementLayoutAlgorithm::new().layout(db).unwrap();
-        RequirementRenderer::new(charset).render(&layout).unwrap()
+        let layout = RequirementLayoutAlgorithm::new().layout(db);
+        RequirementRenderer::new(charset).render(&layout)
     }
 
     fn sample_db() -> RequirementDatabase {
@@ -202,7 +135,7 @@ mod tests {
     #[test]
     fn test_render_arrow_direction() {
         let output = render(&sample_db(), CharacterSet::Unicode);
-        // test_entity (right box) -> test_req (left box): arrow points left
-        assert!(output.contains('◀'));
+        // test_entity (first rank) -> test_req (below it): arrow points down
+        assert!(output.contains('▼'));
     }
 }

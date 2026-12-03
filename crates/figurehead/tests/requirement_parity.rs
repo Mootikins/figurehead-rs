@@ -249,10 +249,9 @@ test_entity - satisfies -> test_req
     let output = render(input);
     assert!(output.contains("satisfies"));
 
-    // LR: both boxes share the same top row
-    let lines: Vec<&str> = output.lines().collect();
-    let top = lines[0];
-    assert!(top.matches('┌').count() >= 2, "expected side-by-side boxes");
+    // LR: the boxes stand side by side, so the arrow points right.
+    let row = output.lines().find(|l| l.contains("satisfies")).unwrap();
+    assert!(row.contains('▶'), "expected side-by-side boxes:\n{output}");
 }
 
 #[test]

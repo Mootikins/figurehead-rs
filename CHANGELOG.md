@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed. Use `Orchestrator::process_with` and `Diagnostics::items`.
 - `ErLayoutAlgorithm`, `ErLayoutResult`, `PlacedEntity`, `PlacedEdge` and
   `ErRenderer` are no longer public. Use `ErPipeline`.
+- `RequirementLayoutAlgorithm`, `RequirementLayoutResult`, `PositionedNode`,
+  `PositionedRelationship`, `ArrowDirection` and `RequirementRenderer` are
+  no longer public. Use `RequirementPipeline`.
 - `Diagnostic` has a new field `kind`: `DiagnosticKind::Skipped` for a
   skipped part of the input, or `DiagnosticKind::Layout` for a layout
   failure. `figurehead validate` fails only for `Skipped`.
@@ -43,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Requirement diagrams use the graph core for the layout, as ER diagrams
+  do. The boxes stand in ranks in the direction of the diagram, not in a
+  grid of three. Lines do not overlap, and a label does not cover another
+  label or a line. A relationship of a box to itself now has a line.
+  Layout failures give diagnostics of the kind `Layout`. Most drawings
+  change.
 - ER diagrams use the graph core for the layout. Lines do not overlap, and
   a label does not cover another label or a line. The cardinalities stand
   near their ends. A relationship of an entity to itself now has a line.
