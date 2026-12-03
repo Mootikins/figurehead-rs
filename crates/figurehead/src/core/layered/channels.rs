@@ -7,13 +7,16 @@
 //! with `top == bottom` is straight and needs no track. Each other
 //! segment goes down at `top` to its track, across to `bottom`, and down.
 //!
-//! The left-edge channel router gives the tracks. Two runs in one track
-//! keep at least one free cell between them. If the top column of `s` is
-//! the bottom column of `t`, the track of `s` must be above the track of
-//! `t`, or the two lines overlap in that column (the vertical constraint).
-//! A cycle of these constraints has no solution, so each segment in or
-//! near a cycle gets a dogleg: it goes across to a free column on one
-//! track, down that column, and across to `bottom` on a lower track.
+//! The segments with the same bottom column end in one port or one trunk
+//! dummy, so they may share their line: they form a net, with one run on
+//! one track. The left-edge channel router gives the tracks. Two runs in
+//! one track keep at least one free cell between them. If a top column of
+//! net `n` is the bottom column of net `m`, the track of `n` must be above
+//! the track of `m`, or the two lines overlap in that column (the
+//! vertical constraint). A cycle of these constraints has no solution, so
+//! each net in or near a cycle gets a dogleg: it goes across to a free
+//! column on one track, down that column, and across to its bottom on a
+//! lower track.
 
 use super::ports::Ported;
 
@@ -122,7 +125,10 @@ fn route_gap(pins: &[(usize, usize)]) -> Gap {
             runs: Vec::new(),
         })
         .collect();
-    let bent: Vec<usize> = (0..pins.len())
+    // The nets: the bent segments with the same bottom column. They end in
+    // one port or one trunk dummy, so they have one end and one look, and
+    // they share one run: one line with a join at each top.
+    let mut bent: Vec<usize> = (0..pins.len())
         .filter(|&s| pins[s].0 != pins[s].1)
         .collect();
     if bent.is_empty() {
@@ -131,59 +137,67 @@ fn route_gap(pins: &[(usize, usize)]) -> Gap {
             segments,
         };
     }
-    // The vertical constraints: `s` above `t` if top(s) == bottom(t)
-    let mut by_bottom: Vec<(usize, usize)> = bent.iter().map(|&s| (pins[s].1, s)).collect();
-    by_bottom.sort_unstable();
-    let above = |s: usize| {
-        let top = pins[s].0;
-        let lo = by_bottom.partition_point(|&(b, _)| b < top);
-        by_bottom[lo..]
+    bent.sort_unstable_by_key(|&s| (pins[s].1, s));
+    let nets: Vec<&[usize]> = bent.chunk_by(|&a, &b| pins[a].1 == pins[b].1).collect();
+    let bottom = |n: usize| pins[nets[n][0]].1;
+    // The vertical constraints: net `n` above net `m` if a top of `n` is
+    // the bottom of `m`
+    let above = |n: usize| {
+        let mut list: Vec<usize> = nets[n]
             .iter()
-            .take_while(move |&&(b, _)| b == top)
-            .map(|&(_, t)| t)
+            .filter_map(|&s| {
+                let top = pins[s].0;
+                let m = nets.partition_point(|net| pins[net[0]].1 < top);
+                (m < nets.len() && bottom(m) == top).then_some(m)
+            })
+            .collect();
+        list.sort_unstable();
+        list.dedup();
+        list.into_iter()
     };
-    let looped = in_cycles(pins.len(), &bent, &above);
+    let all: Vec<usize> = (0..nets.len()).collect();
+    let looped = in_cycles(nets.len(), &all, &above);
 
-    // The runs. A segment in a cycle has two runs: its top part stays
-    // above all, its bottom part below all, so it closes no cycle.
+    // The runs, as (lo, hi) columns. A net in a cycle has two runs: its
+    // top part stays above all, its bottom part below all, so it closes no
+    // cycle. The top part goes from its tops to a free column, the bottom
+    // part from the free column to its bottom.
     let mut used: Vec<usize> = pins.iter().flat_map(|&(a, b)| [a, b]).collect();
     used.sort_unstable();
     used.dedup();
-    // (segment, from, to) of each run; `top_run` and `bottom_run` of each segment
-    let mut runs: Vec<(usize, usize, usize)> = Vec::new();
-    let mut top_run = vec![usize::MAX; pins.len()];
-    let mut bottom_run = vec![usize::MAX; pins.len()];
+    let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut after: Vec<Vec<usize>> = Vec::new();
-    for &s in &bent {
-        let (top, bottom) = pins[s];
-        top_run[s] = runs.len();
-        if looped[s] {
-            let free = free_column(&used, top, bottom);
-            let at = used.partition_point(|&c| c < free);
-            used.insert(at, free);
-            runs.push((s, top, free));
-            runs.push((s, free, bottom));
+    // The first run and the free column of each net
+    let mut first = vec![0; nets.len()];
+    let mut free = vec![None; nets.len()];
+    let span = |columns: &mut dyn Iterator<Item = usize>| {
+        columns.fold((usize::MAX, 0), |(lo, hi), c| (lo.min(c), hi.max(c)))
+    };
+    for n in 0..nets.len() {
+        let tops = || nets[n].iter().map(|&s| pins[s].0);
+        first[n] = runs.len();
+        if looped[n] {
+            let f = free_column(&used, pins[nets[n][0]].0, bottom(n));
+            used.insert(used.partition_point(|&c| c < f), f);
+            free[n] = Some(f);
+            runs.push(span(&mut tops().chain([f])));
+            runs.push(span(&mut [f, bottom(n)].into_iter()));
             after.push(vec![runs.len() - 1]);
             after.push(Vec::new());
         } else {
-            runs.push((s, top, bottom));
+            runs.push(span(&mut tops().chain([bottom(n)])));
             after.push(Vec::new());
         }
-        bottom_run[s] = runs.len() - 1;
     }
-    for &s in &bent {
-        for t in above(s).filter(|&t| t != s) {
-            after[top_run[s]].push(bottom_run[t]);
+    for n in 0..nets.len() {
+        for m in above(n) {
+            after[first[n]].push(first[m] + usize::from(looped[m]));
         }
     }
 
     // The left-edge router: each track takes the ready runs from the left,
     // with a free cell between two runs. A run is ready when each run that
     // must be above it has a track before this one.
-    let span = |r: usize| {
-        let (_, a, b) = runs[r];
-        (a.min(b), a.max(b))
-    };
     let mut waiting = vec![0usize; runs.len()];
     for list in &after {
         for &r in list {
@@ -194,12 +208,12 @@ fn route_gap(pins: &[(usize, usize)]) -> Gap {
     let mut track_of = vec![0; runs.len()];
     let mut tracks = 0;
     while !ready.is_empty() {
-        ready.sort_unstable_by_key(|&r| (span(r), r));
+        ready.sort_unstable_by_key(|&r| (runs[r], r));
         let mut later = Vec::new();
         let mut next = Vec::new();
         let mut end: Option<usize> = None;
         for r in ready {
-            let (lo, hi) = span(r);
+            let (lo, hi) = runs[r];
             if end.is_some_and(|e| lo <= e + 1) {
                 later.push(r);
                 continue;
@@ -221,19 +235,37 @@ fn route_gap(pins: &[(usize, usize)]) -> Gap {
         waiting.iter().all(|&w| w == 0),
         "the constraints have a cycle"
     );
-    for (r, &(s, from, to)) in runs.iter().enumerate() {
-        segments[s].runs.push(Run {
-            track: track_of[r],
-            from,
-            to,
-        });
+    for (n, net) in nets.iter().enumerate() {
+        let track = track_of[first[n]];
+        for &s in net.iter() {
+            let (top, bottom) = pins[s];
+            segments[s].runs = match free[n] {
+                None => vec![Run {
+                    track,
+                    from: top,
+                    to: bottom,
+                }],
+                Some(f) => vec![
+                    Run {
+                        track,
+                        from: top,
+                        to: f,
+                    },
+                    Run {
+                        track: track_of[first[n] + 1],
+                        from: f,
+                        to: bottom,
+                    },
+                ],
+            };
+        }
     }
     Gap { tracks, segments }
 }
 
-/// True for each segment in a cycle of the constraints, or between two
-/// cycles. Kahn's method removes the segments with no constraint before
-/// them, then the segments with no constraint after them. The rest is
+/// True for each net in a cycle of the constraints, or between two
+/// cycles. Kahn's method removes the nets with no constraint before
+/// them, then the nets with no constraint after them. The rest is
 /// in a cycle or on a path between cycles.
 fn in_cycles<I: Iterator<Item = usize>>(
     n: usize,
@@ -316,6 +348,13 @@ mod tests {
     #[test]
     fn runs_apart_share_a_track() {
         let gap = route_gap(&[(0, 3), (6, 9)]);
+        assert_eq!(gap.tracks, 1);
+    }
+
+    /// Two segments into one port share one track: one line with two joins.
+    #[test]
+    fn runs_into_one_port_share_a_track() {
+        let gap = route_gap(&[(0, 5), (9, 5), (3, 5)]);
         assert_eq!(gap.tracks, 1);
     }
 
