@@ -57,7 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the direction of the diagram until item B12. `FlowchartLayoutResult`
   has no junction data in `PositionedEdge` now: `waypoints` holds the
   cells of the route. `FlowchartRenderer::render_with` records the layout
-  failures in a `Diagnostics`. Most drawings change.
+  failures in a `Diagnostics`. Most drawings change. The nodes of one rank
+  in an LR flowchart no longer get one common width.
 - C4 diagrams keep their row flow, and the graph core routes the
   relationships between the boxes. Lines do not overlap, and a label does
   not cover another label or a line. A gap between two boxes of a row is

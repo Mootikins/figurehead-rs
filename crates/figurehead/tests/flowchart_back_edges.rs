@@ -99,7 +99,10 @@ fn td_cycle_with_branch_keeps_boxes_intact() {
     // Before the fix the back-edge's horizontal run was drawn straight
     // through the C and D boxes: `│ C │─│─D─│──┘`
     assert!(
-        output.contains("│ C │") && output.contains("│ D │"),
+        ["C", "D"].iter().all(|n| output.lines().any(|l| {
+            let t: String = l.split('│').map(str::trim).collect::<Vec<_>>().join("|");
+            t.contains(&format!("|{n}|"))
+        })),
         "node boxes corrupted by back-edge routing:\n{}",
         output
     );

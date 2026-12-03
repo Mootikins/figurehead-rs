@@ -424,7 +424,7 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
         spacing: SPACING,
     };
     let mut graph = graph;
-    let out = graph::layout_widened(&mut graph, |v, size| {
+    let out = graph::layout_widened(&mut graph, 3, false, |v, size| {
         if v < classes.len() {
             class_ports(v, size)
         } else {
