@@ -2,7 +2,9 @@
 //! lines at one side and their end labels need more room than its text
 //! gives.
 
-use super::{layout, Direction, End, Graph, Layout, MarkKind, Side, Sides, Size, Span};
+use super::{
+    layout, layout_with, Direction, End, Graph, Layout, MarkKind, Side, Sides, Size, Span,
+};
 
 /// Lay out the graph. If the lines at one side of a box need more room
 /// than the box has (see `widen`), the box grows and the layout runs
@@ -20,8 +22,10 @@ pub(crate) fn layout_widened(
     share: bool,
     ports: impl Fn(usize, Size) -> Sides<Span>,
 ) -> Layout {
-    let out = layout(graph);
-    if widen(graph, &out, (slack, share), ports) {
+    // The measure uses a layout without the trim of unused growth (see
+    // `layout_with`); the result is trimmed.
+    let (out, grown) = layout_with(graph, false);
+    if widen(graph, &out, (slack, share), ports) || grown {
         layout(graph)
     } else {
         out

@@ -476,12 +476,28 @@ pub(crate) fn inside(
 /// room can cover routes (see `place_labels`), but never a box or another
 /// label. If it has no such place either, it gets no rectangle.
 pub(crate) fn layout(graph: &Graph) -> Layout {
-    own::layout(graph, layout_flat).unwrap_or_else(|| layout_flat(graph, 0))
+    layout_with(graph, true).0
+}
+
+/// The layout, with the trim of unused growth if `trim` (see
+/// `trim_pads`), and true if a trim could change it (the retry grew the
+/// room beside a node or the pad of a group). `layout_widened` measures
+/// the boxes on a layout without the trim: the trim moves the routes, and
+/// the measure then gives other sizes.
+pub(crate) fn layout_with(graph: &Graph, trim: bool) -> (Layout, bool) {
+    let grown = std::cell::Cell::new(false);
+    let flat = |g: &Graph, notes: usize| {
+        let (out, more) = layout_flat(g, notes, trim);
+        grown.set(grown.get() | more);
+        out
+    };
+    let out = own::layout(graph, &flat).unwrap_or_else(|| flat(graph, 0));
+    (out, grown.get())
 }
 
 /// The layout of `graph` with each group as a `Shared` group. Its
 /// footnotes count on from `notes_before`.
-fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
+fn layout_flat(graph: &Graph, notes_before: usize, trim: bool) -> (Layout, bool) {
     let edges = &graph.edges;
     let label_count: usize = edges
         .iter()
@@ -642,13 +658,19 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
             }
         }
     }
-    let best = trim_pads(graph, best, notes_before);
-    best.layout(edges, notes_before)
+    let grown = best.round.as_ref().is_some_and(|r| {
+        r.room.iter().any(|&v| v > 0) || r.pad.iter().any(|p| *p != Sides::splat(0))
+    });
+    let best = if trim {
+        trim_pads(graph, best, notes_before)
+    } else {
+        best
+    };
+    (best.layout(edges, notes_before), grown)
 }
 
-/// The most attempts to take back the room beside the nodes (see
-/// `trim_pads`)
-const TRIM_TRIES: usize = 16;
+/// The most attempts of `trim_pads` for one layout
+const TRIM_TRIES: usize = 12;
 
 /// The growth of one round of the retry
 #[derive(Clone)]
@@ -696,21 +718,34 @@ fn keep(
         .collect()
 }
 
-/// Remove the pad cells that no route, label, box or group uses (plan
-/// review b4): a pad grows in the retry, and a later round can make it
-/// too large. For each side of each group with a pad, the empty cells
-/// between the border (with its normal padding) and the nearest content
-/// go away; the routes move with their ends (`keep`). A trim that gives
-/// more failures is not taken.
+/// Remove the growth that the best round of the retry does not use (plan
+/// review b4): the room beside the nodes, and the pad cells of the groups
+/// that no route, label, box or group uses. A pad and a room grow in the
+/// retry, and a later round can make them too large.
+///
+/// Each attempt places the graph again with less growth; the routes move
+/// with their ends (`keep`), and the route stage tests each kept route.
+/// An attempt is taken only if the final layout has no more violations
+/// and no more crossings than the layout before the trim. All attempts
+/// together are at most `TRIM_TRIES`:
+/// - the room of all nodes at once: none, else half;
+/// - the unused pad cells of all sides of all groups at once (the lines
+///   next to the border, after the normal padding, with no box, group or
+///   label, and with only routes that go straight across them), else
+///   half of them, and so on; again while a pass takes something.
 fn trim_pads(graph: &Graph, mut best: Best, notes_before: usize) -> Best {
     let Some(mut round) = best.round.clone() else {
         return best;
     };
     let edges = &graph.edges;
     let padding = graph.spacing.padding;
-    // Place, route and label with the growth of `next`; take it if it
-    // gives no more failures
-    let attempt = |best: &mut Best, round: &mut Round, next: Round| {
+    let limit = final_counts(&best, edges, notes_before);
+    let tries = std::cell::Cell::new(0);
+    let attempt = |best: &mut Best, round: &mut Round, next: Round| -> bool {
+        if tries.get() == TRIM_TRIES {
+            return false;
+        }
+        tries.set(tries.get() + 1);
         let placed = place_with(graph, &next.grow, &next.room, &next.pad);
         let kept = keep(
             edges,
@@ -729,37 +764,30 @@ fn trim_pads(graph: &Graph, mut best: Best, notes_before: usize) -> Best {
             &boxes,
             notes_before,
         );
-        if failures(&routed, &unplaced) <= best.failures {
-            *best = Best::of(&boxes, &routed, &labels, &unplaced);
-            *round = Round { ranks, ..next };
-            best.round = Some(round.clone());
+        let candidate = Best::of(&boxes, &routed, &labels, &unplaced);
+        let (violations, crossings) = final_counts(&candidate, edges, notes_before);
+        if violations > limit.0 || crossings > limit.1 {
+            return false;
         }
+        *best = candidate;
+        *round = Round { ranks, ..next };
+        best.round = Some(round.clone());
+        true
     };
-    // The room first: then the pads can lose the cells that the room
-    // left empty.
-    // The room beside a node grows in the retry too: without it, or with
-    // half of it, if that gives no more failures
-    // Each attempt places and routes the graph again: at most TRIM_TRIES.
-    let mut tries = 0;
-    for v in 0..round.room.len() {
-        for less in [round.room[v], round.room[v] / 2] {
-            if less == 0 || round.room[v] == 0 || tries == TRIM_TRIES {
-                continue;
-            }
-            tries += 1;
-            let before = round.room[v];
+    // The room first: then the pads can lose the cells that the room left
+    // empty.
+    if round.room.iter().any(|&v| v > 0) {
+        for part in [1, 2] {
             let mut next = round.clone();
-            next.room[v] -= less;
-            attempt(&mut best, &mut round, next);
-            if round.room[v] < before {
+            next.room.iter_mut().for_each(|v| *v -= *v / part);
+            if attempt(&mut best, &mut round, next) {
                 break;
             }
         }
     }
-    // A trim moves the content, so a side can lose more cells in a second
-    // pass; a pass that takes nothing ends the trim.
-    for _ in 0..4 {
-        let pads = round.pad.clone();
+    // A trim moves the content, so a pass can find more unused cells.
+    loop {
+        let mut unused: Vec<(usize, Side, usize)> = Vec::new();
         for g in 0..round.pad.len() {
             for side in Side::ALL {
                 let have = *round.pad[g].get(side);
@@ -768,20 +796,53 @@ fn trim_pads(graph: &Graph, mut best: Best, notes_before: usize) -> Best {
                 }
                 let title = graph.groups[g].title.h.saturating_sub(1);
                 let normal = padding + if side == Side::Top { title } else { 0 };
-                let unused = empty_band(&best, g, side).saturating_sub(normal).min(have);
-                if unused == 0 {
-                    continue;
+                let free = empty_band(&best, g, side).saturating_sub(normal).min(have);
+                if free > 0 {
+                    unused.push((g, side, free));
                 }
-                let mut next = round.clone();
-                *next.pad[g].get_mut(side) -= unused;
-                attempt(&mut best, &mut round, next);
             }
         }
-        if round.pad == pads {
+        let mut taken = false;
+        while !unused.is_empty() && !taken {
+            let mut next = round.clone();
+            for &(g, side, free) in &unused {
+                *next.pad[g].get_mut(side) -= free;
+            }
+            taken = attempt(&mut best, &mut round, next);
+            if tries.get() == TRIM_TRIES {
+                break;
+            }
+            unused = unused
+                .into_iter()
+                .map(|(g, side, free)| (g, side, free / 2))
+                .filter(|u| u.2 > 0)
+                .collect();
+        }
+        if !taken {
             break;
         }
     }
     best
+}
+
+/// The violations and the crossings of the final layout of `best`
+fn final_counts(best: &Best, edges: &[Edge], notes_before: usize) -> (usize, usize) {
+    let out = best.clone().finish(edges, notes_before);
+    let mut cells: Vec<((usize, usize), Option<Axis>)> = out
+        .edges
+        .iter()
+        .flatten()
+        .flat_map(|r| (0..r.cells.len()).map(move |k| (r.cells[k], straight_at(&r.cells, k))))
+        .collect();
+    cells.sort_unstable_by_key(|c| c.0);
+    let crossings = cells
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter(|same| {
+            same.iter().any(|c| c.1 == Some(Axis::Across))
+                && same.iter().any(|c| c.1 == Some(Axis::Down))
+        })
+        .count();
+    (out.violations.len(), crossings)
 }
 
 /// The number of lines (rows or columns) next to the border of group `g`
@@ -929,6 +990,7 @@ pub(crate) fn layout_placed(
 }
 
 /// The round of the retry with the fewest failures
+#[derive(Clone)]
 struct Best {
     failures: usize,
     /// The growth of this round (see `trim_pads`); `None` for a layout

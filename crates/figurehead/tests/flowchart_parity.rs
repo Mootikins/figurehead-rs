@@ -1157,3 +1157,33 @@ fn a_group_keeps_no_unused_pad() {
         }
     }
 }
+
+/// Review b4, B12 fixes round 5, item I1 (b12f4-groups10.mmd): ten groups
+/// in LR, each with one node with four labelled self loops, in a chain.
+/// The trim of unused room gives no label failure (none at db36981).
+#[test]
+fn ten_groups_with_loops_keep_their_labels() {
+    use figurehead::core::Diagnostics;
+    use figurehead::plugins::Orchestrator;
+    let mut input = String::from("flowchart LR\n");
+    for g in 0..10 {
+        input.push_str(&format!("  subgraph G{g}\n    direction TB\n"));
+        for k in 0..4 {
+            input.push_str(&format!("    N{g} -->|label number {k} of G{g}| N{g}\n"));
+        }
+        input.push_str("  end\n");
+        if g > 0 {
+            input.push_str(&format!("  N{} --> N{g}\n", g - 1));
+        }
+    }
+    let mut diagnostics = Diagnostics::default();
+    let output = Orchestrator::with_all_plugins()
+        .process_with(&input, &mut diagnostics)
+        .unwrap();
+    let failures: Vec<String> = diagnostics
+        .items()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert!(failures.is_empty(), "{failures:?}\n{output}");
+}
