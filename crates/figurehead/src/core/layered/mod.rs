@@ -8,14 +8,18 @@
 //! 2. [`rank`]: the rank of each node, by network simplex.
 //! 3. [`normalize`]: a dummy node in each rank that a long edge crosses.
 //! 5. [`order`]: the order of the units in each rank.
-//! 7. [`position`]: the port column of each unit.
+//! 7. [`position`]: the column of each unit.
+//! 6. [`ports`]: the port cell of each edge end.
 //!
-//! The numbers are the stages of the plan. The other stages come in later
-//! phases.
+//! The numbers are the stages of the plan. The ports come after the
+//! columns here: a port goes to the side of its far end, so it needs the
+//! columns. The other stages come in later phases.
 
 mod acyclic;
+mod frame;
 mod normalize;
 mod order;
+mod ports;
 mod position;
 mod rank;
 #[cfg(test)]
@@ -27,10 +31,40 @@ use order::order;
 use position::{position, Positioned};
 use rank::rank;
 
-use crate::core::graph::Graph;
+use crate::core::graph::{Graph, Node, Sides, Size, Span};
+use frame::Frame;
+
+/// Grow each box whose rank side has fewer port cells than its edges
+/// need (see `ports::need`), as `graph::layout_widened` does. `ports`
+/// gives the ports of node `v` with a new size. The ranks and the dummies
+/// do not depend on the sizes, so one pass is enough.
+pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span>) {
+    let frame = Frame::of(graph.direction);
+    let need = ports::need(&normalize(rank(acyclic(graph))));
+    for (v, need) in need.into_iter().enumerate() {
+        let node = &mut graph.nodes[v];
+        let short = |node: &Node| {
+            [frame.lower, frame.upper]
+                .into_iter()
+                .zip(need)
+                .any(|(side, n)| {
+                    let span = node.ports.get(side);
+                    span.end.saturating_sub(span.start) < n
+                })
+        };
+        while short(node) {
+            if frame.size(Size::new(1, 0)).0 == 1 {
+                node.size.w += 1;
+            } else {
+                node.size.h += 1;
+            }
+            node.ports = ports(v, node.size);
+        }
+    }
+}
 
 /// Stages 1 to 7 for the nodes and the plain edges of `graph`
-pub(crate) fn layout(graph: &Graph) -> Positioned {
+fn positioned(graph: &Graph) -> Positioned {
     position(order(normalize(rank(acyclic(graph)))))
 }
 
@@ -51,7 +85,7 @@ mod tests {
             edges in prop::collection::vec((0usize..25, 0usize..25), 0..60),
         ) {
             let edges: Vec<_> = edges.into_iter().map(|(a, b)| (a % n, b % n)).collect();
-            let p = layout(&graph(n, &edges));
+            let p = positioned(&graph(n, &edges));
             let o = &p.ordered;
             let l = &o.layered;
             for e in &l.edges {

@@ -1,7 +1,7 @@
 //! Stage 1: remove the cycles.
 
+use super::frame::Frame;
 use crate::core::graph::{turned, EdgeId, End, Graph, MarkKind};
-use crate::core::Direction;
 
 /// An edge of the graph without cycles. `from` and `to` are node indices.
 /// A reversed edge goes from the `to` end of its graph edge to the `from` end.
@@ -49,13 +49,8 @@ pub(crate) struct Dag {
 /// Reverse the edges that close a cycle in a depth-first search.
 // shortcut: self loops and edges to a group take no part; phase P4 adds them.
 pub(crate) fn acyclic(graph: &Graph) -> Dag {
-    let across = |v: usize| {
-        let size = graph.nodes[v].size;
-        match graph.direction {
-            Direction::TopDown | Direction::BottomUp => size.w,
-            Direction::LeftRight | Direction::RightLeft => size.h,
-        }
-    };
+    let frame = Frame::of(graph.direction);
+    let across = |v: usize| frame.size(graph.nodes[v].size).0;
     let plain: Vec<(usize, usize, EdgeId)> = graph
         .edges
         .iter()
