@@ -188,7 +188,7 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         spacing: SPACING,
     };
     let mut graph = graph;
-    let out = graph::layout_widened(&mut graph, |size| Sides::rank_sides(size, direction));
+    let out = graph::layout_widened(&mut graph, |_, size| Sides::rank_sides(size, direction));
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,

@@ -211,6 +211,41 @@ fn class_box(class: &Class) -> (String, Vec<String>, Vec<String>, Size) {
     (display_name, attrs, methods, Size::new(width, height))
 }
 
+/// The ports on the left and the right side of a class box of height `h`:
+/// the largest section between the divider rows, so that a line does not
+/// meet the border on a divider (`┼`). The rows that a box grows go to its
+/// last section.
+fn side_span(class: &Class, h: usize) -> graph::Span {
+    let header = 2 + usize::from(class.annotation.is_some());
+    let mut dividers = Vec::new();
+    if !class.attributes.is_empty() || !class.methods.is_empty() {
+        dividers.push(header);
+    }
+    if !class.attributes.is_empty() && !class.methods.is_empty() {
+        dividers.push(header + 1 + class.attributes.len());
+    }
+    // The sections between the top border, the dividers and the bottom
+    // border; the largest one, one cell away from a corner if it can be.
+    let bounds: Vec<usize> = std::iter::once(0)
+        .chain(dividers)
+        .chain(std::iter::once(h.saturating_sub(1)))
+        .collect();
+    let (start, end) = bounds
+        .windows(2)
+        .map(|w| (w[0] + 1, w[1]))
+        .max_by_key(|&(a, b)| (b.saturating_sub(a), a))
+        .unwrap_or((1, h.saturating_sub(1)));
+    let (inner_start, inner_end) = (start.max(2), end.min(h.saturating_sub(2)));
+    if inner_end > inner_start {
+        graph::Span {
+            start: inner_start,
+            end: inner_end,
+        }
+    } else {
+        graph::Span { start, end }
+    }
+}
+
 /// The mark kind of a head: each kind of head has its own, so that two
 /// routes share a mark cell only with the same head
 fn mark(head: HeadKind) -> Option<MarkKind> {
@@ -258,13 +293,35 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
         Some(ClassDirection::LR) => Direction::LeftRight,
         Some(ClassDirection::RL) => Direction::RightLeft,
     };
+    // A class with a note also has ports on the side of the note, so that
+    // the connector goes straight to the note.
+    let noted: Vec<bool> = classes
+        .iter()
+        .map(|c| {
+            notes
+                .iter()
+                .any(|n| n.for_class.as_deref() == Some(c.name.as_str()))
+        })
+        .collect();
+    let class_ports = |v: usize, size: Size| {
+        let mut ports = Sides::rank_sides(size, direction);
+        let side = side_span(&classes[v], size.h);
+        if ports.left.end > ports.left.start {
+            (ports.left, ports.right) = (side, side);
+        }
+        if noted.get(v).copied().unwrap_or(false) {
+            ports.right = side;
+        }
+        ports
+    };
     let mut nodes: Vec<graph::Node> = boxes
         .iter()
         .zip(classes)
-        .map(|((_, _, _, size), class)| graph::Node {
+        .enumerate()
+        .map(|(v, ((_, _, _, size), class))| graph::Node {
             size: *size,
             group: group_of(&class.name),
-            ports: Sides::rank_sides(*size, direction),
+            ports: class_ports(v, *size),
             beside: None,
         })
         .collect();
@@ -316,7 +373,14 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
         nodes.push(graph::Node {
             size: note_size(&note.lines),
             group: target.and_then(|t| nodes[t].group),
-            ports: Sides::inside_corners(note_size(&note.lines)),
+            // The connector leaves the side that faces the class.
+            ports: match target {
+                Some(_) => Sides {
+                    left: Sides::inside_corners(note_size(&note.lines)).left,
+                    ..Sides::splat(graph::Span { start: 0, end: 0 })
+                },
+                None => Sides::inside_corners(note_size(&note.lines)),
+            },
             beside: target.map(|t| (End::Node(NodeId(t)), Side::Right)),
         });
         if let Some(t) = target {
@@ -350,7 +414,13 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
         spacing: SPACING,
     };
     let mut graph = graph;
-    let out = graph::layout_widened(&mut graph, |size| Sides::rank_sides(size, direction));
+    let out = graph::layout_widened(&mut graph, |v, size| {
+        if v < classes.len() {
+            class_ports(v, size)
+        } else {
+            Sides::inside_corners(size)
+        }
+    });
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,

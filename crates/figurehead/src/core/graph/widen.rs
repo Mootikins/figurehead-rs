@@ -6,8 +6,11 @@ use super::{layout, Direction, End, Graph, Layout, Side, Sides, Size, Span};
 
 /// Lay out the graph. If the lines at one side of a box need more room
 /// than the box has (see `widen`), the box grows and the layout runs
-/// again. `ports` gives the ports of a box of a new size.
-pub(crate) fn layout_widened(graph: &mut Graph, ports: impl Fn(Size) -> Sides<Span>) -> Layout {
+/// again. `ports` gives the ports of box `v` at a new size.
+pub(crate) fn layout_widened(
+    graph: &mut Graph,
+    ports: impl Fn(usize, Size) -> Sides<Span>,
+) -> Layout {
     let out = layout(graph);
     if widen(graph, &out, ports) {
         layout(graph)
@@ -20,7 +23,7 @@ pub(crate) fn layout_widened(graph: &mut Graph, ports: impl Fn(Size) -> Sides<Sp
 /// for each line, the line, the wider of its two end labels and one free
 /// cell before and after the label, plus the two cells beside the corners.
 /// The result is true if a box grew.
-fn widen(graph: &mut Graph, out: &Layout, ports: impl Fn(Size) -> Sides<Span>) -> bool {
+fn widen(graph: &mut Graph, out: &Layout, ports: impl Fn(usize, Size) -> Sides<Span>) -> bool {
     let down = matches!(graph.direction, Direction::TopDown | Direction::BottomUp);
     // The side of box `v` that faces box `w`: from their places, so that a
     // line that went around the box in this layout counts at the right side.
@@ -64,7 +67,7 @@ fn widen(graph: &mut Graph, out: &Layout, ports: impl Fn(Size) -> Sides<Span>) -
         }
     }
     let mut grew = false;
-    for (node, need) in graph.nodes.iter_mut().zip(need) {
+    for (v, (node, need)) in graph.nodes.iter_mut().zip(need).enumerate() {
         let mut size = node.size;
         size.w = size
             .w
@@ -74,7 +77,7 @@ fn widen(graph: &mut Graph, out: &Layout, ports: impl Fn(Size) -> Sides<Span>) -
             .max(need[Side::Left as usize].max(need[Side::Right as usize]) + 3);
         if size != node.size {
             node.size = size;
-            node.ports = ports(size);
+            node.ports = ports(v, size);
             grew = true;
         }
     }

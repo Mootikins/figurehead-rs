@@ -277,8 +277,10 @@ fn test_notes() {
     let output = render(input).unwrap();
     assert!(output.contains("This is a general note"));
     assert!(output.contains("This is a note for a class"));
-    // Attached note has a dashed connector
-    assert!(output.contains('┆'));
+    // The attached note stands beside its class, with a dotted connector
+    // from the side of the class to the side of the note.
+    let row = output.lines().find(|l| l.contains("MyClass")).unwrap();
+    assert!(row.contains("├┄┄┄┄┤"), "{output}");
 }
 
 #[test]
@@ -605,7 +607,8 @@ fn test_vertical_edge_lands_on_target_class() {
     );
 }
 
-// =============================================================================
+// ======================================================================}
+
 // Nested generics in a class name (an extension; decision D8)
 // =============================================================================
 
@@ -636,4 +639,27 @@ fn test_simple_generics_in_a_class_name_do_not_change() {
 fn test_deeper_nested_generic_in_a_class_name() {
     let output = render("classDiagram\nclass Box~List~Map~K~~~\n").unwrap();
     assert!(output.contains("Box<List<Map<K>>>"), "{output}");
+}
+
+#[test]
+fn test_side_line_does_not_meet_a_divider() {
+    // RL: the lines meet Student on its side. A line on a divider row
+    // turned the divider into `┼`.
+    let input = r#"classDiagram
+    direction RL
+    class Student {
+        -idCard : IdCard
+    }
+    class IdCard{
+        -id : int
+        -name : string
+    }
+    class Bike{
+        -id : int
+        -name : string
+    }
+    Student "1" --o "1" IdCard : carries
+    Student "1" --o "1" Bike : rides"#;
+    let output = render(input).unwrap();
+    assert!(!output.contains('┼'), "{output}");
 }
