@@ -257,9 +257,21 @@ pub(crate) fn route_with(
             *route = None;
         }
     }
-    for (e, route) in kept.iter().enumerate() {
-        if let Some(route) = route {
+    for e in 0..kept.len() {
+        let Some(route) = kept[e].as_ref() else {
+            continue;
+        };
+        let search = Search {
+            edges,
+            boxes,
+            statics: &statics,
+            grid: &grid,
+            edge: e,
+        };
+        if search.agrees(&route.cells, &runs[e]) {
             grid.add_route(edges, e, &route.cells, &runs[e]);
+        } else {
+            kept[e] = None;
         }
     }
 
@@ -936,6 +948,41 @@ impl Search<'_> {
             }
         });
         leaves && enters && lanes && connected && clear
+    }
+
+    /// True if `cells` shares no cell against the rules with the routes and
+    /// lanes in the grid (R6, as in `check`): a cell of another edge is a
+    /// crossing, or the two edges may share it with the same mark. A kept
+    /// route moved with its ends, and the routes around it can move by
+    /// another amount.
+    fn agrees(&self, cells: &[(usize, usize)], runs: &[Run]) -> bool {
+        let edge = self.this();
+        cells.iter().enumerate().all(|(k, cell)| {
+            if runs.iter().any(|r| r.cells.contains(cell)) {
+                return true;
+            }
+            let straight = straight_at(cells, k);
+            let mark = mark_at(edge, k, cells.len());
+            self.grid.visits.get(cell).into_iter().flatten().all(|c| {
+                let own = c.edges.binary_search(&self.edge).is_ok();
+                let others = c.edges.len() - usize::from(own);
+                if others == 0 {
+                    return true;
+                }
+                let crossing = matches!((straight, c.straight), (Some(a), Some(b)) if a != b);
+                let same_from = c.others_from(edge.from, self.edge, edge.from);
+                let shared = !c.alone
+                    && !edge.alone
+                    && c.style == edge.style.0
+                    && c.mark == mark
+                    && if c.to == edge.to {
+                        same_from == 0
+                    } else {
+                        same_from == others
+                    };
+                crossing || shared
+            })
+        })
     }
 
     /// The straight path from `from` to the goal, in the direction of the
