@@ -3,8 +3,8 @@
 use proptest::prelude::*;
 
 use super::{
-    Direction, Edge, EdgeLabels, End, Graph, Group, GroupFlow, GroupId, MarkKind, Marks, Node,
-    NodeId, Side, Sides, Size, Spacing, StyleClass,
+    Direction, Edge, EdgeLabels, End, Graph, Group, GroupFlow, GroupId, Layout, MarkKind, Marks,
+    Node, NodeId, Rect, Side, Sides, Size, Spacing, StyleClass,
 };
 
 pub(super) const SPACING: Spacing = Spacing {

@@ -40,6 +40,9 @@ pub(crate) struct Unplaced {
     pub size: Size,
     /// True if the label has a fallback row of its own (see `place_labels`)
     pub row: bool,
+    /// The number of its footnote, if only a marker `[n]` stands beside the
+    /// route (see `place_labels`)
+    pub note: Option<usize>,
 }
 
 impl Unplaced {
@@ -97,6 +100,7 @@ pub(crate) fn place_labels(
                     place,
                     size: label,
                     row: false,
+                    note: None,
                 }),
             }
         }
@@ -108,6 +112,7 @@ pub(crate) fn place_labels(
     // order of the edges. A label without such a row stands beside its line
     // at the middle and can cover anything; the retry grows its gap.
     let mut rows: Vec<usize> = Vec::new();
+    let mut notes = 0;
     for u in &mut unplaced {
         let Some(route) = &routes[u.edge] else {
             continue;
@@ -135,6 +140,56 @@ pub(crate) fn place_labels(
         };
         let found = anchors.iter().flat_map(|&k| beside(&cells[k])).find(fits);
         u.row = found.is_some();
+        // Without such a row: a footnote marker `[n]` beside the route, on
+        // free cells (it covers no route), and the text in a list below
+        // the drawing (the plugin draws the list).
+        let marker = || {
+            let m = Size::new((notes + 1).to_string().len() + 2, 1);
+            // A marker can stand outside the layout, which then grows. It
+            // takes free cells; if none are free, cells of other routes.
+            let outside = |c: (usize, usize)| c.0 >= size.w || c.1 >= size.h;
+            let free = |r: &Rect| {
+                !placed.overlaps(r) && cells_of(r).all(|c| outside(c) || occupied.is_free(c))
+            };
+            let open = |r: &Rect| {
+                !placed.overlaps(r)
+                    && cells_of(r)
+                        .all(|c| outside(c) || (!ends.contains(&c) && occupied.is_open(c)))
+            };
+            // The spots beside the route first, then farther away, until
+            // the spots leave the layout (where they are free).
+            let spot = |d: usize| -> Vec<Rect> {
+                (0..cells.len())
+                    .flat_map(|k| {
+                        let (x, y) = cells[k];
+                        [
+                            Some(Rect::new(x + d, y, m.w, 1)),
+                            (x + 1)
+                                .checked_sub(m.w + d)
+                                .map(|x| Rect::new(x, y, m.w, 1)),
+                            y.checked_sub(d).map(|y| Rect::new(x, y, m.w, 1)),
+                            Some(Rect::new(x, y + d, m.w, 1)),
+                        ]
+                    })
+                    .flatten()
+                    .collect()
+            };
+            let near = spot(1);
+            near.iter()
+                .find(|r| free(r))
+                .or_else(|| near.iter().find(|r| open(r)))
+                .copied()
+                .or_else(|| {
+                    (2..=size.w.max(size.h) + 1).find_map(|d| spot(d).into_iter().find(|r| free(r)))
+                })
+        };
+        let found = match found {
+            Some(rect) => Some(rect),
+            None => marker().inspect(|_| {
+                notes += 1;
+                u.note = Some(notes);
+            }),
+        };
         let rect = found.unwrap_or_else(|| {
             let (x, y) = cells[cells.len() / 2];
             Rect::new(

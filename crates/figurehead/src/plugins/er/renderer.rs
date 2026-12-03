@@ -52,7 +52,13 @@ impl ErRenderer {
         for (text, x, y) in layout.edges.iter().flat_map(|e| &e.texts) {
             canvas.draw_text(*x, *y, text);
         }
-        canvas.to_string()
+        let mut out = canvas.to_string();
+        // The labels without room near their lines
+        for note in &layout.footnotes {
+            out.push('\n');
+            out.push_str(note);
+        }
+        out
     }
 
     fn draw_entity(&self, canvas: &mut AsciiCanvas, entity: &PlacedEntity) {

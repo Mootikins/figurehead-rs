@@ -43,6 +43,8 @@ pub(crate) struct ErLayoutResult {
     /// Each layout failure: the part (an entity or a relationship) and the
     /// reason
     pub problems: Vec<(String, String)>,
+    /// The labels that stand in a list below the drawing: `[n] text`
+    pub footnotes: Vec<String>,
 }
 
 /// The gaps between boxes. A label that needs more room makes its gap grow.
@@ -226,6 +228,7 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         reports_each_broken_rule(&graph, &out),
         "a broken layout rule without a violation"
     );
+    debug_assert_eq!(graph::hidden_labels(&graph, &out), 0, "a hidden label");
     debug!(
         width = out.size.w,
         height = out.size.h,
@@ -234,11 +237,34 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
     );
 
     let rel_text = |e: usize| format!("{} to {}", rels[e].0.from, rels[e].0.to);
-    let problems = out
-        .violations
-        .iter()
-        .map(|v| problem(v, &rel_text, |n| db.entities()[n].name.clone()))
-        .collect();
+    let index = |p: graph::Place| match p {
+        graph::Place::Start => 0,
+        graph::Place::Middle => 1,
+        graph::Place::End => 2,
+    };
+    // A label without room: a fallback beside its line, or a footnote.
+    let mut problems: Vec<(String, String)> = Vec::new();
+    let mut footnotes = Vec::new();
+    let mut notes: Vec<(usize, usize, usize)> = Vec::new();
+    for f in &out.fallbacks {
+        let k = index(f.place);
+        let text = texts[f.edge.0][k].clone().unwrap_or_default();
+        let reason = match f.note {
+            Some(n) => {
+                footnotes.push(format!("[{n}] {text}"));
+                notes.push((f.edge.0, k, n));
+                format!("the label '{text}' has no room, so it is footnote [{n}] below the drawing")
+            }
+            None => format!("the label '{text}' has no room, so it covers other lines"),
+        };
+        problems.push((rel_text(f.edge.0), reason));
+    }
+    problems.extend(
+        out.violations
+            .iter()
+            .filter(|v| v.rule != graph::Rule::Label)
+            .map(|v| problem(v, &rel_text, |n| db.entities()[n].name.clone())),
+    );
     let entities = boxes
         .into_iter()
         .zip(&out.nodes)
@@ -253,14 +279,23 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         .into_iter()
         .zip(&rels)
         .zip(texts)
-        .map(|((route, &(r, _, _)), texts)| {
+        .enumerate()
+        .map(|(e, ((route, &(r, _, _)), texts))| {
             let placed = route.as_ref().map_or([None, None, None], |route| {
                 route.labels.places().map(|p| p.copied())
             });
             let texts = texts
                 .into_iter()
                 .zip(placed)
-                .filter_map(|(text, rect)| Some((text?, rect?.x + 1, rect?.y)))
+                .enumerate()
+                .filter_map(|(k, (text, rect))| {
+                    let rect = rect?;
+                    // A footnote marker fills its rectangle: no padding.
+                    match notes.iter().find(|n| (n.0, n.1) == (e, k)) {
+                        Some(n) => Some((format!("[{}]", n.2), rect.x, rect.y)),
+                        None => Some((text?, rect.x + 1, rect.y)),
+                    }
+                })
                 .collect();
             PlacedEdge {
                 route,
@@ -275,6 +310,7 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         width: out.size.w,
         height: out.size.h,
         problems,
+        footnotes,
     }
 }
 

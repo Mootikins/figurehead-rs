@@ -102,9 +102,15 @@ impl Diagnostics {
                 text,
                 reason,
             }));
-        let count = self.items.len() - before;
-        if count > 0 {
-            tracing::warn!(layout_failures = count, "the layout breaks {count} rules");
+        let added = &self.items[before..];
+        if !added.is_empty() {
+            let list: Vec<String> = added.iter().map(ToString::to_string).collect();
+            tracing::warn!(
+                layout_failures = added.len(),
+                "the layout has {} failures: {}",
+                added.len(),
+                list.join("; ")
+            );
         }
     }
 }

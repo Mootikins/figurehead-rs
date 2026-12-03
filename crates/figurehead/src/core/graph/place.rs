@@ -695,6 +695,7 @@ mod tests {
             groups: placed.groups.clone(),
             edges: vec![None; graph.edges.len()],
             violations: Vec::new(),
+            fallbacks: Vec::new(),
         };
         check(&graph, &layout)
     }

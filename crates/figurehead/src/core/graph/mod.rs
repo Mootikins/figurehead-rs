@@ -27,7 +27,7 @@ mod tree;
 
 pub(crate) use check::{check, Rule};
 pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
-pub(crate) use labels::{place_labels, Unplaced};
+pub(crate) use labels::{place_labels, Place, Unplaced};
 pub(crate) use place::{place, place_with, Placement, Ranks};
 pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};
 
@@ -567,6 +567,15 @@ impl Best {
             groups: self.boxes.groups,
             edges: routes,
             violations,
+            fallbacks: self
+                .unplaced
+                .iter()
+                .map(|u| Fallback {
+                    edge: EdgeId(u.edge),
+                    place: u.place,
+                    note: u.note,
+                })
+                .collect(),
         }
         .trimmed()
     }
@@ -616,6 +625,20 @@ pub(crate) struct Layout {
     /// `None` for an invisible edge
     pub edges: Vec<Option<Route>>,
     pub violations: Vec<Violation>,
+    /// Each label without room, in the order of the edges. Its rectangle
+    /// (in `Route::labels`) is a fallback row beside its line, or the
+    /// marker of a footnote.
+    pub fallbacks: Vec<Fallback>,
+}
+
+/// A label without room (see `Layout::fallbacks`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Fallback {
+    pub edge: EdgeId,
+    pub place: Place,
+    /// `Some(n)`: the rectangle holds the marker `[n]`, and the plugin
+    /// writes the label as `[n] text` in a list below the drawing.
+    pub note: Option<usize>,
 }
 
 /// How near to its end a start or end label stands: it covers or touches
@@ -751,4 +774,42 @@ impl std::fmt::Display for Violation {
         }
         Ok(())
     }
+}
+
+/// The labels of a layout that a reader cannot see: a requested label
+/// without a rectangle, or a label rectangle that shares a cell with
+/// another label or with a node
+pub(crate) fn hidden_labels(graph: &Graph, layout: &Layout) -> usize {
+    let overlap = |a: &Rect, b: &Rect| {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    };
+    let rects: Vec<Rect> = layout
+        .edges
+        .iter()
+        .flatten()
+        .flat_map(|r| r.labels.places().into_iter().flatten().copied())
+        .collect();
+    let mut hidden = 0;
+    let mut k = 0;
+    for (edge, route) in graph.edges.iter().zip(&layout.edges) {
+        let Some(route) = route else { continue };
+        for (want, got) in edge.labels.places().into_iter().zip(route.labels.places()) {
+            match (want, got) {
+                (Some(_), None) => hidden += 1,
+                (Some(_), Some(r)) => {
+                    let me = k;
+                    k += 1;
+                    let covered = rects
+                        .iter()
+                        .enumerate()
+                        .any(|(j, o)| j != me && overlap(r, o))
+                        || layout.nodes.iter().any(|n| overlap(r, n));
+                    hidden += usize::from(covered);
+                }
+                (None, Some(_)) => k += 1,
+                (None, None) => {}
+            }
+        }
+    }
+    hidden
 }

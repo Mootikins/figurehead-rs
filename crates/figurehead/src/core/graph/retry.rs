@@ -467,6 +467,9 @@ mod tests {
                 .iter()
                 .map(|g| {
                     let out = layout(g);
+                    assert_eq!(super::super::hidden_labels(g, &out), 0);
+                    // No label is a footnote here.
+                    assert!(out.fallbacks.iter().all(|f| f.note.is_none()));
                     // A label without room has a fallback rectangle too. A
                     // label with room hides no corner of its route.
                     for (k, (e, route)) in g.edges.iter().zip(&out.edges).enumerate() {

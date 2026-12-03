@@ -1203,7 +1203,8 @@ mod tests {
 
     use super::super::testing::*;
     use super::super::{
-        check, layout, Direction, Graph, GroupId, Layout, MarkKind, Marks, Spacing, StyleClass,
+        check, hidden_labels, layout, Direction, Graph, GroupId, Layout, MarkKind, Marks, Spacing,
+        StyleClass,
     };
     use super::*;
 
@@ -1637,6 +1638,315 @@ mod tests {
         assert!(!shared(true, 13));
     }
 
+    /// A random graph of the B7 review hid labels: no label is hidden.
+    #[test]
+    fn a_crowded_random_graph_hides_no_label() {
+        use super::super::{Group, GroupFlow, GroupId, MarkKind, Node, Span};
+        let g = Graph {
+            direction: Direction::LeftRight,
+            nodes: vec![
+                Node {
+                    size: Size { w: 8, h: 5 },
+                    group: Some(GroupId(1)),
+                    ports: Sides {
+                        top: Span { start: 1, end: 7 },
+                        right: Span { start: 1, end: 4 },
+                        bottom: Span { start: 1, end: 7 },
+                        left: Span { start: 1, end: 4 },
+                    },
+                    beside: None,
+                },
+                Node {
+                    size: Size { w: 7, h: 5 },
+                    group: Some(GroupId(2)),
+                    ports: Sides {
+                        top: Span { start: 1, end: 6 },
+                        right: Span { start: 1, end: 4 },
+                        bottom: Span { start: 1, end: 6 },
+                        left: Span { start: 1, end: 4 },
+                    },
+                    beside: None,
+                },
+                Node {
+                    size: Size { w: 6, h: 5 },
+                    group: Some(GroupId(2)),
+                    ports: Sides {
+                        top: Span { start: 1, end: 5 },
+                        right: Span { start: 1, end: 4 },
+                        bottom: Span { start: 1, end: 5 },
+                        left: Span { start: 1, end: 4 },
+                    },
+                    beside: None,
+                },
+                Node {
+                    size: Size { w: 6, h: 5 },
+                    group: Some(GroupId(0)),
+                    ports: Sides {
+                        top: Span { start: 1, end: 5 },
+                        right: Span { start: 1, end: 4 },
+                        bottom: Span { start: 1, end: 5 },
+                        left: Span { start: 1, end: 4 },
+                    },
+                    beside: Some((End::Node(NodeId(0)), Side::Right)),
+                },
+            ],
+            groups: vec![
+                Group {
+                    parent: None,
+                    title: Size { w: 5, h: 2 },
+                    flow: GroupFlow::Shared,
+                },
+                Group {
+                    parent: None,
+                    title: Size { w: 4, h: 1 },
+                    flow: GroupFlow::Shared,
+                },
+                Group {
+                    parent: Some(GroupId(0)),
+                    title: Size { w: 3, h: 0 },
+                    flow: GroupFlow::Shared,
+                },
+                Group {
+                    parent: Some(GroupId(0)),
+                    title: Size { w: 4, h: 2 },
+                    flow: GroupFlow::Shared,
+                },
+            ],
+            edges: vec![
+                Edge {
+                    from: End::Node(NodeId(3)),
+                    to: End::Node(NodeId(3)),
+                    labels: EdgeLabels {
+                        start: Some(Size { w: 5, h: 1 }),
+                        middle: None,
+                        end: None,
+                    },
+                    style: StyleClass(1),
+                    marks: Marks {
+                        start: None,
+                        end: None,
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(0)),
+                    to: End::Node(NodeId(2)),
+                    labels: EdgeLabels {
+                        start: None,
+                        middle: Some(Size { w: 1, h: 2 }),
+                        end: None,
+                    },
+                    style: StyleClass(0),
+                    marks: Marks {
+                        start: None,
+                        end: None,
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(2)),
+                    to: End::Node(NodeId(3)),
+                    labels: EdgeLabels {
+                        start: Some(Size { w: 5, h: 2 }),
+                        middle: None,
+                        end: Some(Size { w: 4, h: 1 }),
+                    },
+                    style: StyleClass(1),
+                    marks: Marks {
+                        start: None,
+                        end: Some(MarkKind(0)),
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(0)),
+                    to: End::Node(NodeId(1)),
+                    labels: EdgeLabels {
+                        start: None,
+                        middle: None,
+                        end: None,
+                    },
+                    style: StyleClass(1),
+                    marks: Marks {
+                        start: Some(MarkKind(0)),
+                        end: None,
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(2)),
+                    to: End::Node(NodeId(0)),
+                    labels: EdgeLabels {
+                        start: Some(Size { w: 5, h: 2 }),
+                        middle: None,
+                        end: Some(Size { w: 5, h: 1 }),
+                    },
+                    style: StyleClass(0),
+                    marks: Marks {
+                        start: Some(MarkKind(0)),
+                        end: None,
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(0)),
+                    to: End::Node(NodeId(1)),
+                    labels: EdgeLabels {
+                        start: None,
+                        middle: Some(Size { w: 3, h: 2 }),
+                        end: None,
+                    },
+                    style: StyleClass(1),
+                    marks: Marks {
+                        start: None,
+                        end: Some(MarkKind(0)),
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(0)),
+                    to: End::Node(NodeId(0)),
+                    labels: EdgeLabels {
+                        start: None,
+                        middle: None,
+                        end: None,
+                    },
+                    style: StyleClass(0),
+                    marks: Marks {
+                        start: None,
+                        end: Some(MarkKind(0)),
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(1)),
+                    to: End::Node(NodeId(1)),
+                    labels: EdgeLabels {
+                        start: Some(Size { w: 1, h: 1 }),
+                        middle: None,
+                        end: None,
+                    },
+                    style: StyleClass(1),
+                    marks: Marks {
+                        start: Some(MarkKind(0)),
+                        end: Some(MarkKind(0)),
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(2)),
+                    to: End::Node(NodeId(3)),
+                    labels: EdgeLabels {
+                        start: None,
+                        middle: Some(Size { w: 5, h: 1 }),
+                        end: Some(Size { w: 3, h: 2 }),
+                    },
+                    style: StyleClass(0),
+                    marks: Marks {
+                        start: None,
+                        end: None,
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(1)),
+                    to: End::Node(NodeId(1)),
+                    labels: EdgeLabels {
+                        start: Some(Size { w: 1, h: 2 }),
+                        middle: Some(Size { w: 4, h: 1 }),
+                        end: None,
+                    },
+                    style: StyleClass(0),
+                    marks: Marks {
+                        start: None,
+                        end: Some(MarkKind(0)),
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(1)),
+                    to: End::Node(NodeId(2)),
+                    labels: EdgeLabels {
+                        start: None,
+                        middle: None,
+                        end: None,
+                    },
+                    style: StyleClass(1),
+                    marks: Marks {
+                        start: None,
+                        end: None,
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(0)),
+                    to: End::Node(NodeId(0)),
+                    labels: EdgeLabels {
+                        start: None,
+                        middle: Some(Size { w: 1, h: 2 }),
+                        end: Some(Size { w: 4, h: 1 }),
+                    },
+                    style: StyleClass(1),
+                    marks: Marks {
+                        start: Some(MarkKind(0)),
+                        end: None,
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Group(GroupId(3)),
+                    to: End::Group(GroupId(0)),
+                    labels: EdgeLabels {
+                        start: None,
+                        middle: None,
+                        end: None,
+                    },
+                    style: StyleClass(0),
+                    marks: Marks {
+                        start: None,
+                        end: Some(MarkKind(0)),
+                    },
+                    visible: true,
+                    alone: false,
+                },
+                Edge {
+                    from: End::Node(NodeId(0)),
+                    to: End::Node(NodeId(2)),
+                    labels: EdgeLabels {
+                        start: Some(Size { w: 5, h: 1 }),
+                        middle: None,
+                        end: Some(Size { w: 3, h: 1 }),
+                    },
+                    style: StyleClass(1),
+                    marks: Marks {
+                        start: Some(MarkKind(0)),
+                        end: Some(MarkKind(0)),
+                    },
+                    visible: true,
+                    alone: false,
+                },
+            ],
+            spacing: Spacing {
+                node_gap: 1,
+                rank_gap: 1,
+                padding: 2,
+            },
+        };
+        assert_eq!(hidden_labels(&g, &layout(&g)), 0);
+    }
+
     /// Each of 100 plain random graphs with a fixed seed has a legal route
     /// for each edge, after the retry (the route stage alone left 2).
     #[test]
@@ -1677,6 +1987,8 @@ mod tests {
                 let named = failed.contains(&v.item) || v.other.is_some_and(|o| failed.contains(&o));
                 prop_assert!(named, "{:?}", v);
             }
+            // Each label gets a rectangle that the reader can see.
+            prop_assert_eq!(hidden_labels(&g, &out), 0);
             prop_assert_eq!(layout(&g), out);
         }
     }

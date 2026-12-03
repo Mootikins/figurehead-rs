@@ -666,6 +666,7 @@ mod tests {
             groups: Vec::new(),
             edges: vec![route(&line((2, 3), (2, 5))), route(&line((10, 3), (10, 5)))],
             violations: Vec::new(),
+            fallbacks: Vec::new(),
         };
         (graph, layout)
     }
@@ -699,6 +700,7 @@ mod tests {
             }],
             edges: vec![route(&line((4, 5), (4, 8))), route(&line((11, 3), (9, 3)))],
             violations: Vec::new(),
+            fallbacks: Vec::new(),
         };
         (graph, layout)
     }
@@ -725,6 +727,7 @@ mod tests {
             groups: Vec::new(),
             edges: Vec::new(),
             violations: Vec::new(),
+            fallbacks: Vec::new(),
         };
         assert_eq!(check(&graph, &layout), Vec::new());
     }
@@ -1081,6 +1084,7 @@ mod tests {
             ],
             edges: vec![route(&line((5, 3), (9, 3)))],
             violations: Vec::new(),
+            fallbacks: Vec::new(),
         };
         (graph, layout)
     }
@@ -1117,6 +1121,7 @@ mod tests {
             groups: Vec::new(),
             edges: Vec::new(),
             violations: Vec::new(),
+            fallbacks: Vec::new(),
         };
         assert_eq!(check(&graph, &layout), Vec::new());
     }

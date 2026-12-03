@@ -592,3 +592,32 @@ fn a_fan_of_four_relationships_has_no_crossing() {
     );
     assert_eq!(out.matches('┼').count(), 0, "in:\n{out}");
 }
+
+#[test]
+fn twenty_self_relationships_hide_no_label() {
+    let input: String = (0..20)
+        .map(|k| format!("  A ||--o{{ A : \"self relationship {k}\"\n"))
+        .fold("erDiagram\n".to_string(), |s, l| s + &l);
+    let mut diagnostics = Diagnostics::default();
+    let out = ErPipeline
+        .render(&input, &RenderConfig::default(), &mut diagnostics)
+        .unwrap();
+    for k in 0..20 {
+        let label = format!("self relationship {k}");
+        let found = out
+            .lines()
+            .filter(|l| words(l).windows(3).any(|w| w.join(" ") == label));
+        assert_eq!(found.count(), 1, "`{label}` in:\n{out}");
+    }
+    // Twenty cardinalities `1`, and the `1` of `self relationship 1`
+    let count = |w: &str| words(&out).iter().filter(|x| **x == w).count();
+    assert_eq!((count("1"), count("0..N")), (21, 20), "in:\n{out}");
+    // Each warning names the relationship and the label text.
+    for d in diagnostics.items() {
+        let text = d.to_string();
+        assert!(text.starts_with("'A to A': "), "{text}");
+        if text.contains("label") {
+            assert!(text.contains("the label '"), "{text}");
+        }
+    }
+}

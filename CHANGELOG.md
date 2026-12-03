@@ -48,7 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   near their ends. A relationship of an entity to itself now has a line.
   The core adds a diagnostic of the kind `Layout` for each label without
   room and for each relationship without a free route, and writes one
-  warning for the diagram. Two relationships do not share a line. A box
+  warning for the diagram, which names each relationship and label. A
+  label without room stands beside its line in a row of its own; if no
+  such row is free, a marker `[n]` stands beside the line, and the label
+  is in a list below the drawing. Two relationships do not share a line. A box
   gets wider when its lines and cardinalities need the room. Most
   drawings change.
 - The WASM function `render_diagram_json` gives `warnings` for all diagram
