@@ -10,12 +10,14 @@
 //! 5. [`order`]: the order of the units in each rank.
 //! 7. [`position`]: the column of each unit.
 //! 6. [`ports`]: the port cell of each edge end.
+//! 8. [`channels`]: the tracks of the horizontal runs in each gap.
 //!
 //! The numbers are the stages of the plan. The ports come after the
 //! columns here: a port goes to the side of its far end, so it needs the
 //! columns. The other stages come in later phases.
 
 mod acyclic;
+mod channels;
 mod frame;
 mod normalize;
 mod order;
