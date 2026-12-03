@@ -2,11 +2,11 @@
          |     <<element>>     |
          |      renderer       |
          +---------------------+
-         | type: module        +------------+
-         | docRef: src/plugins |            |
-         +-+-------------------+            |
-           |                                |
-           |                                |
+         | type: module        |
+         | docRef: src/plugins |
+         +-+-----------------+-+
+           |                 |
+           |                 +--------------+
         verifies                            |
            v                      satisfies |
  +-------------------------------------+    |
@@ -19,13 +19,13 @@
  | risk: low                           |    |
  | verifyMethod: inspection            |    |
  +-+-----------------------------------+    |
-   |                                        |
-   |                                        |
-derives                                     |
-   v                                        |
-+---------------------------------------+   |
-|            <<requirement>>            |   |
-|             render_speed              |<--+
+   |                                  +-----+
+   |                                  |
+derives                               |
+   v                                  v
++---------------------------------------+
+|            <<requirement>>            |
+|             render_speed              |
 +---------------------------------------+
 | id: 1                                 |
 | text: render 1000-node diagrams under |
