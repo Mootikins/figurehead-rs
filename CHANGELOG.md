@@ -59,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- State diagrams: a transition between two concurrent regions of one
+  composite state is drawn. Before, it was not drawn, with no warning. A
+  state or a transition that the layout cannot place gives a layout
+  warning.
 - Graph core: the trim of unused growth also takes back the rank gaps
   that the retry grew and that the final layout does not use, if no label
   is without room. A trim is rejected if it gives more problems, more

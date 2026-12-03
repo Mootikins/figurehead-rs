@@ -113,8 +113,15 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
     // the order of the walk), and the transitions whose ends are known
     // when all levels have their nodes
     let mut named: HashMap<String, End> = HashMap::new();
-    type Pending = (Result<End, String>, Result<End, String>, Option<String>);
+    type Pending = (
+        Result<End, String>,
+        Result<End, String>,
+        Option<String>,
+        String,
+    );
     let mut pending: Vec<Pending> = Vec::new();
+    // A state or a transition that has no place in the layout
+    let mut lost: Vec<(String, String)> = Vec::new();
     let mut work = vec![Work {
         db: db.root(),
         group: None,
@@ -143,13 +150,23 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
                     direction,
                 });
             }
-            continue;
         }
+        // The regions hold the states of a composite with regions; its
+        // transitions and notes (between regions) are of this level.
+        let states = if db.has_regions() {
+            for state in db.states() {
+                let reason = "the state is in no region of its composite state, so it is not drawn";
+                lost.push((state.id.clone(), reason.to_string()));
+            }
+            &[][..]
+        } else {
+            db.states()
+        };
         // The ends of this level: its states and its composites. Terminal
         // ids repeat at each level; the other ids are global.
         let mut ends: HashMap<&str, End> = HashMap::new();
         let mut inner = Vec::new();
-        for state in db.states() {
+        for state in states {
             let kind = db.kind_of(&state.id);
             if let (StateKind::Composite, Some(child)) = (kind, db.composite(&state.id)) {
                 let g = GroupId(groups.len());
@@ -221,7 +238,12 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
                 .as_deref()
                 .map(str::to_string)
                 .filter(|l| !l.is_empty());
-            pending.push((end(&t.from), end(&t.to), label));
+            let shown = |id: &str| match id {
+                START_TERMINAL | END_TERMINAL => "[*]".to_string(),
+                id => id.to_string(),
+            };
+            let name = format!("{} to {}", shown(&t.from), shown(&t.to));
+            pending.push((end(&t.from), end(&t.to), label, name));
         }
         for note in db.notes() {
             let text = note.text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -261,9 +283,11 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
         }
         work.extend(inner.into_iter().rev());
     }
-    for (from, to, label) in pending {
+    for (from, to, label, name) in pending {
         let find = |end: Result<End, String>| end.or_else(|id| named.get(&id).copied().ok_or(()));
         let (Ok(from), Ok(to)) = (find(from), find(to)) else {
+            let reason = "a state of the transition is in no region of its composite state, so the transition is not drawn";
+            lost.push((name, reason.to_string()));
             continue;
         };
         edges.push(Edge {
@@ -287,6 +311,7 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
     if nodes.is_empty() && groups.is_empty() {
         return StateLayout {
             floating,
+            problems: lost,
             ..StateLayout::default()
         };
     }
@@ -373,7 +398,7 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
         End::Node(v) => names[v.0].clone(),
         End::Group(g) => titles[g.0].0.clone(),
     };
-    let problems = graph::problems(&out, &placed, |item| match item {
+    let mut problems = graph::problems(&out, &placed, |item| match item {
         Item::Edge(e) => {
             let edge = &graph.edges[e.0];
             format!("{} to {}", name(edge.from), name(edge.to))
@@ -381,6 +406,7 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
         Item::Node(v) => names[v.0].clone(),
         Item::Group(g) => titles[g.0].0.clone(),
     });
+    problems.extend(lost);
     StateLayout {
         layout: Some(out),
         shapes,
@@ -454,5 +480,44 @@ mod tests {
         assert!(joined(&placed, "X", "Y"), "X --> Y");
         assert!(joined(&placed, "W", "Z"), "W --> Z");
         assert!(joined(&placed, "X", "Z"), "X --> Z");
+    }
+
+    /// Review of B15, item I4 (b15-xregion.mmd): a transition between two
+    /// concurrent regions is drawn, with its label.
+    #[test]
+    fn a_transition_between_regions_is_drawn() {
+        let placed = layout(
+            &parsed(
+                "stateDiagram-v2\n  state A {\n    X --> Y\n    --\n    P --> Q\n  }\n  Y --> P : across\n",
+            ),
+            1,
+        );
+        assert!(joined(&placed, "Y", "P"), "Y --> P");
+        assert!(placed.texts.iter().any(|t| t.0 == "across"));
+    }
+
+    /// Review of B15, item I4: a transition that the layout cannot draw
+    /// gives a layout problem. A state of a composite with regions, but in
+    /// no region, has no place in the layout (only the API can make one).
+    #[test]
+    fn a_transition_without_a_place_is_a_problem() {
+        use crate::core::EdgeData;
+        let mut db = StateDatabase::new();
+        db.add_transition(EdgeData::new("[*]", "A")).unwrap();
+        {
+            let mut child = db.composite_mut("A").unwrap();
+            child.add_region().ensure_state("X").unwrap();
+            child.add_region().ensure_state("Y").unwrap();
+            child.ensure_state("Loose").unwrap();
+        }
+        db.add_transition(EdgeData::new("Loose", "B")).unwrap();
+        let placed = layout(&db, 1);
+        assert!(
+            ["Loose", "Loose to B"]
+                .iter()
+                .all(|name| placed.problems.iter().any(|p| p.0 == *name)),
+            "{:?}",
+            placed.problems
+        );
     }
 }
