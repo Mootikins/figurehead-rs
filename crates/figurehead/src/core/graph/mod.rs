@@ -600,9 +600,10 @@ pub(crate) fn layout_placed(
         },
     )
     .grown(margin);
-    let mut routed = route(&boxes, edges);
-    let occupied = route::route_fallbacks(&boxes, edges, &mut routed.routes);
-    let (labels, unplaced) = place_labels(edges, &routed.routes, &occupied, boxes.size);
+    // One round, with the same end as the last round of `layout`
+    // (`Best::finish`), so that the two paths cannot differ there.
+    let routed = route(&boxes, edges);
+    let (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
     let best = Best::of(&boxes, &routed, &labels, &unplaced);
     let (out, (x0, y0)) = best.finish(edges).trimmed_by();
     (out, (margin - x0, margin - y0))
