@@ -6,7 +6,7 @@
                │ Idle │
                └────+─┘
                    ^| start
-                   +++ stop
+                   +|+ stop
                     v|
         ┌────────────+───────┐
         │  Running           │
