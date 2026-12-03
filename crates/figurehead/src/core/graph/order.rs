@@ -64,7 +64,7 @@ fn set_positions(layer: &[usize], pos: &mut [usize]) {
 ///
 /// The mean is a fraction `sum / count`. The function compares two
 /// fractions with integers, so the result does not depend on rounding.
-fn sort_layer(layer: &mut [usize], neighbours: &[Vec<usize>], pos: &[usize]) {
+pub(crate) fn sort_layer(layer: &mut [usize], neighbours: &[Vec<usize>], pos: &[usize]) {
     // (node, sum, count, current position)
     let mut movable: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut slots = Vec::new();
@@ -88,7 +88,7 @@ fn sort_layer(layer: &mut [usize], neighbours: &[Vec<usize>], pos: &[usize]) {
 }
 
 /// The number of crossings between all adjacent layers
-fn crossings(layers: &[Vec<usize>], down: &[Vec<usize>], pos: &mut [usize]) -> usize {
+pub(crate) fn crossings(layers: &[Vec<usize>], down: &[Vec<usize>], pos: &mut [usize]) -> usize {
     for layer in layers {
         set_positions(layer, pos);
     }

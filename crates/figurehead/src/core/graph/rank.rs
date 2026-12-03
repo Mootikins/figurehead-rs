@@ -15,7 +15,7 @@ use super::{Edge, End, Graph, GroupFlow, GroupId, NodeId};
 /// A depth-first search starts at each node in index order and follows the
 /// pairs in their order. A pair that goes back to a node on the open path
 /// closes a cycle, and the function turns it. A self loop is never turned.
-pub(super) fn turned(nodes: usize, pairs: &[(usize, usize)]) -> Vec<bool> {
+pub(crate) fn turned(nodes: usize, pairs: &[(usize, usize)]) -> Vec<bool> {
     let mut out: Vec<Vec<usize>> = vec![Vec::new(); nodes];
     for (k, &(a, b)) in pairs.iter().enumerate() {
         if a != b {

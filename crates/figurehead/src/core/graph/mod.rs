@@ -31,8 +31,10 @@ mod widen;
 pub(crate) use check::{check, Rule};
 pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
 pub(crate) use labels::{place_labels, Place, Unplaced};
+pub(crate) use order::{crossings, sort_layer};
 pub(crate) use own::flows;
 pub(crate) use place::{place, place_with, Placement, Ranks};
+pub(crate) use rank::turned;
 pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};
 pub(crate) use texts::{
     label_texts, padded_size, problems, with_footnotes, LabelProblem, LabelTexts,
@@ -1416,3 +1418,28 @@ pub(crate) type FastMap<K, V> =
 /// A hash set with the fast hash of `CellHasher`
 pub(crate) type FastSet<K> =
     std::collections::HashSet<K, std::hash::BuildHasherDefault<CellHasher>>;
+
+/// The crossings between adjacent ranks after the order stage of this
+/// core, with its lanes in their slots. The layered core gives the same
+/// number for its own order stage, so a test can compare the two.
+#[cfg(test)]
+pub(crate) fn order_crossings(graph: &Graph) -> usize {
+    let ranked = rank::rank_units(graph, &tree::Tree::new(graph));
+    let pos = order::order_units(graph, &ranked);
+    let mut layers = vec![Vec::new(); ranked.rank_count];
+    let ranked_units = (0..ranked.rank.len())
+        .filter(|&u| u >= graph.nodes.len() || graph.note(NodeId(u)).is_none());
+    for u in ranked_units {
+        layers[ranked.rank[u]].push(u);
+    }
+    for layer in &mut layers {
+        layer.sort_by_key(|&u| pos[u]);
+    }
+    let mut down = vec![Vec::new(); ranked.rank.len()];
+    for &(a, b) in &ranked.pairs {
+        if ranked.rank[b] == ranked.rank[a] + 1 {
+            down[a].push(b);
+        }
+    }
+    order::crossings(&layers, &down, &mut vec![0; ranked.rank.len()])
+}
