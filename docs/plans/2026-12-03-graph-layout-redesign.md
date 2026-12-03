@@ -138,6 +138,8 @@ real room.
 limit the width of a rank. A width limit (Coffman-Graham) makes the drawing taller and narrower.
 Recommendation: no width limit now. Measure first.
 
+Changed on 2026-12-03: the owner wants a target width, because the output is for terminals. See phase P7.
+
 **R-D4. The order of work.** Recommendation: build the new pipeline in a new module
 (`core/layered/`) behind the same `Graph` and `Layout` types. Move one plugin at a time. Delete the old
 stages when no plugin uses them. `fix/graph-core` stays the base. It goes to master only after the
@@ -165,7 +167,22 @@ correctness review looks only for these defects:
 | P3 | Labels: middle labels as dummies, and start and end labels in the port spacing. | No label is a footnote on the corpus and on cmp.py. |
 | P4 | Groups: Shared walls, Own, Row, notes, edges to a group, self loops. | The flowchart, state and class samples pass the check rules. |
 | P5 | Move the plugins: flowchart, then class, ER, requirement, state. C4 keeps `layout_placed`. | All tests pass. The snapshots are read and accepted. |
+| P7 | Target width (see below). | `--width N` and `--width auto` work on the corpus. A drawing that cannot fit gives one warning with the width it needs. |
 | P6 | Delete the old stages. Update `AGENTS.md`, the plan and the CHANGELOG. | No plugin uses the old code. The memory target is met. |
+
+## 6a. Target width (P7)
+
+The output is for terminals. Thus the terminal width is a layout input.
+
+- `RenderConfig` gets `max_width: Option<usize>`. The CLI gets `--width N` and `--width auto` (the terminal columns).
+- The layout uses these steps, in this order, until the drawing fits:
+  1. Use the smallest node and rank spacing.
+  2. Wrap the labels to fewer columns, with a minimum word width.
+  3. Limit the width of each rank (Coffman-Graham). A wide rank becomes more ranks. The drawing becomes taller.
+- If the drawing does not fit after step 3, the layout draws it at its smallest width. It gives one warning that names the width that the drawing needs. It never cuts a line or a text.
+- Later, not now: a quick estimate before the layout that tells whether a width can work.
+
+The stages of P1 to P4 must not prevent this. The rank stage must accept a width limit, and the label size must be an input to the layout.
 
 ## 7. Risks
 
