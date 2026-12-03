@@ -33,36 +33,39 @@ impl C4Renderer {
     pub fn new(config: RenderConfig) -> Self {
         Self {
             config,
-            gaps: layout::GAPS,
+            gaps: layout::Gaps::plain(),
         }
     }
 
     /// Render the diagram to a string
     pub fn render(&self, diagram: &C4Diagram, diagnostics: &mut Diagnostics) -> String {
-        // A gap between two blocks holds the longest relationship label
-        // beside its line, and a gap between two rows holds a run of a line
-        // with a label row on each side.
-        let longest = diagram
+        // A gap between two blocks holds the longest label of the
+        // relationships between them; a gap between two rows holds a run of
+        // a line with a label row on each side.
+        let labels: Vec<(String, String, usize)> = diagram
             .rels
             .iter()
             .enumerate()
             .map(|(i, r)| {
-                text_cells(&r.display_label())
-                    + if diagram.c4_type == C4Type::Dynamic {
-                        2 + (i + 1).to_string().len()
-                    } else {
-                        0
-                    }
+                let number = if diagram.c4_type == C4Type::Dynamic {
+                    2 + (i + 1).to_string().len()
+                } else {
+                    0
+                };
+                (
+                    r.from.clone(),
+                    r.to.clone(),
+                    text_cells(&r.display_label()) + number,
+                )
             })
-            .max();
+            .collect();
+        let plain = layout::Gaps::plain();
         let renderer = Self {
             config: self.config,
-            gaps: match longest {
-                Some(w) => layout::Gaps {
-                    across: (w + 4).max(layout::GAPS.across),
-                    down: 4,
-                },
-                None => layout::GAPS,
+            gaps: layout::Gaps {
+                down: if labels.is_empty() { plain.down } else { 4 },
+                labels,
+                ..plain
             },
         };
         renderer.render_with_gaps(diagram, diagnostics)
@@ -85,7 +88,7 @@ impl C4Renderer {
             .iter()
             .map(|item| self.item_block(item, &element_chars, &boundary_chars))
             .collect();
-        let root = layout::flow(children, self.gaps);
+        let root = layout::flow(children, &self.gaps);
         let y0 = if diagram.title.is_some() { 2 } else { 0 };
         let rect_of = |alias: &str| {
             root.rects
@@ -279,7 +282,7 @@ impl C4Renderer {
             .iter()
             .map(|item| self.item_block(item, element_chars, boundary_chars))
             .collect();
-        let inner = layout::flow(children, self.gaps);
+        let inner = layout::flow(children, &self.gaps);
         let mut block = layout::framed(inner, &boundary.caption(), boundary_chars);
         if !boundary.alias.is_empty() {
             block.rects.push((

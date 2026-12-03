@@ -11,14 +11,39 @@ use crate::core::{pad_text, text_cells, BoxChars, Rect};
 /// Maximum elements per row inside a boundary (mermaid default is 4)
 pub const SHAPES_PER_ROW: usize = 4;
 /// The gaps between the blocks of a row and between the rows
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Gaps {
+    /// The least gap between two blocks of a row
     pub across: usize,
     pub down: usize,
+    /// Each relationship label: its two aliases and its width. A gap
+    /// between two blocks holds the longest label of the relationships
+    /// between them, plus 4.
+    pub labels: Vec<(String, String, usize)>,
 }
 
-/// The gaps of a diagram without relationships
-pub const GAPS: Gaps = Gaps { across: 4, down: 2 };
+impl Gaps {
+    /// The gaps of a diagram without relationships
+    pub fn plain() -> Self {
+        Self {
+            across: 4,
+            down: 2,
+            labels: Vec::new(),
+        }
+    }
+
+    /// The gap between two blocks that stand next to each other in a row
+    fn between(&self, left: &Block, right: &Block) -> usize {
+        let has = |b: &Block, alias: &str| b.rects.iter().any(|(a, _)| a == alias);
+        self.labels
+            .iter()
+            .filter(|(from, to, _)| {
+                (has(left, from) && has(right, to)) || (has(left, to) && has(right, from))
+            })
+            .map(|&(_, _, w)| w + 4)
+            .fold(self.across, usize::max)
+    }
+}
 
 /// A rendered rectangular block of text plus the rects of aliased items
 /// inside it (coordinates relative to the block's top-left corner).
@@ -136,7 +161,7 @@ pub fn framed(inner: Block, caption: &str, chars: &BoxChars) -> Block {
 /// Flow child blocks into rows: element blocks fill up to
 /// [`SHAPES_PER_ROW`] per row, blocks flagged `own_row` (boundaries) are
 /// placed on a row of their own. Blocks are top-aligned within a row.
-pub fn flow(children: Vec<(Block, bool)>, gaps: Gaps) -> Block {
+pub fn flow(children: Vec<(Block, bool)>, gaps: &Gaps) -> Block {
     let mut rows: Vec<Vec<Block>> = Vec::new();
     let mut current: Vec<Block> = Vec::new();
 
@@ -174,7 +199,7 @@ pub fn flow(children: Vec<(Block, bool)>, gaps: Gaps) -> Block {
         let mut x = 0usize;
         for (i, block) in row.iter().enumerate() {
             if i > 0 {
-                x += gaps.across;
+                x += gaps.between(&row[i - 1], block);
             }
             for (li, row_line) in row_lines.iter_mut().enumerate() {
                 let cell = block.lines.get(li).map(String::as_str).unwrap_or("");
@@ -258,12 +283,12 @@ mod tests {
             (simple_block(4, 2, "a"), false),
             (simple_block(4, 2, "b"), false),
         ];
-        let block = flow(children, GAPS);
+        let block = flow(children, &Gaps::plain());
         // Same row: b to the right of a with the gap between
         let a = block.rects[0].1;
         let b = block.rects[1].1;
         assert_eq!(a.y, b.y);
-        assert_eq!(b.x, a.right() + GAPS.across);
+        assert_eq!(b.x, a.right() + Gaps::plain().across);
     }
 
     #[test]
@@ -271,7 +296,7 @@ mod tests {
         let children: Vec<_> = (0..5)
             .map(|i| (simple_block(3, 1, &format!("e{}", i)), false))
             .collect();
-        let block = flow(children, GAPS);
+        let block = flow(children, &Gaps::plain());
         let last = block.rects[4].1;
         assert_eq!(last.x, 0);
         assert!(last.y > 0);
@@ -284,7 +309,7 @@ mod tests {
             (simple_block(6, 3, "bound"), true),
             (simple_block(4, 1, "b"), false),
         ];
-        let block = flow(children, GAPS);
+        let block = flow(children, &Gaps::plain());
         let a = block.rects[0].1;
         let bound = block.rects[1].1;
         let b = block.rects[2].1;
