@@ -34,12 +34,12 @@ pub(crate) struct LabelProblem {
 /// space). A footnote marker fills its rectangle, without padding.
 pub(crate) fn label_texts(layout: &Layout, texts: &[EdgeLabels<String>], pad: usize) -> LabelTexts {
     let text_at = |e: usize, place: Place| texts.get(e).and_then(|t| text_at_ref(t, place));
-    let mut footnotes = Vec::new();
+    let mut footnotes: Vec<(usize, String)> = Vec::new();
     let mut problems = Vec::new();
     for f in &layout.fallbacks {
         let text = text_at(f.edge.0, f.place).cloned().unwrap_or_default();
         if let Some(n) = f.note {
-            footnotes.push(format!("[{n}] {text}"));
+            footnotes.push((n, format!("[{n}] {text}")));
         }
         problems.push(LabelProblem {
             edge: f.edge,
@@ -76,9 +76,12 @@ pub(crate) fn label_texts(layout: &Layout, texts: &[EdgeLabels<String>], pad: us
                 .collect()
         })
         .collect();
+    // The parts of a layout with `Own` groups count their footnotes in
+    // the order of the work list, not of the edges: the list goes by number.
+    footnotes.sort_by_key(|f| f.0);
     LabelTexts {
         texts,
-        footnotes,
+        footnotes: footnotes.into_iter().map(|f| f.1).collect(),
         problems,
     }
 }

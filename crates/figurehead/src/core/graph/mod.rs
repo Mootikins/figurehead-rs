@@ -476,11 +476,12 @@ pub(crate) fn inside(
 /// room can cover routes (see `place_labels`), but never a box or another
 /// label. If it has no such place either, it gets no rectangle.
 pub(crate) fn layout(graph: &Graph) -> Layout {
-    own::layout(graph, layout_flat).unwrap_or_else(|| layout_flat(graph))
+    own::layout(graph, layout_flat).unwrap_or_else(|| layout_flat(graph, 0))
 }
 
-/// The layout of `graph` with each group as a `Shared` group
-fn layout_flat(graph: &Graph) -> Layout {
+/// The layout of `graph` with each group as a `Shared` group. Its
+/// footnotes count on from `notes_before`.
+fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
     let edges = &graph.edges;
     let label_count: usize = edges
         .iter()
@@ -502,8 +503,13 @@ fn layout_flat(graph: &Graph) -> Layout {
     let mut boxes = Boxes::new(graph, placed).grown(margin);
     let _budget = router::Budget::new(work_budget(boxes.size, edges.len()));
     let mut routed = route(&boxes, edges);
-    let (mut labels, mut unplaced) =
-        place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
+    let (mut labels, mut unplaced) = place_labels(
+        edges,
+        &routed.routes,
+        &routed.occupied,
+        boxes.size,
+        notes_before,
+    );
     // The layout may grow to at most 4 times its first width plus height.
     let cap = 4 * (boxes.size.w + boxes.size.h);
     let mut best = Best::of(&boxes, &routed, &labels, &unplaced);
@@ -599,7 +605,13 @@ fn layout_flat(graph: &Graph) -> Layout {
         ranks = placed.ranks.clone();
         boxes = Boxes::new(graph, placed).grown(margin);
         routed = route_with(&boxes, edges, kept, &first);
-        (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
+        (labels, unplaced) = place_labels(
+            edges,
+            &routed.routes,
+            &routed.occupied,
+            boxes.size,
+            notes_before,
+        );
         // Stop when the failures do not fall in two rounds.
         if failures(&routed, &unplaced) < best.failures {
             best = Best::of(&boxes, &routed, &labels, &unplaced);
@@ -611,7 +623,7 @@ fn layout_flat(graph: &Graph) -> Layout {
             }
         }
     }
-    best.layout(edges)
+    best.layout(edges, notes_before)
 }
 
 /// The search states that the route searches of one layout may visit
@@ -682,9 +694,9 @@ pub(crate) fn layout_placed(
     // (`Best::finish`), so that the two paths cannot differ there.
     let _budget = router::Budget::new(work_budget(boxes.size, edges.len()));
     let routed = route(&boxes, edges);
-    let (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
+    let (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size, 0);
     let best = Best::of(&boxes, &routed, &labels, &unplaced);
-    let (out, (x0, y0)) = best.finish(edges).trimmed_by();
+    let (out, (x0, y0)) = best.finish(edges, 0).trimmed_by();
     (out, (margin - x0, margin - y0))
 }
 
@@ -715,12 +727,12 @@ impl Best {
         }
     }
 
-    fn layout(self, edges: &[Edge]) -> Layout {
-        self.finish(edges).trimmed()
+    fn layout(self, edges: &[Edge], notes_before: usize) -> Layout {
+        self.finish(edges, notes_before).trimmed()
     }
 
     /// The layout of this round, not yet trimmed
-    fn finish(self, edges: &[Edge]) -> Layout {
+    fn finish(self, edges: &[Edge], notes_before: usize) -> Layout {
         // The fallback routes of the best round get a route that enters no
         // box. Then the labels find their places again.
         let mut routes = self.routes;
@@ -729,7 +741,7 @@ impl Best {
         let (labels, unplaced) = if routes.iter().flatten().any(|r| r.fallback) {
             router::set_budget(work_budget(self.boxes.size, edges.len()));
             let occupied = route::route_fallbacks(&self.boxes, edges, &mut routes);
-            place_labels(edges, &routes, &occupied, self.boxes.size)
+            place_labels(edges, &routes, &occupied, self.boxes.size, notes_before)
         } else {
             (self.labels, self.unplaced)
         };

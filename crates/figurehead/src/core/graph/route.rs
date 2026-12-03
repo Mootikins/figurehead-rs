@@ -2121,6 +2121,77 @@ mod tests {
         );
     }
 
+    /// Ten copies of a crowded graph with a footnote, each in a group with
+    /// its own layout: the parts are laid out alone, and the markers count
+    /// past 9. Each marker has the width of its final number.
+    #[test]
+    fn the_markers_of_own_parts_have_their_final_width() {
+        use super::super::{GroupFlow, Node, NodeId};
+        use proptest::strategy::ValueTree;
+        use proptest::test_runner::TestRunner;
+        let mut runner = TestRunner::deterministic();
+        let g = (0..200)
+            .find_map(|_| {
+                let g = graphs_with(LABELLED)
+                    .new_tree(&mut runner)
+                    .unwrap()
+                    .current();
+                let notes = layout(&g)
+                    .fallbacks
+                    .iter()
+                    .filter(|f| f.note.is_some())
+                    .count();
+                (notes > 0).then_some(g)
+            })
+            .expect("a footnote in 200 crowded graphs");
+        let mut all = Graph {
+            nodes: Vec::new(),
+            groups: Vec::new(),
+            edges: Vec::new(),
+            ..g.clone()
+        };
+        for _ in 0..10 {
+            let (nodes, groups) = (all.nodes.len(), all.groups.len());
+            let wrapper = GroupId(groups);
+            all.groups.push(super::super::Group {
+                parent: None,
+                title: Size::default(),
+                flow: GroupFlow::Own(g.direction),
+            });
+            let shift_end = |end: End| match end {
+                End::Node(v) => End::Node(NodeId(v.0 + nodes)),
+                End::Group(h) => End::Group(GroupId(h.0 + groups + 1)),
+            };
+            all.groups
+                .extend(g.groups.iter().map(|h| super::super::Group {
+                    parent: Some(h.parent.map_or(wrapper, |p| GroupId(p.0 + groups + 1))),
+                    ..*h
+                }));
+            all.nodes.extend(g.nodes.iter().map(|n| Node {
+                group: Some(n.group.map_or(wrapper, |h| GroupId(h.0 + groups + 1))),
+                beside: n.beside.map(|(t, side)| (shift_end(t), side)),
+                ..n.clone()
+            }));
+            all.edges.extend(g.edges.iter().map(|e| Edge {
+                from: shift_end(e.from),
+                to: shift_end(e.to),
+                ..e.clone()
+            }));
+        }
+        let out = layout(&all);
+        let mut numbers: Vec<usize> = Vec::new();
+        for f in &out.fallbacks {
+            let Some(n) = f.note else { continue };
+            let mut labels = out.edges[f.edge.0].as_ref().unwrap().labels;
+            let rect = labels.at_mut(f.place).expect("a marker rectangle");
+            assert_eq!(rect.w, n.to_string().len() + 2, "marker [{n}]");
+            numbers.push(n);
+        }
+        numbers.sort_unstable();
+        assert!(numbers.len() >= 10, "{numbers:?}");
+        assert_eq!(numbers, (1..=numbers.len()).collect::<Vec<_>>());
+    }
+
     /// Four edges from one node with one style share a trunk, unless they
     /// are alone
     #[test]

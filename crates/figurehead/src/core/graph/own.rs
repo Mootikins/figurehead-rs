@@ -81,8 +81,9 @@ struct Part {
 }
 
 /// The layout of a graph with `Own` groups (see the module text); `None`
-/// if no group keeps its own layout. `flat` lays out one part.
-pub(super) fn layout(graph: &Graph, flat: fn(&Graph) -> Layout) -> Option<Layout> {
+/// if no group keeps its own layout. `flat` lays out one part, with the
+/// number of footnotes before it.
+pub(super) fn layout(graph: &Graph, flat: fn(&Graph, usize) -> Layout) -> Option<Layout> {
     let tree = Tree::new(graph);
     let top = tree.top();
     let flows = flows_in(graph, &tree);
@@ -165,6 +166,7 @@ pub(super) fn layout(graph: &Graph, flat: fn(&Graph) -> Layout) -> Option<Layout
     let mut boxed = vec![usize::MAX; top];
 
     let mut parts: Vec<Option<Part>> = (0..=top).map(|_| None).collect();
+    let mut notes = 0;
     for &c in &order {
         let direction = if c == top {
             graph.direction
@@ -264,8 +266,13 @@ pub(super) fn layout(graph: &Graph, flat: fn(&Graph) -> Layout) -> Option<Layout
             edges: sub_edges,
             spacing: graph.spacing,
         };
+        // The footnotes count on over the parts, in the order of the work
+        // list, so that each marker has its final width when its part
+        // finds room for it.
+        let layout = flat(&sub, notes);
+        notes += layout.fallbacks.iter().filter(|f| f.note.is_some()).count();
         parts[c] = Some(Part {
-            layout: flat(&sub),
+            layout,
             nodes,
             groups,
             edges,
@@ -344,18 +351,7 @@ pub(super) fn layout(graph: &Graph, flat: fn(&Graph) -> Layout) -> Option<Layout
                 ..*f
             }));
     }
-    // shortcut: each part counts its footnotes from 1; the merge counts
-    // them again in the order of the edges, so a marker can change width
-    // ([9] to [10]) after its room was found. Upgrade when a part with a
-    // footnote meets nine others.
     out.fallbacks.sort_by_key(|f| (f.edge, f.place as u8));
-    let mut next = 0;
-    for f in &mut out.fallbacks {
-        if let Some(n) = f.note.as_mut() {
-            next += 1;
-            *n = next;
-        }
-    }
     Some(out)
 }
 

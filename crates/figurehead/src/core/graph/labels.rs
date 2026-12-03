@@ -55,12 +55,15 @@ impl Unplaced {
 /// Find a rectangle for each requested label of each routed edge.
 ///
 /// `size` is the size of the layout. The result has the labels of each
-/// edge, and each label without room.
+/// edge, and each label without room. The footnotes count on from
+/// `notes_before` (the footnotes of the parts laid out before this one, see
+/// `own`), so that each marker has the width of its final number.
 pub(crate) fn place_labels(
     edges: &[Edge],
     routes: &[Option<Route>],
     occupied: &Occupied,
     size: Size,
+    notes_before: usize,
 ) -> (Vec<EdgeLabels<Rect>>, Vec<Unplaced>) {
     let mut placed = Placed::default();
     let mut unplaced = Vec::new();
@@ -113,7 +116,7 @@ pub(crate) fn place_labels(
     // a row gets a footnote marker, and the retry grows its gap.
     // The fallback rectangles so far. A row is taken only near them.
     let mut rows: Vec<Rect> = Vec::new();
-    let mut notes = 0;
+    let mut notes = notes_before;
     for u in &mut unplaced {
         let Some(route) = &routes[u.edge] else {
             continue;
