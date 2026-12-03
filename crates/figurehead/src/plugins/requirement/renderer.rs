@@ -70,11 +70,11 @@ mod tests {
         Element, Relationship, RelationshipKind, Requirement, RequirementDatabase, RequirementKind,
         RiskLevel, VerifyMethod,
     };
-    use super::super::layout::RequirementLayoutAlgorithm;
+    use super::super::layout::layout;
     use super::*;
 
     fn render(db: &RequirementDatabase, charset: CharacterSet) -> String {
-        let layout = RequirementLayoutAlgorithm::new().layout(db);
+        let layout = layout(db);
         RequirementRenderer::new(charset).render(&layout)
     }
 

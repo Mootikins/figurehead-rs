@@ -49,172 +49,157 @@ pub(crate) struct RequirementLayoutResult {
     pub height: usize,
 }
 
-/// Layout algorithm for requirement diagrams
-pub(crate) struct RequirementLayoutAlgorithm {
-    box_padding: usize,
-}
+/// The space between a box border and its text
+const BOX_PADDING: usize = 1;
 
-impl RequirementLayoutAlgorithm {
-    pub fn new() -> Self {
-        Self { box_padding: 1 }
-    }
-
-    /// Formatted content lines for a node: (type_tag, fields)
-    fn node_content(node: &Node) -> (String, Vec<String>) {
-        match node {
-            Node::Requirement(r) => {
-                let tag = format!("<<{}>>", r.kind.label());
-                let mut fields = Vec::new();
-                if let Some(ref id) = r.req_id {
-                    fields.push(format!("id: {id}"));
-                }
-                if let Some(ref text) = r.text {
-                    fields.extend(wrap_label(&format!("text: {text}"), MAX_FIELD_WIDTH));
-                }
-                if let Some(risk) = r.risk {
-                    fields.push(format!("risk: {}", risk.label()));
-                }
-                if let Some(method) = r.verify_method {
-                    fields.push(format!("verifyMethod: {}", method.label()));
-                }
-                (tag, fields)
+/// Formatted content lines for a node: (type_tag, fields)
+fn node_content(node: &Node) -> (String, Vec<String>) {
+    match node {
+        Node::Requirement(r) => {
+            let tag = format!("<<{}>>", r.kind.label());
+            let mut fields = Vec::new();
+            if let Some(ref id) = r.req_id {
+                fields.push(format!("id: {id}"));
             }
-            Node::Element(e) => {
-                let tag = "<<element>>".to_string();
-                let mut fields = Vec::new();
-                if let Some(ref t) = e.element_type {
-                    fields.extend(wrap_label(&format!("type: {t}"), MAX_FIELD_WIDTH));
-                }
-                if let Some(ref d) = e.doc_ref {
-                    fields.extend(wrap_label(&format!("docRef: {d}"), MAX_FIELD_WIDTH));
-                }
-                (tag, fields)
+            if let Some(ref text) = r.text {
+                fields.extend(wrap_label(&format!("text: {text}"), MAX_FIELD_WIDTH));
             }
+            if let Some(risk) = r.risk {
+                fields.push(format!("risk: {}", risk.label()));
+            }
+            if let Some(method) = r.verify_method {
+                fields.push(format!("verifyMethod: {}", method.label()));
+            }
+            (tag, fields)
         }
-    }
-
-    /// Box dimensions for the given content
-    fn dimensions(&self, name: &str, tag: &str, fields: &[String]) -> (usize, usize) {
-        let mut max_width = text_cells(name).max(text_cells(tag));
-        for field in fields {
-            max_width = max_width.max(text_cells(field.as_str()));
-        }
-        let width = max_width + self.box_padding * 2 + 2; // + borders
-
-        // top border + tag + name + [separator + fields] + bottom border
-        let mut height = 4;
-        if !fields.is_empty() {
-            height += 1 + fields.len();
-        }
-        (width, height)
-    }
-
-    /// Lay out the diagram on the graph core
-    pub fn layout(&self, database: &RequirementDatabase) -> RequirementLayoutResult {
-        let nodes = database.nodes();
-        let contents: Vec<(String, Vec<String>, Size)> = nodes
-            .iter()
-            .map(|node| {
-                let (tag, fields) = Self::node_content(node);
-                let (w, h) = self.dimensions(node.name(), &tag, &fields);
-                (tag, fields, Size::new(w, h))
-            })
-            .collect();
-        let index = |name: &str| nodes.iter().position(|n| n.name() == name);
-        // A relationship with an unknown end is not drawn.
-        let rels: Vec<(usize, usize, &str)> = database
-            .relationships()
-            .iter()
-            .filter_map(|r| Some((index(&r.source)?, index(&r.target)?, r.kind.label())))
-            .collect();
-        let graph = Graph {
-            direction: match database.direction() {
-                Direction::TopBottom => Flow::TopDown,
-                Direction::BottomTop => Flow::BottomUp,
-                Direction::LeftRight => Flow::LeftRight,
-                Direction::RightLeft => Flow::RightLeft,
-            },
-            nodes: contents
-                .iter()
-                .map(|(_, _, size)| graph::Node {
-                    size: *size,
-                    group: None,
-                    ports: Sides::off_corners(*size),
-                    beside: None,
-                })
-                .collect(),
-            groups: Vec::new(),
-            edges: rels
-                .iter()
-                .map(|&(from, to, label)| graph::Edge {
-                    from: End::Node(NodeId(from)),
-                    to: End::Node(NodeId(to)),
-                    labels: graph::EdgeLabels {
-                        // One space at each side of the label
-                        middle: Some(Size::new(text_cells(label) + 2, 1)),
-                        ..graph::EdgeLabels::default()
-                    },
-                    style: StyleClass(0),
-                    marks: Marks {
-                        start: None,
-                        end: Some(MarkKind(0)),
-                    },
-                    visible: true,
-                    alone: false,
-                })
-                .collect(),
-            spacing: SPACING,
-        };
-        let out = graph::layout(&graph);
-        graph::debug_assert_sound(&graph, &out);
-        debug!(
-            width = out.size.w,
-            height = out.size.h,
-            violations = out.violations.len(),
-            "requirement layout done"
-        );
-
-        let rel_text =
-            |e: usize| format!("{} to {}", nodes[rels[e].0].name(), nodes[rels[e].1].name());
-        let labels: Vec<graph::EdgeLabels<String>> = rels
-            .iter()
-            .map(|r| graph::EdgeLabels {
-                middle: Some(r.2.to_string()),
-                ..graph::EdgeLabels::default()
-            })
-            .collect();
-        let placed = graph::label_texts(&out, &labels, 1);
-        let problems = graph::problems(&out, &placed, |item| match item {
-            Item::Edge(e) => rel_text(e.0),
-            Item::Node(n) => nodes[n.0].name().to_string(),
-            Item::Group(g) => format!("group {}", g.0),
-        });
-        let positioned = nodes
-            .iter()
-            .zip(contents)
-            .zip(&out.nodes)
-            .map(|((node, (type_tag, fields, _)), &rect)| PositionedNode {
-                name: node.name().to_string(),
-                type_tag,
-                fields,
-                rect,
-            })
-            .collect();
-        RequirementLayoutResult {
-            nodes: positioned,
-            routes: out.edges,
-            texts: placed.texts.into_iter().flatten().collect(),
-            footnotes: placed.footnotes,
-            problems,
-            width: out.size.w,
-            height: out.size.h,
+        Node::Element(e) => {
+            let tag = "<<element>>".to_string();
+            let mut fields = Vec::new();
+            if let Some(ref t) = e.element_type {
+                fields.extend(wrap_label(&format!("type: {t}"), MAX_FIELD_WIDTH));
+            }
+            if let Some(ref d) = e.doc_ref {
+                fields.extend(wrap_label(&format!("docRef: {d}"), MAX_FIELD_WIDTH));
+            }
+            (tag, fields)
         }
     }
 }
 
-impl Default for RequirementLayoutAlgorithm {
-    fn default() -> Self {
-        Self::new()
+/// Box dimensions for the given content
+fn dimensions(name: &str, tag: &str, fields: &[String]) -> (usize, usize) {
+    let mut max_width = text_cells(name).max(text_cells(tag));
+    for field in fields {
+        max_width = max_width.max(text_cells(field.as_str()));
+    }
+    let width = max_width + BOX_PADDING * 2 + 2; // + borders
+
+    // top border + tag + name + [separator + fields] + bottom border
+    let mut height = 4;
+    if !fields.is_empty() {
+        height += 1 + fields.len();
+    }
+    (width, height)
+}
+
+/// Lay out the diagram on the graph core
+pub(crate) fn layout(database: &RequirementDatabase) -> RequirementLayoutResult {
+    let nodes = database.nodes();
+    let contents: Vec<(String, Vec<String>, Size)> = nodes
+        .iter()
+        .map(|node| {
+            let (tag, fields) = node_content(node);
+            let (w, h) = dimensions(node.name(), &tag, &fields);
+            (tag, fields, Size::new(w, h))
+        })
+        .collect();
+    let index = |name: &str| nodes.iter().position(|n| n.name() == name);
+    // A relationship with an unknown end is not drawn.
+    let rels: Vec<(usize, usize, &str)> = database
+        .relationships()
+        .iter()
+        .filter_map(|r| Some((index(&r.source)?, index(&r.target)?, r.kind.label())))
+        .collect();
+    let graph = Graph {
+        direction: match database.direction() {
+            Direction::TopBottom => Flow::TopDown,
+            Direction::BottomTop => Flow::BottomUp,
+            Direction::LeftRight => Flow::LeftRight,
+            Direction::RightLeft => Flow::RightLeft,
+        },
+        nodes: contents
+            .iter()
+            .map(|(_, _, size)| graph::Node {
+                size: *size,
+                group: None,
+                ports: Sides::off_corners(*size),
+                beside: None,
+            })
+            .collect(),
+        groups: Vec::new(),
+        edges: rels
+            .iter()
+            .map(|&(from, to, label)| graph::Edge {
+                from: End::Node(NodeId(from)),
+                to: End::Node(NodeId(to)),
+                labels: graph::EdgeLabels {
+                    // One space at each side of the label
+                    middle: Some(Size::new(text_cells(label) + 2, 1)),
+                    ..graph::EdgeLabels::default()
+                },
+                style: StyleClass(0),
+                marks: Marks {
+                    start: None,
+                    end: Some(MarkKind(0)),
+                },
+                visible: true,
+                alone: false,
+            })
+            .collect(),
+        spacing: SPACING,
+    };
+    let out = graph::layout(&graph);
+    graph::debug_assert_sound(&graph, &out);
+    debug!(
+        width = out.size.w,
+        height = out.size.h,
+        violations = out.violations.len(),
+        "requirement layout done"
+    );
+
+    let rel_text = |e: usize| format!("{} to {}", nodes[rels[e].0].name(), nodes[rels[e].1].name());
+    let labels: Vec<graph::EdgeLabels<String>> = rels
+        .iter()
+        .map(|r| graph::EdgeLabels {
+            middle: Some(r.2.to_string()),
+            ..graph::EdgeLabels::default()
+        })
+        .collect();
+    let placed = graph::label_texts(&out, &labels, 1);
+    let problems = graph::problems(&out, &placed, |item| match item {
+        Item::Edge(e) => rel_text(e.0),
+        Item::Node(n) => nodes[n.0].name().to_string(),
+        Item::Group(g) => format!("group {}", g.0),
+    });
+    let positioned = nodes
+        .iter()
+        .zip(contents)
+        .zip(&out.nodes)
+        .map(|((node, (type_tag, fields, _)), &rect)| PositionedNode {
+            name: node.name().to_string(),
+            type_tag,
+            fields,
+            rect,
+        })
+        .collect();
+    RequirementLayoutResult {
+        nodes: positioned,
+        routes: out.edges,
+        texts: placed.texts.into_iter().flatten().collect(),
+        footnotes: placed.footnotes,
+        problems,
+        width: out.size.w,
+        height: out.size.h,
     }
 }
 
@@ -238,7 +223,7 @@ mod tests {
     #[test]
     fn test_empty_layout() {
         let db = RequirementDatabase::new();
-        let result = RequirementLayoutAlgorithm::new().layout(&db);
+        let result = layout(&db);
         assert!(result.nodes.is_empty());
     }
 
@@ -246,7 +231,7 @@ mod tests {
     fn test_single_requirement_box() {
         let mut db = RequirementDatabase::new();
         db.add_requirement(sample_requirement("test_req"));
-        let result = RequirementLayoutAlgorithm::new().layout(&db);
+        let result = layout(&db);
 
         assert_eq!(result.nodes.len(), 1);
         let node = &result.nodes[0];
@@ -267,7 +252,7 @@ mod tests {
         e.element_type = Some("word doc".to_string());
         e.doc_ref = Some("reqs/test_entity".to_string());
         db.add_element(e);
-        let result = RequirementLayoutAlgorithm::new().layout(&db);
+        let result = layout(&db);
 
         let node = &result.nodes[0];
         assert_eq!(node.type_tag, "<<element>>");
@@ -292,7 +277,7 @@ mod tests {
         db.add_requirement(Requirement::new("a", RequirementKind::Requirement));
         db.add_requirement(Requirement::new("b", RequirementKind::Requirement));
         db.add_relationship(relationship("a", "b"));
-        RequirementLayoutAlgorithm::new().layout(&db)
+        layout(&db)
     }
 
     #[test]
@@ -325,7 +310,7 @@ mod tests {
             target: "ghost".to_string(),
             kind: RelationshipKind::Traces,
         });
-        let result = RequirementLayoutAlgorithm::new().layout(&db);
+        let result = layout(&db);
         assert!(result.routes.is_empty());
     }
 
@@ -334,7 +319,7 @@ mod tests {
         let mut db = RequirementDatabase::new();
         db.add_requirement(Requirement::new("a", RequirementKind::Requirement));
         db.add_relationship(relationship("a", "a"));
-        let result = RequirementLayoutAlgorithm::new().layout(&db);
+        let result = layout(&db);
         assert!(result.routes[0].is_some());
     }
 
@@ -347,7 +332,7 @@ mod tests {
                 .to_string(),
         );
         db.add_requirement(r);
-        let result = RequirementLayoutAlgorithm::new().layout(&db);
+        let result = layout(&db);
         assert!(result.nodes[0].fields.len() > 1);
         assert!(result.nodes[0].rect.w <= MAX_FIELD_WIDTH + 4);
     }

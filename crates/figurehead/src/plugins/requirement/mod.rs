@@ -13,7 +13,6 @@ pub use database::{
     Direction, Element, Node, Relationship, RelationshipKind, Requirement, RequirementDatabase,
     RequirementKind, RiskLevel, VerifyMethod,
 };
-use layout::RequirementLayoutAlgorithm;
 pub use parser::{RequirementParser, Statement};
 use renderer::RequirementRenderer;
 
@@ -71,7 +70,7 @@ impl DiagramPipeline for RequirementPipeline {
             "parsed requirement diagram"
         );
 
-        let layout = RequirementLayoutAlgorithm::new().layout(&database);
+        let layout = layout::layout(&database);
         diagnostics.layout(layout.problems.iter().cloned());
         let output = RequirementRenderer::new(config.style).render(&layout);
         info!(
