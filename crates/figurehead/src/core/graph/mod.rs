@@ -558,6 +558,42 @@ fn failures(routed: &Routed, unplaced: &[Unplaced]) -> usize {
     routed.stuck.len() + unplaced.len() + unplaced.iter().filter(|u| !u.row).count()
 }
 
+/// Route the edges between boxes that the plugin placed itself (for
+/// example, the row flow of C4): no ranks and no retry. `nodes` and `groups`
+/// hold the rectangles of the nodes and the groups of `graph`, inside a
+/// layout of `size`. The routes can use a margin around the layout. A label
+/// without room gets a fallback or a footnote, as in `layout`.
+///
+/// The result is trimmed; the second value is the shift `(dx, dy)` of the
+/// plugin coordinates: a cell `(x, y)` of the plugin is at
+/// `(x + dx, y + dy)` in the layout. Each shift is 0 or more.
+pub(crate) fn layout_placed(
+    graph: &Graph,
+    nodes: Vec<Rect>,
+    groups: Vec<GroupBox>,
+    size: Size,
+) -> (Layout, (usize, usize)) {
+    let edges = &graph.edges;
+    let boxes = Boxes::new(
+        graph,
+        Placement {
+            size,
+            nodes,
+            groups,
+            reversed: vec![false; edges.len()],
+            lanes: vec![Vec::new(); edges.len()],
+            ranks: Ranks::default(),
+        },
+    )
+    .grown(route::MARGIN);
+    let mut routed = route(&boxes, edges);
+    let occupied = route::route_fallbacks(&boxes, edges, &mut routed.routes);
+    let (labels, unplaced) = place_labels(edges, &routed.routes, &occupied, boxes.size);
+    let best = Best::of(&boxes, &routed, &labels, &unplaced);
+    let (out, (x0, y0)) = best.finish(edges).trimmed_by();
+    (out, (route::MARGIN - x0, route::MARGIN - y0))
+}
+
 /// The round of the retry with the fewest failures
 struct Best {
     failures: usize,
@@ -586,6 +622,11 @@ impl Best {
     }
 
     fn layout(self, edges: &[Edge]) -> Layout {
+        self.finish(edges).trimmed()
+    }
+
+    /// The layout of this round, not yet trimmed
+    fn finish(self, edges: &[Edge]) -> Layout {
         // The fallback routes of the best round get a route that enters no
         // box. Then the labels find their places again.
         let mut routes = self.routes;
@@ -621,7 +662,6 @@ impl Best {
                 })
                 .collect(),
         }
-        .trimmed()
     }
 }
 
@@ -728,7 +768,13 @@ pub(crate) fn mark_at(edge: &Edge, k: usize, len: usize) -> Option<CellMark> {
 
 impl Layout {
     /// The layout without the empty rows and columns at its sides
-    fn trimmed(mut self) -> Self {
+    fn trimmed(self) -> Self {
+        self.trimmed_by().0
+    }
+
+    /// As `trimmed`, with the shift `(x0, y0)` that each cell took: a cell
+    /// `(x, y)` is now at `(x - x0, y - y0)`
+    fn trimmed_by(mut self) -> (Self, (usize, usize)) {
         let labels = self
             .edges
             .iter()
@@ -752,7 +798,7 @@ impl Layout {
             .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
         else {
             self.size = Size::default();
-            return self;
+            return (self, (0, 0));
         };
         let shift = |r: &mut Rect| {
             r.x = r.x.saturating_sub(x0);
@@ -775,7 +821,7 @@ impl Layout {
                 .for_each(shift);
         }
         self.size = Size::new(x1 - x0, y1 - y0);
-        self
+        (self, (x0, y0))
     }
 }
 

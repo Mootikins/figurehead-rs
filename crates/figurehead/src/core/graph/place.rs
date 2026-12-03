@@ -62,7 +62,7 @@ pub(crate) struct Placement {
 }
 
 /// The ranks of a placement, for the retry of `layout`
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Ranks {
     /// The first and the last rank of each node. A note has the ranks of
     /// its target. `None` for a note beside an empty group.
