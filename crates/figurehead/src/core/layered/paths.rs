@@ -1,15 +1,18 @@
 //! Stages 9 and 10: the rows of the ranks and the gaps, and the cells of
 //! each route.
 //!
-//! Each rank is as high as its highest box, and each box stands in the
-//! middle of its rank. Each gap has a free row, a row for each track, and
-//! a free row, so that each line leaves its box straight. The route of an
-//! edge goes down from its port, through its segments and the columns of
-//! its dummies, to the port at its lower end.
+//! Each rank is as high as its highest box or middle label, and each box
+//! and label stands in the middle of its rank. A rank of dummies only has
+//! no row. Each gap has a free row, a row for each track, and a free row,
+//! so that each line leaves its box straight. A start or end label stands
+//! next to its port, under (or over) its box: the free rows of the gap
+//! grow to hold it. The route of an edge goes down from its port, through
+//! its segments and the columns of its dummies, to the port at its lower
+//! end. A middle label covers its own line, in the middle of its rank.
 
 use super::channels::Channeled;
 use super::frame::Frame;
-use crate::core::graph::{EdgeLabels, Graph, Item, Layout, Path, Route, Rule, Violation};
+use crate::core::graph::{EdgeLabels, Graph, Item, Layout, Path, Route, Rule, Size, Violation};
 use crate::core::Rect;
 
 pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
@@ -19,22 +22,66 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     let x = &ported.positioned.x;
     let along = |v: usize| frame.size(graph.nodes[v].size).1;
 
-    // The first row of each rank, its height, and the height of the gap after it
-    let mut height = vec![1; l.ranks];
+    // The height of each rank, and true if it has a box
+    let mut height = vec![0; l.ranks];
+    let mut boxes = vec![false; l.ranks];
     for v in 0..l.nodes {
         height[l.rank[v]] = height[l.rank[v]].max(along(v));
+        boxes[l.rank[v]] = true;
     }
+    for (e, unit) in l.edges.iter().zip(&l.labels) {
+        if let (Some(u), Some((_, h))) = (*unit, e.labels.middle) {
+            height[l.rank[u]] = height[l.rank[u]].max(h);
+        }
+    }
+    // The free rows at the top and at the bottom of each gap, at least 1:
+    // a start or end label needs its rows below (or above) its box, less
+    // the free rows of the rank there.
+    let mut above = vec![1; l.ranks];
+    let mut below = vec![1; l.ranks];
+    for e in l.edges.iter().filter(|e| e.visible) {
+        let free = |v: usize| (height[l.rank[v]] - along(v)) / 2;
+        if let Some((_, h)) = e.label_at(true) {
+            let lower_free = height[l.rank[e.from]] - along(e.from) - free(e.from);
+            let r = l.rank[e.from];
+            above[r] = above[r].max(h.saturating_sub(lower_free));
+        }
+        if let Some((_, h)) = e.label_at(false) {
+            let r = l.rank[e.to] - 1;
+            below[r] = below[r].max(h.saturating_sub(free(e.to)));
+        }
+    }
+    // The first row of each rank and of the tracks of each gap
     let mut top = vec![0; l.ranks];
+    let mut first_track = vec![0; l.ranks];
     let mut row = 0;
     for r in 0..l.ranks {
         top[r] = row;
         row += height[r];
         if r + 1 < l.ranks {
-            row += graph.spacing.rank_gap.max(channeled.gaps[r].tracks + 2);
+            first_track[r] = row + above[r];
+            // At least one row between the two free parts, so that a start
+            // label and an end label keep a free cell between them
+            let rows = above[r] + channeled.gaps[r].tracks.max(1) + below[r];
+            // A rank without a node (labels and dummies only) is half of a
+            // gap: the gaps on its two sides take half of the rank gap.
+            let gap = if boxes[r] && boxes[r + 1] {
+                graph.spacing.rank_gap
+            } else {
+                graph.spacing.rank_gap / 2
+            };
+            row += gap.max(rows);
         }
     }
     let rows = row;
     let node_top = |v: usize| top[l.rank[v]] + (height[l.rank[v]] - along(v)) / 2;
+    // A frame rectangle in the drawing: `size` is the size in the drawing
+    let rect = |(left, row): (usize, usize), size: Size| {
+        let (wa, ha) = frame.size(size);
+        let a = frame.cell((left, row), rows);
+        let b = frame.cell((left + wa - 1, row + ha - 1), rows);
+        Rect::new(a.0.min(b.0), a.1.min(b.1), size.w, size.h)
+    };
 
     // The route of each dag edge. The cells of one route at a time exist:
     // the routes keep only their corners.
@@ -50,10 +97,9 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         cells.push((ported.ends[k].0, node_top(e.from) + along(e.from)));
         for (i, &s) in channeled.steps[k].iter().enumerate() {
             let r = l.rank[chain[i]];
-            let gap_top = top[r] + height[r];
             for run in &channeled.gaps[r].segments[s].runs {
-                go(&mut cells, (run.from, gap_top + 1 + run.track));
-                go(&mut cells, (run.to, gap_top + 1 + run.track));
+                go(&mut cells, (run.from, first_track[r] + run.track));
+                go(&mut cells, (run.to, first_track[r] + run.track));
             }
             let next = chain[i + 1];
             let end = if next < l.nodes {
@@ -70,24 +116,47 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             cells.reverse();
             toward = (frame.lower, frame.upper);
         }
+        // The labels: beside the port, under the upper box or over the
+        // lower box; the middle label on its dummy
+        let sizes = &graph.edges[e.edge.0].labels;
+        let beside = |upper: bool, size: Size| {
+            if upper {
+                let row = node_top(e.from) + along(e.from);
+                rect((ported.ends[k].0 + 1, row), size)
+            } else {
+                let row = node_top(e.to) - frame.size(size).1;
+                rect((ported.ends[k].1 + 1, row), size)
+            }
+        };
+        let labels = EdgeLabels {
+            start: sizes.start.map(|size| beside(!e.reversed, size)),
+            middle: sizes.middle.zip(l.labels[k]).map(|(size, u)| {
+                let (wa, ha) = frame.size(size);
+                let r = l.rank[u];
+                rect((x[u] - wa / 2, top[r] + (height[r] - ha) / 2), size)
+            }),
+            end: sizes.end.map(|size| beside(e.reversed, size)),
+        };
         edges[e.edge.0] = Some(Route {
             cells: Path::from_cells(&cells),
-            labels: EdgeLabels::default(),
+            labels,
             reversed: e.reversed,
             fallback: false,
             toward,
         });
     }
 
-    let mut nodes = vec![Rect::new(0, 0, 0, 0); graph.nodes.len()];
-    for (v, rect) in nodes.iter_mut().enumerate() {
-        let (wa, ha) = frame.size(graph.nodes[v].size);
-        let left = x[v] - wa / 2;
-        columns = columns.max(left + wa);
-        let a = frame.cell((left, node_top(v)), rows);
-        let b = frame.cell((left + wa - 1, node_top(v) + ha - 1), rows);
-        let size = graph.nodes[v].size;
-        *rect = Rect::new(a.0.min(b.0), a.1.min(b.1), size.w, size.h);
+    let nodes: Vec<Rect> = (0..graph.nodes.len())
+        .map(|v| {
+            let wa = frame.size(graph.nodes[v].size).0;
+            columns = columns.max(x[v] - wa / 2 + wa);
+            rect((x[v] - wa / 2, node_top(v)), graph.nodes[v].size)
+        })
+        .collect();
+    // The labels stay inside the columns of their units, except a start
+    // or end label, which stays inside the columns of its box.
+    for u in l.labels.iter().flatten() {
+        columns = columns.max(x[*u] - l.width[*u] / 2 + l.width[*u]);
     }
 
     // The routes obey the rules by construction, except at a crowded side.

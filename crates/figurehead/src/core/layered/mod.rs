@@ -42,14 +42,14 @@ use crate::core::graph::{reported, End, Graph, Layout, Node, Sides, Size, Span};
 use frame::Frame;
 
 /// True if the layered layout can lay out `graph`: no group, no note, no
-/// label, no self loop and no edge to a group.
-// shortcut: phases P3 and P4 add the labels, the groups, the notes and the self loops.
+/// self loop, no edge to a group, and no label on an invisible edge.
+// shortcut: phase P4 adds the groups, the notes and the self loops.
 pub(crate) fn supports(graph: &Graph) -> bool {
     graph.groups.is_empty()
         && graph.nodes.iter().all(|n| n.beside.is_none())
         && graph.edges.iter().all(|e| {
             matches!((e.from, e.to), (End::Node(a), End::Node(b)) if a != b)
-                && e.labels.places().iter().all(Option::is_none)
+                && (e.visible || e.labels.places().iter().all(Option::is_none))
         })
 }
 
@@ -97,7 +97,7 @@ fn positioned(graph: &Graph) -> Positioned {
 mod tests {
     use super::testing::{graph, sized};
     use super::*;
-    use crate::core::graph::{check, order_crossings, MarkKind, StyleClass};
+    use crate::core::graph::{check, order_crossings, EdgeLabels, MarkKind, StyleClass};
     use crate::core::Direction;
     use proptest::prelude::*;
     use std::time::Instant;
@@ -138,17 +138,19 @@ mod tests {
         }
     }
 
-    /// A random graph without groups and labels, in each direction, with
-    /// boxes of several sizes, invisible edges and several looks
+    /// A random graph without groups, in each direction, with boxes of
+    /// several sizes, invisible edges, several looks and labels
     fn any_graph() -> impl Strategy<Value = Graph> {
         let node = (3usize..12, 3usize..6).prop_map(|(w, h)| Size::new(w, h));
         let edge = (0usize..20, 0usize..20, 0u8..2, any::<bool>(), 0u8..5);
+        let label = (0u8..8, 1usize..8, 1usize..3);
         (
             prop::collection::vec(node, 1..20),
-            prop::collection::vec(edge, 0..50),
+            prop::collection::vec((edge, label), 0..50),
             0usize..4,
         )
             .prop_map(|(sizes, edges, d)| {
+                let (edges, labels): (Vec<_>, Vec<_>) = edges.into_iter().unzip();
                 let n = sizes.len();
                 let pairs: Vec<_> = edges.iter().map(|e| (e.0 % n, e.1 % n)).collect();
                 let mut g = sized(&sizes, &pairs);
@@ -161,10 +163,20 @@ mod tests {
                 for node in &mut g.nodes {
                     node.ports = Sides::rank_sides(node.size, g.direction);
                 }
-                for (e, &(_, _, style, arrow, seen)) in g.edges.iter_mut().zip(&edges) {
+                for ((e, &(_, _, style, arrow, seen)), &(places, w, h)) in
+                    g.edges.iter_mut().zip(&edges).zip(&labels)
+                {
                     e.style = StyleClass(style);
                     e.marks.end = arrow.then_some(MarkKind(1));
                     e.visible = seen > 0;
+                    // The bits 1, 2 and 4: a start, a middle and an end label
+                    let size =
+                        |bit: u8| (e.visible && places & bit != 0).then_some(Size::new(w, h));
+                    e.labels = EdgeLabels {
+                        start: size(1),
+                        middle: size(2),
+                        end: size(4),
+                    };
                 }
                 g.edges.retain(|e| e.from != e.to);
                 g
