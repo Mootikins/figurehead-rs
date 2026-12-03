@@ -960,9 +960,128 @@ impl Search<'_> {
                 .min_by_key(Vec::len)
                 .ok_or(0);
         }
-        let path = self.find(&starts, &goals, &used).ok_or(runs.len())?;
+        // Trunk preference: a goal that is the end cell of a sibling route
+        // that this edge can share (see `trunk_at`), or a start that is the
+        // start cell of one, so that the lines of one box join one trunk
+        // and one mark, as the inheritance lines of a UML tree.
+        let near = runs.is_empty();
+        let path = self
+            .find(&starts, &goals, &used)
+            .map(|direct| {
+                let pick = |list: &[Terminal], start: bool| -> Vec<Terminal> {
+                    list.iter()
+                        .filter(|t| near && self.trunk_at(t, start))
+                        .cloned()
+                        .collect()
+                };
+                let (trunk_goals, trunk_starts) = (pick(&goals, false), pick(&starts, true));
+                let direct = if trunk_goals.is_empty() {
+                    direct
+                } else {
+                    let path = self.find(&starts, &trunk_goals, &used);
+                    self.joined(direct, path, &goals, false)
+                };
+                if trunk_starts.is_empty() {
+                    direct
+                } else {
+                    let path = self.find(&trunk_starts, &goals, &used);
+                    self.joined(direct, path, &starts, true)
+                }
+            })
+            .ok_or(runs.len())?;
         append(&mut cells, &mut used, path);
         Ok(cells)
+    }
+
+    /// `path` (into a trunk) instead of `direct`, if it meets the box at
+    /// the same side (`ends`: the starts if `start`, else the goals), is
+    /// longer only by the distance between the two end cells (and 2 cells
+    /// for the turns), and crosses no more other lines. Else `direct`.
+    fn joined(
+        &self,
+        direct: Vec<(usize, usize)>,
+        path: Option<Vec<(usize, usize)>>,
+        ends: &[Terminal],
+        start: bool,
+    ) -> Vec<(usize, usize)> {
+        let Some(path) = path else {
+            return direct;
+        };
+        let end = |p: &[(usize, usize)]| if start { p[0] } else { p[p.len() - 1] };
+        let (a, b) = (end(&direct), end(&path));
+        let side = |cell| ends.iter().find(|t| t.cell == cell).and_then(|t| t.side);
+        let apart = a.0.abs_diff(b.0) + a.1.abs_diff(b.1);
+        // A cell of another route that this edge does not share
+        let this = self.this();
+        let crossings = |p: &[(usize, usize)]| {
+            p.iter()
+                .filter(|cell| {
+                    self.grid.visits.get(cell).is_some_and(|classes| {
+                        classes.iter().any(|c| {
+                            c.alone
+                                || c.style != this.style.0
+                                || (c.to != this.to && c.froms.iter().any(|f| *f != this.from))
+                        })
+                    })
+                })
+                .count()
+        };
+        if side(a) == side(b)
+            && path.len() <= direct.len() + apart + 2
+            && crossings(&path) <= crossings(&direct)
+        {
+            path
+        } else {
+            direct
+        }
+    }
+
+    /// True if terminal `t` is the end cell (or with `start`, the start
+    /// cell) of another route that this edge can share: the same target
+    /// (or source), style and mark, and neither edge alone. The other edge
+    /// is a sibling: both go to the next rank, in the order of the ranks,
+    /// and their other ends are in one rank (as the subclasses of a UML
+    /// tree).
+    fn trunk_at(&self, t: &Terminal, start: bool) -> bool {
+        let this = self.this();
+        let boxes = self.boxes;
+        // In the next rank, not turned
+        let near = |e: usize| !boxes.reversed[e] && boxes.lanes[e].is_empty();
+        let rank_span = |end: End| {
+            let r = end_rect(boxes, end);
+            match boxes.direction {
+                Direction::TopDown | Direction::BottomUp => (r.y, r.bottom()),
+                Direction::LeftRight | Direction::RightLeft => (r.x, r.right()),
+            }
+        };
+        let far = |e: &Edge| if start { e.to } else { e.from };
+        let own = rank_span(far(this));
+        let sibling = |e: usize| {
+            let other = rank_span(far(&self.edges[e]));
+            e != self.edge && near(e) && other.0 < own.1 && own.0 < other.1
+        };
+        let same_end = |c: &Class| {
+            if start {
+                c.froms.iter().all(|f| *f == this.from)
+            } else {
+                c.to == this.to
+            }
+        };
+        // A trunk ends in a mark: one arrow or one triangle for the tree. A
+        // fan of lines without a mark keeps its own ports.
+        t.mark.is_some()
+            && !this.alone
+            && near(self.edge)
+            && self.grid.visits.get(&t.cell).is_some_and(|classes| {
+                classes.iter().any(|c| {
+                    !c.alone
+                        && same_end(c)
+                        && c.style == this.style.0
+                        && c.mark == t.mark
+                        && c.straight.is_none()
+                        && c.edges.iter().any(|&e| sibling(e))
+                })
+            })
     }
 
     /// True if `cells` is still a legal route of the edge in the boxes: a
@@ -1851,6 +1970,34 @@ mod tests {
         }
         let g = graph(Direction::TopDown, vec![node(3, 3, None); 5], vec![], list);
         good(&g);
+    }
+
+    /// Plan item B16, trunk preference: two edges into one node with the
+    /// same style and the same mark join one trunk and share one arrow, as
+    /// the inheritance edges of a UML tree.
+    #[test]
+    fn edges_into_one_node_join_one_trunk() {
+        let mut list = edges(&[(1, 0), (2, 0)]);
+        for e in &mut list {
+            e.marks.end = Some(MarkKind(0));
+        }
+        let g = graph(Direction::TopDown, vec![node(9, 3, None); 3], vec![], list);
+        let out = good(&g);
+        let end = |e: usize| *cells(&out, e).last().unwrap();
+        assert_eq!(end(0), end(1), "{:?} {:?}", cells(&out, 0), cells(&out, 1));
+    }
+
+    /// As `edges_into_one_node_join_one_trunk`, with the mark at the
+    /// start: a class diagram stores `Shape <|-- Circle` from the parent.
+    #[test]
+    fn edges_out_of_one_node_with_a_start_mark_join_one_trunk() {
+        let mut list = edges(&[(0, 1), (0, 2)]);
+        for e in &mut list {
+            e.marks.start = Some(MarkKind(0));
+        }
+        let g = graph(Direction::TopDown, vec![node(9, 3, None); 3], vec![], list);
+        let out = good(&g);
+        assert_eq!(cells(&out, 0)[0], cells(&out, 1)[0]);
     }
 
     #[test]

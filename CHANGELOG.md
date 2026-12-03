@@ -59,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Graph core: lines from sibling boxes into one box (or out of one box)
+  with the same style and the same mark join one trunk and one mark. The
+  inheritance lines of a class diagram draw as one UML tree, and the lines
+  into a flowchart node or a state join bar share one arrow.
 - Graph core: two labels in one row keep at least 3 columns between
   their texts (1 free cell between the padded labels). Before, two texts
   could stand 2 columns apart (`1  0..N`).
