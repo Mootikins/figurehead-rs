@@ -298,7 +298,12 @@ fn end_is_good(
         End::Group(g) if graph.inside(other, g) => inner_side(&layout.groups[g.0].rect, cells[0])
             .is_some_and(|side| straight(side.opposite())),
         _ => {
-            let (rect, ports) = end_box(graph, layout, end);
+            let (rect, mut ports) = end_box(graph, layout, end);
+            // A self loop on a node can use each side of the node (see the
+            // route stage).
+            if end == other && matches!(end, End::Node(_)) {
+                ports = Sides::off_corners(Size::new(rect.w, rect.h));
+            }
             port_side(&rect, &ports, cells[0]).is_some_and(straight)
         }
     }

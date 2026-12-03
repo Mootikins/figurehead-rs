@@ -1155,6 +1155,12 @@ impl Search<'_> {
             }
             _ => {
                 let (r, ports) = match end {
+                    // A self loop has no other rank: it can use each side
+                    // of its box, not only the ports that face the ranks.
+                    End::Node(v) if other == end => {
+                        let r = self.boxes.nodes[v.0];
+                        (r, Sides::off_corners(Size::new(r.w, r.h)))
+                    }
                     End::Node(v) => (self.boxes.nodes[v.0], self.boxes.ports[v.0]),
                     End::Group(g) => {
                         let r = self.boxes.groups[g.0].rect;

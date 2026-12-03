@@ -631,20 +631,27 @@ fn twenty_self_relationships_hide_no_label() {
 
 #[test]
 fn footnotes_name_each_hidden_label() {
-    // Four parallel and four self relationships, left to right: two
-    // cardinalities have no room near their lines and become footnotes.
-    let input = "erDiagram\ndirection LR\n\
-        A ||--o{ B : r0\n  A ||--o{ B : r1\n  A ||--o{ B : r2\n  A ||--o{ B : r3\n\
-        A ||--o{ A : s0\n  A ||--o{ A : s1\n  A ||--o{ A : s2\n  A ||--o{ A : s3\n";
+    // Five relationships each way between A and B, and five self
+    // relationships, left to right: a cardinality has no room near its
+    // line and becomes a footnote.
+    let mut input = "erDiagram\ndirection LR\n".to_string();
+    for (from, to, name) in [("A", "B", "r"), ("B", "A", "s"), ("A", "A", "t")] {
+        for k in 0..5 {
+            input += &format!("  {from} ||--o{{ {to} : {name}{k}\n");
+        }
+    }
+    let input = input.as_str();
     let mut diagnostics = Diagnostics::default();
     let out = ErPipeline
         .render(input, &RenderConfig::default(), &mut diagnostics)
         .unwrap();
     let count = |w: &str| words(&out).iter().filter(|x| **x == w).count();
-    for name in ["r0", "r1", "r2", "r3", "s0", "s1", "s2", "s3"] {
-        assert_eq!(count(name), 1, "`{name}` in:\n{out}");
+    for k in 0..5 {
+        for name in [format!("r{k}"), format!("s{k}"), format!("t{k}")] {
+            assert_eq!(count(&name), 1, "`{name}` in:\n{out}");
+        }
     }
-    assert_eq!((count("1"), count("0..N")), (8, 8), "in:\n{out}");
+    assert_eq!((count("1"), count("0..N")), (15, 15), "in:\n{out}");
     // Each marker `[n]` has a line `[n] text` below the drawing.
     let notes: Vec<&str> = out.lines().filter(|l| l.starts_with('[')).collect();
     assert!(!notes.is_empty(), "no footnote in:\n{out}");
@@ -657,7 +664,9 @@ fn footnotes_name_each_hidden_label() {
     let texts: Vec<String> = diagnostics.items().iter().map(|d| d.to_string()).collect();
     for k in 1..=notes.len() {
         let named = texts.iter().any(|t| {
-            t.starts_with("'A to A': the label '") && t.contains(&format!("footnote [{k}]"))
+            t.starts_with("'")
+                && t.contains("the label '")
+                && t.contains(&format!("footnote [{k}]"))
         });
         assert!(named, "{texts:?}");
     }
