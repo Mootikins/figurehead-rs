@@ -50,6 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Flowcharts use the graph core for the layout. Edges do not go through
+  nodes, a dotted and a thick edge do not share a line, and an edge label
+  does not cover another label or a line. A quoted link text on two lines
+  shows as two lines. A subgraph with its own `direction` is laid out in
+  the direction of the diagram until item B12. `FlowchartLayoutResult`
+  has no junction data in `PositionedEdge` now: `waypoints` holds the
+  cells of the route. `FlowchartRenderer::render_with` records the layout
+  failures in a `Diagnostics`. Most drawings change.
 - C4 diagrams keep their row flow, and the graph core routes the
   relationships between the boxes. Lines do not overlap, and a label does
   not cover another label or a line. A gap between two boxes of a row is

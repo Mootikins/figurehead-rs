@@ -141,6 +141,11 @@ fn back_edge_arrows_touch_target_border() {
                             x, y, output
                         );
                     }
+                    '▶' => {
+                        found = true;
+                        let right = *row.get(x + 1).unwrap_or(&' ');
+                        assert_ne!(right, ' ', "gap after ▶ at ({x},{y}):\n{output}");
+                    }
                     _ => {}
                 }
             }

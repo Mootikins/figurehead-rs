@@ -940,3 +940,18 @@ fn quoted_edge_label_on_two_lines() {
         assert_eq!(edges[0].label.as_deref(), Some("two\nlines"), "{input}");
     }
 }
+
+#[test]
+fn quoted_link_label_on_two_lines_shows_two_lines() {
+    // Limit 2: a quoted link text on two lines showed as `twolines`.
+    for input in [
+        "flowchart TD\nA -- \"two\nlines\" --> B\n",
+        "flowchart TD\nA -->|\"two\nlines\"| B\n",
+    ] {
+        let output = figurehead::render(input).unwrap();
+        let lines: Vec<&str> = output.lines().map(str::trim).collect();
+        let two = lines.iter().position(|l| *l == "two").expect(&output);
+        assert_eq!(lines[two + 1], "lines", "{output}");
+        assert!(!output.contains("twolines"), "{output}");
+    }
+}

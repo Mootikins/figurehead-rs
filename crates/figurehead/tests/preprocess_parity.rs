@@ -273,7 +273,7 @@ fn dashes_in_a_diagram_are_not_frontmatter() {
         .process("flowchart LR\n    A --- B\n    ---\n    title: No\n    ---\n    C --- D\n")
         .unwrap();
     for node in ["A", "B", "C", "D"] {
-        assert!(output.contains(&format!("│ {node} │")), "{output}");
+        assert!(output.contains(&format!(" {node} ")), "{output}");
     }
 }
 

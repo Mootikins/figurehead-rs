@@ -269,7 +269,6 @@ fn rejects_node_on_subgraph_top_border() {
 // Known defects. After a fix, remove the `ignore` line of its test.
 
 #[test]
-#[ignore = "known layout defect: a line goes through the Database node"]
 fn flowchart_sample_nodes() {
     let d = draw(FLOWCHART);
     d.check_nodes(&["Start", "Authenticated?", "Load Dashboard", "Valid?"]);
@@ -277,13 +276,11 @@ fn flowchart_sample_nodes() {
 }
 
 #[test]
-#[ignore = "known layout defect: the second Yes edge label is missing"]
 fn flowchart_sample_labels() {
     draw(FLOWCHART).check_labels(&["Yes", "Yes", "No", "No"]);
 }
 
 #[test]
-#[ignore = "known layout defect: the Backend border overlaps the Valid? node"]
 fn flowchart_sample_subgraph() {
     let inside = ["Database", "Cache Layer", "API Gateway"];
     let d = draw(FLOWCHART);

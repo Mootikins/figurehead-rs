@@ -3,14 +3,13 @@
 //! This module contains the flowchart diagram implementation for Mermaid.js
 //! flowchart syntax support.
 
-use crate::core::{Detector, Diagnostics, DiagramPipeline, Parser, RenderConfig, Renderer};
+use crate::core::{Detector, Diagnostics, DiagramPipeline, Parser, RenderConfig};
 use anyhow::Result;
 
 mod chumsky_parser;
 mod database;
 mod detector;
 mod layout;
-mod ordering;
 mod parser;
 mod renderer;
 mod whitespace;
@@ -33,7 +32,7 @@ impl FlowchartPipeline {
     ) -> Result<(String, FlowchartDatabase)> {
         let mut database = FlowchartDatabase::new();
         FlowchartParser::new().parse_with(input, &mut database, diagnostics)?;
-        let output = FlowchartRenderer::with_config(*config).render(&database)?;
+        let output = FlowchartRenderer::with_config(*config).render_with(&database, diagnostics)?;
         Ok((output, database))
     }
 }
