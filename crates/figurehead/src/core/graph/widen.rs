@@ -131,9 +131,12 @@ fn widen(
         size.h = size
             .h
             .max(need[Side::Left as usize].max(need[Side::Right as usize]) + slack);
-        if size != node.size {
+        // A box whose ports stay the same at the new size (a choice state
+        // meets its lines at its glyph) keeps its size.
+        let wider = ports(v, size);
+        if size != node.size && wider != ports(v, node.size) {
             node.size = size;
-            node.ports = ports(v, size);
+            node.ports = wider;
             grew = true;
         }
     }

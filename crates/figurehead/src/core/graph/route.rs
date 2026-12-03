@@ -2805,7 +2805,11 @@ mod tests {
             .iter()
             .copied()
             .chain(out.groups.iter().map(|b| b.title))
-            .chain(out.groups.iter().filter_map(super::super::check::title_band))
+            .chain(
+                out.groups
+                    .iter()
+                    .filter_map(super::super::check::title_band),
+            )
             .map(shift)
             .collect();
         let free =

@@ -328,7 +328,21 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
         })
         .collect();
     let ports = |v: usize, size: Size| {
-        if size.h == 1 {
+        if shapes[v] == Shape::Choice {
+            // A line meets a choice at its glyph, on each side: the glyph
+            // fills the node, and the node does not grow.
+            let all = Span {
+                start: 0,
+                end: choice_width,
+            };
+            let row = Span { start: 0, end: 1 };
+            Sides {
+                top: all,
+                bottom: all,
+                left: row,
+                right: row,
+            }
+        } else if size.h == 1 {
             // A pseudo-state of one row: lines meet it at the middle cell of
             // the left and the right side, and at each cell of the top and
             // the bottom but the ends (a terminal glyph has its center
@@ -540,6 +554,56 @@ mod tests {
             };
             for route in out.edges.iter().flatten() {
                 assert!(!route.cells.iter().any(band), "{r:?} {:?}", route.cells);
+            }
+        }
+    }
+
+    /// Review of B15, item I1 (b15-choice-side.mmd, b15-choice-lr.mmd):
+    /// each line meets the glyph of a choice, and no arrow lands on the
+    /// start of another line.
+    #[test]
+    fn each_line_of_a_choice_meets_its_glyph_at_its_own_cell() {
+        let side = "stateDiagram-v2\n  state c <<choice>>\n  A --> c\n  c --> B\n  c --> C\n  D --> c\n  B --> c\n  C --> c\n";
+        let lr = "stateDiagram-v2\n  direction LR\n  state c <<choice>>\n  A --> c\n  c --> B : yes\n  c --> C : no\n  B --> c\n  D --> c\n";
+        for input in [side, lr] {
+            for width in [1, 2] {
+                let placed = layout(&parsed(input), width);
+                let out = placed.layout.as_ref().unwrap();
+                let v = placed
+                    .shapes
+                    .iter()
+                    .position(|s| *s == Shape::Choice)
+                    .unwrap();
+                let r = out.nodes[v];
+                assert_eq!((r.w, r.h), (width, 1), "{input}");
+                let next_to = |(x, y): (usize, usize)| {
+                    (r.x..r.right()).any(|gx| x.abs_diff(gx) + y.abs_diff(r.y) == 1)
+                };
+                // The lines at the choice: each has one end next to its
+                // node (the other states are farther)
+                let near = |(x, y): (usize, usize)| {
+                    x + 1 >= r.x && x <= r.right() && y + 1 >= r.y && y <= r.bottom()
+                };
+                let (mut ins, mut outs) = (Vec::new(), Vec::new());
+                for route in out.edges.iter().flatten() {
+                    let (first, last) = (route.cells[0], route.cells[route.cells.len() - 1]);
+                    if near(last) {
+                        ins.push(last);
+                    }
+                    if near(first) {
+                        outs.push(first);
+                    }
+                }
+                assert_eq!(
+                    ins.len() + outs.len(),
+                    5 + usize::from(input == side),
+                    "{input}"
+                );
+                assert!(
+                    ins.iter().chain(&outs).all(|&c| next_to(c)),
+                    "{ins:?} {outs:?} {r:?}"
+                );
+                assert!(!ins.iter().any(|c| outs.contains(c)), "{ins:?} {outs:?}");
             }
         }
     }

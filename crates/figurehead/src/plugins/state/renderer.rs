@@ -65,15 +65,8 @@ impl StateRenderer {
                 };
                 canvas.draw_text_centered(r.cx(), mid, text);
             }
-            Shape::Choice => {
-                // The core makes a choice wider for its lines: a bar on each
-                // side of the glyph lets each line meet the choice.
-                let glyph = self.choice_glyph();
-                let bar = if self.is_unicode() { '─' } else { '-' };
-                canvas.draw_horizontal_line(r.x, mid, r.w, bar);
-                let x = r.x + r.w.saturating_sub(text_cells(glyph)) / 2;
-                canvas.draw_text(x, mid, glyph);
-            }
+            // The choice fills its node (it does not grow: see the layout).
+            Shape::Choice => canvas.draw_text(r.x, mid, self.choice_glyph()),
             Shape::Bar => {
                 let bar = if self.is_unicode() { '═' } else { '=' };
                 for x in r.x..r.right() {
