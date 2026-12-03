@@ -695,6 +695,60 @@ mod tests {
         Pass::Free
     }
 
+    /// A ring of blocked cells around (4, 4) in a 9 x 9 window, with a gap
+    /// in its right side if `open`
+    fn ring(open: bool) -> impl Fn(usize, usize, Dir) -> Pass {
+        move |x, y, _| {
+            let on_ring = (2..=6).contains(&x)
+                && (2..=6).contains(&y)
+                && (x == 2 || x == 6 || y == 2 || y == 6);
+            if on_ring && !(open && (x, y) == (6, 4)) {
+                Pass::Blocked
+            } else {
+                Pass::Free
+            }
+        }
+    }
+
+    #[test]
+    fn a_goal_in_a_walled_pocket_is_closed() {
+        let goal = [Endpoint {
+            x: 4,
+            y: 4,
+            dir: Dir::Right,
+            cost: 0,
+        }];
+        assert!(closed(9, 9, &goal, &ring(false)));
+        assert!(!closed(9, 9, &goal, &ring(true)));
+    }
+
+    #[test]
+    fn a_path_through_the_border_touches_the_window() {
+        // A wall at column 5 from row 1 down: the only way passes row 0,
+        // the border of the window.
+        let wall = |x: usize, y: usize, _: Dir| {
+            if x == 5 && y >= 1 {
+                Pass::Blocked
+            } else {
+                Pass::Free
+            }
+        };
+        let end = |x, dir| Endpoint {
+            x,
+            y: 2,
+            dir,
+            cost: 0,
+        };
+        let ends = ([end(1, Dir::Right)], [end(8, Dir::Right)]);
+        let (path, touched) = route_in(10, 5, (&ends.0, &ends.1), &wall, true);
+        assert!(path.is_some_and(|p| p.iter().any(|&(_, y)| y == 0)));
+        assert!(touched);
+        // Without the wall, the search stays inside.
+        let (path, touched) = route_in(10, 5, (&ends.0, &ends.1), &free_grid, true);
+        assert!(path.is_some());
+        assert!(!touched);
+    }
+
     #[test]
     fn straight_route_preferred() {
         let starts = [Endpoint {

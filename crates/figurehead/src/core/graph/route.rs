@@ -1594,6 +1594,31 @@ mod tests {
         assert!(shared.is_empty(), "the routes cross at {shared:?}");
     }
 
+    /// The only path goes around a wide box, far beyond the first window
+    /// (`FIRST_MARGIN`): the window doubles until it holds the path.
+    #[test]
+    fn a_path_beyond_the_first_window_is_found() {
+        let g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, None), node(5, 3, None), node(61, 3, None)],
+            vec![],
+            edges(&[(0, 1)]),
+        );
+        // Node 2 is a wall between nodes 0 and 1: the path goes around one
+        // of its ends, about 28 cells away from the ports.
+        let nodes = vec![
+            Rect::new(28, 0, 5, 3),
+            Rect::new(28, 8, 5, 3),
+            Rect::new(0, 4, 61, 3),
+        ];
+        let (out, _) = super::super::layout_placed(&g, nodes, vec![], Size::new(61, 11));
+        assert_eq!(out.violations, []);
+        let route = out.edges[0].as_ref().expect("a route");
+        let wall = out.nodes[2];
+        let around = |&(x, _): &(usize, usize)| x < wall.x || x >= wall.right();
+        assert!(route.cells.iter().any(around), "{:?}", route.cells);
+    }
+
     fn edges(pairs: &[(usize, usize)]) -> Vec<Edge> {
         pairs.iter().map(|&(a, b)| edge(n(a), n(b))).collect()
     }
