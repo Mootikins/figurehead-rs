@@ -2,7 +2,7 @@
 //! footnotes, and the reason for each label without room. Each plugin
 //! with edge labels uses it, so the footnote rules are in one place.
 
-use super::{EdgeId, EdgeLabels, Item, Layout, Place, Rule, Size};
+use super::{EdgeId, EdgeLabels, Item, Layout, Place, Rule, Size, Violation};
 use crate::core::text_cells;
 
 /// The label texts of a layout, ready to draw
@@ -112,6 +112,17 @@ pub(crate) fn with_footnotes(mut drawing: String, footnotes: &[String]) -> Strin
     drawing
 }
 
+/// The violations that `problems` reports: a label violation has its
+/// fallback, and a line that leaves its group has its path violation.
+fn reported(v: &Violation) -> bool {
+    v.rule != Rule::Label && v.rule != Rule::LeavesGroup
+}
+
+/// The number of failures that `problems` reports for `layout`
+pub(super) fn problem_count(layout: &Layout) -> usize {
+    layout.fallbacks.len() + layout.violations.iter().filter(|v| reported(v)).count()
+}
+
 /// The layout failures as `(part, reason)` pairs, with the default English
 /// text: each label without room, then each other broken rule. `name`
 /// gives the name of an edge, a node or a group, for example `A to B`.
@@ -138,24 +149,19 @@ pub(crate) fn problems(
             .iter()
             .any(|v| v.rule == Rule::LeavesGroup && v.item == item)
     };
-    let others = layout
-        .violations
-        .iter()
-        .filter(|v| v.rule != Rule::Label && v.rule != Rule::LeavesGroup)
-        .map(|v| {
-            let reason = match v.rule {
-                Rule::Path if leaves(v.item) => {
-                    "the relationship has no free route inside its group, so its line leaves the group"
-                        .to_string()
-                }
-                Rule::Path => {
-                    "the relationship has no free route, so its line can cross other parts"
-                        .to_string()
-                }
-                rule => format!("the layout breaks the rule {rule:?}"),
-            };
-            (name(v.item), reason)
-        });
+    let others = layout.violations.iter().filter(|v| reported(v)).map(|v| {
+        let reason = match v.rule {
+            Rule::Path if leaves(v.item) => {
+                "the relationship has no free route inside its group, so its line leaves the group"
+                    .to_string()
+            }
+            Rule::Path => {
+                "the relationship has no free route, so its line can cross other parts".to_string()
+            }
+            rule => format!("the layout breaks the rule {rule:?}"),
+        };
+        (name(v.item), reason)
+    });
     labels.chain(others).collect()
 }
 
@@ -216,5 +222,43 @@ mod tests {
             with_footnotes("x".to_string(), &placed.footnotes),
             "x\n[1] owns"
         );
+    }
+
+    /// A trim attempt is rejected if it gives more problems (plan item B14,
+    /// review b4): the count of the trim test is the count of `problems`,
+    /// so a label that becomes a footnote counts.
+    #[test]
+    fn the_trim_test_counts_each_problem() {
+        let route = Route {
+            cells: vec![(0, 0), (0, 1), (0, 2)],
+            labels: EdgeLabels {
+                start: None,
+                middle: Some(Rect::new(1, 1, 3, 1)),
+                end: None,
+            },
+            reversed: false,
+            fallback: false,
+            toward: (Side::Top, Side::Bottom),
+        };
+        let layout = Layout {
+            size: Size::new(4, 3),
+            nodes: Vec::new(),
+            groups: Vec::new(),
+            edges: vec![Some(route)],
+            violations: Vec::new(),
+            fallbacks: vec![Fallback {
+                edge: EdgeId(0),
+                place: Place::Middle,
+                note: Some(1),
+            }],
+        };
+        let texts = [EdgeLabels {
+            start: None,
+            middle: Some("owns".to_string()),
+            end: None,
+        }];
+        let placed = label_texts(&layout, &texts, 1);
+        let named = problems(&layout, &placed, |_| String::new());
+        assert_eq!(super::super::counts(&layout).0, named.len());
     }
 }

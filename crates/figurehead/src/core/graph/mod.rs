@@ -825,9 +825,13 @@ fn trim_pads(graph: &Graph, mut best: Best, notes_before: usize) -> Best {
     best
 }
 
-/// The violations and the crossings of the final layout of `best`
+/// The problems and the crossings of the final layout of `best`
 fn final_counts(best: &Best, edges: &[Edge], notes_before: usize) -> (usize, usize) {
-    let out = best.clone().finish(edges, notes_before);
+    counts(&best.clone().finish(edges, notes_before))
+}
+
+/// The problems and the crossings of a final layout
+fn counts(out: &Layout) -> (usize, usize) {
     let mut cells: Vec<((usize, usize), Option<Axis>)> = out
         .edges
         .iter()
@@ -842,7 +846,7 @@ fn final_counts(best: &Best, edges: &[Edge], notes_before: usize) -> (usize, usi
                 && same.iter().any(|c| c.1 == Some(Axis::Down))
         })
         .count();
-    (out.violations.len(), crossings)
+    (texts::problem_count(out), crossings)
 }
 
 /// The number of lines (rows or columns) next to the border of group `g`
