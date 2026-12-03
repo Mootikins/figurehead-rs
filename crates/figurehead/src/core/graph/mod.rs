@@ -25,6 +25,7 @@ pub(crate) mod router;
 mod testing;
 mod texts;
 mod tree;
+mod widen;
 
 pub(crate) use check::{check, Rule};
 pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
@@ -32,6 +33,7 @@ pub(crate) use labels::{place_labels, Place, Unplaced};
 pub(crate) use place::{place, place_with, Placement, Ranks};
 pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};
 pub(crate) use texts::{label_texts, problems, with_footnotes, LabelProblem, LabelTexts};
+pub(crate) use widen::layout_widened;
 
 use std::collections::BTreeMap;
 
