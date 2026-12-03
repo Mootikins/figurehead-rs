@@ -1,11 +1,11 @@
-                                      System Context diagram for Internet Banking System
+                              System Context diagram for Internet Banking System
 
-┌─────────────────────────┐                        ┌──────────────────────────┐                        ┌─────────────────────┐
-│ Banking Customer A      │                        │ Internet Banking         │                        │ E-mail System       │
-│ <<person>>              ├───────────Uses────────▶│ System                   ├───────────────────────▶│ <<external system>> │
-│                         │                        │ <<system>>               │   Sends e-mails [SMTP] │                     │
-│ A customer of the bank. │                        │                          │                        │ The internal e-mail │
-└─────────────────────────┘                        │ Allows customers to view │                        │ system.             │
-                                                   │ information about their  │                        └─────────────────────┘
-                                                   │ bank accounts.           │
-                                                   └──────────────────────────┘
+┌─────────────────────────┐        ┌──────────────────────────┐                        ┌─────────────────────┐
+│ Banking Customer A      │        │ Internet Banking         │                        │ E-mail System       │
+│ <<person>>              ├───────▶│ System                   ├───────────────────────▶│ <<external system>> │
+│                         │   Uses │ <<system>>               │   Sends e-mails [SMTP] │                     │
+│ A customer of the bank. │        │                          │                        │ The internal e-mail │
+└─────────────────────────┘        │ Allows customers to view │                        │ system.             │
+                                   │ information about their  │                        └─────────────────────┘
+                                   │ bank accounts.           │
+                                   └──────────────────────────┘
