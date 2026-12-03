@@ -1111,3 +1111,49 @@ fn a_node_grows_for_its_self_loops() {
         .collect();
     assert!(failures.is_empty(), "{failures:?}\n{output}");
 }
+
+/// Review b4, B12 fixes round 4: b12-foot.mmd (two groups, each with six
+/// labelled self loops) has no full empty row or column inside a group
+/// beyond the normal padding (one cell inside the border, one row below
+/// the title row), but for one line that a label needs.
+#[test]
+fn a_group_keeps_no_unused_pad() {
+    let mut input = String::from("flowchart LR\n");
+    for g in ["G1", "G2"] {
+        input.push_str(&format!("  subgraph {g}\n    direction TB\n"));
+        for k in 0..6 {
+            input.push_str(&format!("    {g}a -->|label number {k} of {g}| {g}a\n"));
+        }
+        input.push_str("  end\n");
+    }
+    input.push_str("  G1a --> G2a\n");
+    let output = render(&parse(&input));
+    let grid: Vec<Vec<char>> = output.lines().map(|l| l.chars().collect()).collect();
+    let at = |x: usize, y: usize| grid.get(y).and_then(|r| r.get(x)).copied().unwrap_or(' ');
+    // Each group: from its top left corner to its bottom right corner
+    for (y0, row) in grid.iter().enumerate() {
+        for (x0, &c) in row.iter().enumerate() {
+            if c != '╔' {
+                continue;
+            }
+            let x1 = (x0 + 1..row.len())
+                .find(|&x| row[x] == '╗')
+                .expect("a corner");
+            let y1 = (y0 + 1..grid.len())
+                .find(|&y| at(x0, y) == '╚')
+                .expect("a corner");
+            let empty_row = |y: usize| (x0 + 1..x1).all(|x| at(x, y) == ' ');
+            let empty_col = |x: usize| (y0 + 1..y1).all(|y| at(x, y) == ' ');
+            // One padding row below the title row and above the bottom
+            // border, one padding column inside each side
+            let rows = (y0 + 2..y1 - 1).filter(|&y| empty_row(y)).count();
+            let cols = (x0 + 2..x1 - 1).filter(|&x| empty_col(x)).count();
+            // One line can stay: a trim that gives a label less room (a
+            // new failure) is not taken.
+            assert!(
+                rows + cols <= 1,
+                "{rows} empty rows, {cols} empty columns:\n{output}"
+            );
+        }
+    }
+}

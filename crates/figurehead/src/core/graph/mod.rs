@@ -516,6 +516,13 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
     // The layout may grow to at most 4 times its first width plus height.
     let cap = 4 * (boxes.size.w + boxes.size.h);
     let mut best = Best::of(&boxes, &routed, &labels, &unplaced);
+    best.round = Some(Round {
+        grow: grow.clone(),
+        room: room.clone(),
+        pad: pad.clone(),
+        margin,
+        ranks: ranks.clone(),
+    });
     let mut calm = 0;
     let mut before: (Vec<Stuck>, Vec<Unplaced>) = (Vec::new(), Vec::new());
     let mut older: (Vec<Stuck>, Vec<Unplaced>) = (Vec::new(), Vec::new());
@@ -599,35 +606,13 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
         for u in &unplaced {
             again[u.edge] = true;
         }
-        // So do the edges that cross a gap that changed, and all edges if
-        // a node got room (the boxes move across the ranks). The failed
-        // edges go first, and the others go around them.
-        let changed = retry::changed_gaps(&ranks, &placed.ranks);
-        // Room beside a node moves the boxes across the ranks. A kept route
-        // moves with its two ends if they move by the same amount; the
-        // route stage tests that it is still legal (`fits`).
-        let across = |r: &Rect| if ranks.across { r.y } else { r.x } as i64;
-        let shift_of = |end: End| -> i64 {
-            let (old, new) = match end {
-                End::Node(v) => (boxes.nodes[v.0], placed.nodes[v.0]),
-                End::Group(g) => (boxes.groups[g.0].rect, placed.groups[g.0].rect),
-            };
-            across(&new) - (across(&old) - old_margin as i64)
-        };
-        let kept: Vec<Option<Route>> = routed
-            .routes
-            .iter()
-            .enumerate()
-            .map(|(e, r)| {
-                let stays = !again[e] && !retry::crosses_change(&ranks, &edges[e], &changed);
-                let r = r.as_ref().filter(|_| stays)?;
-                let shift = shift_of(edges[e].from);
-                if shift != shift_of(edges[e].to) {
-                    return None;
-                }
-                retry::moved(r, &ranks, &placed.ranks, (old_margin, margin), shift)
-            })
-            .collect();
+        let kept = keep(
+            edges,
+            &routed.routes,
+            &again,
+            (&boxes, &ranks, old_margin),
+            (&placed, margin),
+        );
         let first: Vec<usize> = routed.stuck.iter().map(|s| s.edge.0).collect();
         ranks = placed.ranks.clone();
         boxes = Boxes::new(graph, placed).grown(margin);
@@ -642,6 +627,13 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
         // Stop when the failures do not fall in two rounds.
         if failures(&routed, &unplaced) < best.failures {
             best = Best::of(&boxes, &routed, &labels, &unplaced);
+            best.round = Some(Round {
+                grow: grow.clone(),
+                room: room.clone(),
+                pad: pad.clone(),
+                margin,
+                ranks: ranks.clone(),
+            });
             calm = 0;
         } else {
             calm += 1;
@@ -650,7 +642,216 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
             }
         }
     }
+    let best = trim_pads(graph, best, notes_before);
     best.layout(edges, notes_before)
+}
+
+/// The most attempts to take back the room beside the nodes (see
+/// `trim_pads`)
+const TRIM_TRIES: usize = 16;
+
+/// The growth of one round of the retry
+#[derive(Clone)]
+struct Round {
+    grow: Vec<usize>,
+    room: Vec<usize>,
+    pad: Vec<Sides<usize>>,
+    margin: usize,
+    ranks: Ranks,
+}
+
+/// The routes of the round before that stay in the next placement: each
+/// route that is not `again`, that crosses no gap that changed, and whose
+/// two ends move by the same amount across the ranks, moved with its ranks
+/// (`retry::moved`). The route stage tests that a kept route is still
+/// legal (`fits`, `agrees`).
+fn keep(
+    edges: &[Edge],
+    routes: &[Option<Route>],
+    again: &[bool],
+    (boxes, ranks, old_margin): (&Boxes, &Ranks, usize),
+    (placed, margin): (&Placement, usize),
+) -> Vec<Option<Route>> {
+    let changed = retry::changed_gaps(ranks, &placed.ranks);
+    let across = |r: &Rect| if ranks.across { r.y } else { r.x } as i64;
+    let shift_of = |end: End| -> i64 {
+        let (old, new) = match end {
+            End::Node(v) => (boxes.nodes[v.0], placed.nodes[v.0]),
+            End::Group(g) => (boxes.groups[g.0].rect, placed.groups[g.0].rect),
+        };
+        across(&new) - (across(&old) - old_margin as i64)
+    };
+    routes
+        .iter()
+        .enumerate()
+        .map(|(e, r)| {
+            let stays = !again[e] && !retry::crosses_change(ranks, &edges[e], &changed);
+            let r = r.as_ref().filter(|r| stays && !r.fallback)?;
+            let shift = shift_of(edges[e].from);
+            if shift != shift_of(edges[e].to) {
+                return None;
+            }
+            retry::moved(r, ranks, &placed.ranks, (old_margin, margin), shift)
+        })
+        .collect()
+}
+
+/// Remove the pad cells that no route, label, box or group uses (plan
+/// review b4): a pad grows in the retry, and a later round can make it
+/// too large. For each side of each group with a pad, the empty cells
+/// between the border (with its normal padding) and the nearest content
+/// go away; the routes move with their ends (`keep`). A trim that gives
+/// more failures is not taken.
+fn trim_pads(graph: &Graph, mut best: Best, notes_before: usize) -> Best {
+    let Some(mut round) = best.round.clone() else {
+        return best;
+    };
+    let edges = &graph.edges;
+    let padding = graph.spacing.padding;
+    // Place, route and label with the growth of `next`; take it if it
+    // gives no more failures
+    let attempt = |best: &mut Best, round: &mut Round, next: Round| {
+        let placed = place_with(graph, &next.grow, &next.room, &next.pad);
+        let kept = keep(
+            edges,
+            &best.routes,
+            &vec![false; edges.len()],
+            (&best.boxes, &round.ranks, round.margin),
+            (&placed, next.margin),
+        );
+        let ranks = placed.ranks.clone();
+        let boxes = Boxes::new(graph, placed).grown(next.margin);
+        let routed = route_with(&boxes, edges, kept, &[]);
+        let (labels, unplaced) = place_labels(
+            edges,
+            &routed.routes,
+            &routed.occupied,
+            &boxes,
+            notes_before,
+        );
+        if failures(&routed, &unplaced) <= best.failures {
+            *best = Best::of(&boxes, &routed, &labels, &unplaced);
+            *round = Round { ranks, ..next };
+            best.round = Some(round.clone());
+        }
+    };
+    // The room first: then the pads can lose the cells that the room
+    // left empty.
+    // The room beside a node grows in the retry too: without it, or with
+    // half of it, if that gives no more failures
+    // Each attempt places and routes the graph again: at most TRIM_TRIES.
+    let mut tries = 0;
+    for v in 0..round.room.len() {
+        for less in [round.room[v], round.room[v] / 2] {
+            if less == 0 || round.room[v] == 0 || tries == TRIM_TRIES {
+                continue;
+            }
+            tries += 1;
+            let before = round.room[v];
+            let mut next = round.clone();
+            next.room[v] -= less;
+            attempt(&mut best, &mut round, next);
+            if round.room[v] < before {
+                break;
+            }
+        }
+    }
+    // A trim moves the content, so a side can lose more cells in a second
+    // pass; a pass that takes nothing ends the trim.
+    for _ in 0..4 {
+        let pads = round.pad.clone();
+        for g in 0..round.pad.len() {
+            for side in Side::ALL {
+                let have = *round.pad[g].get(side);
+                if have == 0 {
+                    continue;
+                }
+                let title = graph.groups[g].title.h.saturating_sub(1);
+                let normal = padding + if side == Side::Top { title } else { 0 };
+                let unused = empty_band(&best, g, side).saturating_sub(normal).min(have);
+                if unused == 0 {
+                    continue;
+                }
+                let mut next = round.clone();
+                *next.pad[g].get_mut(side) -= unused;
+                attempt(&mut best, &mut round, next);
+            }
+        }
+        if round.pad == pads {
+            break;
+        }
+    }
+    best
+}
+
+/// The number of lines (rows or columns) next to the border of group `g`
+/// on `side`, from the border inward, that the layout can do without: no
+/// box, group or label is in the line, and each route cell in it goes
+/// straight across it (the route gets shorter by one cell)
+fn empty_band(best: &Best, g: usize, side: Side) -> usize {
+    let r = best.boxes.groups[g].rect;
+    let inner = Rect::new(
+        r.x + 1,
+        r.y + 1,
+        r.w.saturating_sub(2),
+        r.h.saturating_sub(2),
+    );
+    let inside_g =
+        |c: &Rect| c.x > r.x && c.y > r.y && c.right() < r.right() && c.bottom() < r.bottom();
+    let solid: Vec<Rect> = best
+        .boxes
+        .nodes
+        .iter()
+        .copied()
+        .chain(
+            best.boxes
+                .groups
+                .iter()
+                .enumerate()
+                .filter(|&(h, b)| h != g && inside_g(&b.rect))
+                .map(|(_, b)| b.rect),
+        )
+        .chain(
+            best.labels
+                .iter()
+                .flat_map(|l| l.places().into_iter().flatten().copied()),
+        )
+        .collect();
+    // The route cells with the axis of a straight step through them
+    let cells: Vec<((usize, usize), Option<Axis>)> = best
+        .routes
+        .iter()
+        .flatten()
+        .flat_map(|route| {
+            (0..route.cells.len()).map(move |k| (route.cells[k], straight_at(&route.cells, k)))
+        })
+        .collect();
+    let (rows, along) = match side {
+        Side::Top | Side::Bottom => (true, Axis::Down),
+        Side::Left | Side::Right => (false, Axis::Across),
+    };
+    let free = |(x, y): (usize, usize)| {
+        !solid.iter().any(|b| b.contains_point(x, y))
+            && cells.iter().all(|&(c, a)| c != (x, y) || a == Some(along))
+    };
+    let count = if rows { inner.h } else { inner.w };
+    (0..count)
+        .take_while(|&d| {
+            let line: Vec<(usize, usize)> = match side {
+                Side::Top => (inner.x..inner.right()).map(|x| (x, inner.y + d)).collect(),
+                Side::Bottom => (inner.x..inner.right())
+                    .map(|x| (x, inner.bottom() - 1 - d))
+                    .collect(),
+                Side::Left => (inner.y..inner.bottom())
+                    .map(|y| (inner.x + d, y))
+                    .collect(),
+                Side::Right => (inner.y..inner.bottom())
+                    .map(|y| (inner.right() - 1 - d, y))
+                    .collect(),
+            };
+            line.into_iter().all(free)
+        })
+        .count()
 }
 
 /// The search states that the route searches of one layout may visit
@@ -730,6 +931,9 @@ pub(crate) fn layout_placed(
 /// The round of the retry with the fewest failures
 struct Best {
     failures: usize,
+    /// The growth of this round (see `trim_pads`); `None` for a layout
+    /// without a retry
+    round: Option<Round>,
     boxes: Boxes,
     routes: Vec<Option<Route>>,
     violations: Vec<Violation>,
@@ -746,6 +950,7 @@ impl Best {
     ) -> Self {
         Self {
             failures: failures(routed, unplaced),
+            round: None,
             boxes: boxes.clone(),
             routes: routed.routes.clone(),
             violations: routed.violations.clone(),
