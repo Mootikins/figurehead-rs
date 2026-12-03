@@ -64,8 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each label, and a composite state with its own `direction` gets its own
   layout. A note stands beside its state with a dotted connector. A deep
   nest of composite states renders without a deep stack (2000 levels in
-  0.5 s). Concurrent regions stand in one rank but have no divider yet, and
-  a floating note stands in the diagram (item B15).
+  0.5 s). Concurrent regions stand side by side with a dashed divider
+  between them, and a floating note stands below the diagram.
 
 - Flowchart: a subgraph with a `direction` of its own gets its own layout
   in that direction, as in Mermaid. If a link joins a node in the subgraph

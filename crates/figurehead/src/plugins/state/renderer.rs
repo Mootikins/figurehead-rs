@@ -85,6 +85,17 @@ impl StateRenderer {
         }
     }
 
+    /// Draw the floating notes from row `y` down
+    fn draw_floating(&self, canvas: &mut AsciiCanvas, notes: &[Vec<String>], mut y: usize) {
+        for lines in notes {
+            y += 1;
+            let width = lines.iter().map(|l| text_cells(l)).max().unwrap_or(0) + 4;
+            let r = Rect::new(0, y, width, lines.len() + 2);
+            self.draw_shape(canvas, r, &Shape::Note(lines.clone()));
+            y = r.bottom();
+        }
+    }
+
     /// The glyphs of a line
     fn glyphs(&self, line: Line) -> EdgeGlyphs {
         match line {
@@ -121,10 +132,20 @@ impl StateRenderer {
         .entered();
         let placed = layout(database);
         diagnostics.layout(placed.problems.iter().cloned());
+        // The floating notes stand below the diagram, one below the other,
+        // with an empty row before each.
+        let notes_height: usize = placed.floating.iter().map(|n| n.len() + 3).sum();
         let body = match &placed.layout {
-            None => String::new(),
+            None if placed.floating.is_empty() => String::new(),
+            None => {
+                let mut canvas = AsciiCanvas::new(1, notes_height);
+                self.draw_floating(&mut canvas, &placed.floating, 0);
+                canvas.to_string()
+            }
             Some(out) => {
-                let mut canvas = AsciiCanvas::new(out.size.w.max(1), out.size.h.max(1));
+                let mut canvas =
+                    AsciiCanvas::new(out.size.w.max(1), out.size.h.max(1) + notes_height);
+                self.draw_floating(&mut canvas, &placed.floating, out.size.h);
                 let chars = self.box_chars();
                 // Outer frames first, so that nested frames draw on top
                 let mut order: Vec<usize> = (0..out.groups.len()).collect();
@@ -574,7 +595,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "plan item B15: a floating note below the diagram"]
     fn test_render_floating_note_at_bottom() {
         use crate::plugins::state::{NotePosition, StateNote};
         let mut db = StateDatabase::new();

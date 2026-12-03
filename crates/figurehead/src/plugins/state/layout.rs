@@ -67,6 +67,9 @@ pub(crate) struct StateLayout {
     pub texts: Vec<(String, usize, usize)>,
     pub footnotes: Vec<String>,
     pub problems: Vec<(String, String)>,
+    /// The lines of each floating note (a note without a state): it
+    /// stands below the diagram
+    pub floating: Vec<Vec<String>>,
 }
 
 /// The direction of a `direction` statement; `None` for no statement
@@ -106,6 +109,7 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
     let mut lines: Vec<Line> = Vec::new();
     let mut labels: Vec<Option<String>> = Vec::new();
     let mut directions: Vec<Direction> = Vec::new();
+    let mut floating: Vec<Vec<String>> = Vec::new();
     let mut work = vec![Work {
         db: db.root(),
         group: None,
@@ -229,6 +233,10 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
             let width = rows.iter().map(|l| text_cells(l)).max().unwrap_or(0) + 4;
             let size = Size::new(width, rows.len() + 2);
             let target = note.target.as_deref().and_then(|id| ends.get(id)).copied();
+            let Some(target) = target else {
+                floating.push(rows);
+                continue;
+            };
             let side = match note.position {
                 NotePosition::LeftOf => Side::Left,
                 _ => Side::Right,
@@ -238,29 +246,30 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
                 size,
                 group,
                 ports: Sides::inside_corners(size),
-                beside: target.map(|t| (t, side)),
+                beside: Some((target, side)),
             });
             shapes.push(Shape::Note(rows));
             names.push("note".to_string());
             directions.push(direction);
-            if let Some(target) = target {
-                edges.push(Edge {
-                    from: End::Node(v),
-                    to: target,
-                    labels: EdgeLabels::default(),
-                    style: StyleClass(1),
-                    marks: Marks::default(),
-                    visible: true,
-                    alone: false,
-                });
-                lines.push(Line::Note);
-                labels.push(None);
-            }
+            edges.push(Edge {
+                from: End::Node(v),
+                to: target,
+                labels: EdgeLabels::default(),
+                style: StyleClass(1),
+                marks: Marks::default(),
+                visible: true,
+                alone: false,
+            });
+            lines.push(Line::Note);
+            labels.push(None);
         }
         work.extend(inner.into_iter().rev());
     }
     if nodes.is_empty() && groups.is_empty() {
-        return StateLayout::default();
+        return StateLayout {
+            floating,
+            ..StateLayout::default()
+        };
     }
     // A state with a self loop or a note has ports on each side: the loop
     // goes around it, and the connector of a note meets it at the side of
@@ -365,5 +374,6 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
             .collect(),
         footnotes: placed.footnotes,
         problems,
+        floating,
     }
 }

@@ -93,7 +93,6 @@ fn long_note_text_wraps_inside_the_box() {
 }
 
 #[test]
-#[ignore = "plan item B15: a floating note below the diagram"]
 fn floating_note_rendered_below_diagram() {
     let output = render("stateDiagram-v2\n    A --> B\n    note \"a floating note\" as N1\n");
     let lines: Vec<&str> = output.lines().collect();

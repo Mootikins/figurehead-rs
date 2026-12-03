@@ -25,8 +25,10 @@
 //! it different columns: the route stage then searches the gap between the
 //! ranks for the step from one column to the other.
 //!
-//! The stage treats `Own` and `Row` groups as `Shared` groups. Items B12
-//! and B15 of the plan add their own layout.
+//! The stage places an `Own` group as a `Shared` group: `own` lays out
+//! its members before, and its box is one node here. A `Row` group places
+//! its child groups side by side, as a `Shared` group does, and gets a
+//! divider column between two of them.
 
 use tracing::{debug, span, Level};
 
