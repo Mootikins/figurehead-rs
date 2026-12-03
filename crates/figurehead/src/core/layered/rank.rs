@@ -28,10 +28,10 @@ struct Arc {
     minlen: i64,
 }
 
-/// The most exchanges for each edge. The ranks stay valid after each
-/// exchange, so a stop gives valid but longer edges.
-// shortcut: a fixed limit; measure a slow input before a better rule.
-const EXCHANGES_PER_EDGE: usize = 4;
+/// The most work for the exchanges: each exchange walks the nodes and
+/// the arcs about 4 times. The tree stays feasible after each exchange, so a
+/// stop gives valid ranks, with longer edges.
+const WORK: usize = 50_000_000;
 
 pub(crate) fn rank(dag: Dag) -> Ranked {
     let n = dag.width.len();
@@ -140,7 +140,8 @@ impl Simplex {
         self.feasible_tree();
         self.number();
         self.cut_values();
-        for _ in 0..EXCHANGES_PER_EDGE * self.arcs.len() {
+        let cost = 4 * (self.rank.len() + self.arcs.len());
+        for _ in 0..WORK / cost.max(1) {
             let Some(leave) = (0..self.arcs.len()).find(|&k| self.tree[k] && self.cut[k] < 0)
             else {
                 return;
@@ -154,7 +155,7 @@ impl Simplex {
         }
         tracing::debug!(
             arcs = self.arcs.len(),
-            "network simplex stopped at its exchange limit"
+            "network simplex stopped at its work limit"
         );
     }
 
@@ -384,5 +385,34 @@ mod tests {
         let mut dag = acyclic(&graph(3, &[(0, 1), (1, 2)]));
         dag.edges[1].minlen = 3;
         assert_eq!(rank(dag).rank, [0, 1, 4]);
+    }
+
+    /// Plan risk: network simplex on a large graph must take less than
+    /// 1 s. Run it in a release build.
+    #[test]
+    #[ignore = "a measurement: run it with --release"]
+    fn a_large_random_dag_ranks_fast() {
+        let (n, m) = (4000, 8000);
+        let mut seed: u64 = 1;
+        let mut next = |limit: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % limit
+        };
+        let edges: Vec<(usize, usize)> = (0..m)
+            .map(|_| {
+                let a = next(n - 1);
+                (a, a + 1 + next(n - 1 - a))
+            })
+            .collect();
+        let dag = acyclic(&graph(n, &edges));
+        let start = std::time::Instant::now();
+        let ranked = rank(dag);
+        let time = start.elapsed();
+        for e in &ranked.dag.edges {
+            assert!(ranked.rank[e.to] >= ranked.rank[e.from] + e.minlen);
+        }
+        assert!(time.as_secs_f64() < 0.5, "{time:?}");
     }
 }

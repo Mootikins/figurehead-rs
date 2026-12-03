@@ -183,8 +183,8 @@ mod tests {
         assert_eq!(pair_crossings(&[1], &[1], &pos, &mut s), 0);
     }
 
-    /// Two units with the same barycenter: only the transpose pass sees
-    /// that the swap removes the crossing of their other edges.
+    /// The transpose pass alone, with no sweep, swaps two neighbours
+    /// whose edges cross.
     #[test]
     fn transpose_swaps_neighbours_that_cross() {
         let l = normalize(rank(acyclic(&graph(4, &[(0, 2), (1, 3)]))));

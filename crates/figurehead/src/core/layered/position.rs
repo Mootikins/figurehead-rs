@@ -262,7 +262,8 @@ mod tests {
     fn two_children_center_their_parent() {
         let p = positioned(3, &[(0, 1), (0, 2)]);
         assert_eq!(p.x[2] - p.x[1], 7);
-        assert!(p.x[1] < p.x[0] && p.x[0] < p.x[2]);
+        // The midpoint is 3.5 columns from each child: either cell is the middle.
+        assert!((2 * p.x[0]).abs_diff(p.x[1] + p.x[2]) <= 1, "{:?}", p.x);
     }
 
     #[test]
