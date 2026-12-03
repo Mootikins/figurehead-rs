@@ -2786,14 +2786,25 @@ mod tests {
     /// note between other boxes with no gap, or a node in a pocket of
     /// boxes.
     fn reachable(out: &Layout, from: End, to: End) -> bool {
+        // The flood runs in the layout with MARGIN free rings around it:
+        // the route stage has that room, and the trim takes it away when
+        // no route uses it. A cell is free if no box and no group title
+        // holds it.
+        let m = MARGIN;
+        let shift = |r: Rect| Rect::new(r.x + m, r.y + m, r.w, r.h);
         let rect = |end: End| match end {
-            End::Node(v) => out.nodes[v.0],
-            End::Group(g) => out.groups[g.0].rect,
+            End::Node(v) => shift(out.nodes[v.0]),
+            End::Group(g) => shift(out.groups[g.0].rect),
         };
-        let (w, h) = (out.size.w, out.size.h);
-        let free = |x: usize, y: usize| {
-            x < w && y < h && !out.nodes.iter().any(|n| n.contains_point(x, y))
-        };
+        let (w, h) = (out.size.w + 2 * m, out.size.h + 2 * m);
+        let blocks: Vec<Rect> = out
+            .nodes
+            .iter()
+            .chain(out.groups.iter().map(|b| &b.title))
+            .map(|&r| shift(r))
+            .collect();
+        let free =
+            |x: usize, y: usize| x < w && y < h && !blocks.iter().any(|b| b.contains_point(x, y));
         let ring = |r: Rect| {
             let mut cells = Vec::new();
             for x in r.x..r.right() {
@@ -2828,6 +2839,42 @@ mod tests {
             stack.extend(next.into_iter().filter(|&(x, y)| free(x, y)));
         }
         false
+    }
+
+    /// Review b4, B12 fixes round 3, item I2: a box in the outer row of
+    /// a trimmed layout can reach the outside through the margin around
+    /// the layout. N (top row) has notes on its left, its right and below
+    /// it, with no gaps: its only free side is the top, outside the
+    /// trimmed layout. X stands below.
+    #[test]
+    fn reachable_sees_the_margin_around_the_layout() {
+        let g = graph(
+            Direction::TopDown,
+            vec![
+                node(5, 3, None),
+                node(5, 3, None),
+                note(3, 3, None, n(0), Side::Left),
+                note(3, 3, None, n(0), Side::Right),
+                note(5, 3, None, n(0), Side::Bottom),
+            ],
+            vec![],
+            edges(&[(0, 1)]),
+        );
+        let out = Layout {
+            size: Size::new(11, 9),
+            nodes: vec![
+                Rect::new(3, 0, 5, 3),
+                Rect::new(3, 6, 5, 3),
+                Rect::new(0, 0, 3, 3),
+                Rect::new(8, 0, 3, 3),
+                Rect::new(3, 3, 5, 3),
+            ],
+            groups: Vec::new(),
+            edges: vec![None; g.edges.len()],
+            violations: Vec::new(),
+            fallbacks: Vec::new(),
+        };
+        assert!(reachable(&out, n(0), n(1)));
     }
 
     proptest! {
