@@ -107,6 +107,18 @@ pub fn route(
     goals: &[Endpoint],
     passable: &dyn Fn(usize, usize, Dir) -> Pass,
 ) -> Option<Vec<(usize, usize)>> {
+    route_turning(width, height, (starts, goals), passable, false)
+}
+
+/// As [`route`]. If `early` is true, of two paths with the same steps and
+/// turns, the path that turns nearer to the starts wins (see below).
+pub fn route_turning(
+    width: usize,
+    height: usize,
+    (starts, goals): (&[Endpoint], &[Endpoint]),
+    passable: &dyn Fn(usize, usize, Dir) -> Pass,
+    early: bool,
+) -> Option<Vec<(usize, usize)>> {
     if width == 0 || height == 0 {
         return None;
     }
@@ -134,8 +146,9 @@ pub fn route(
         .collect();
     near.sort_unstable();
     near.dedup();
+    let bias = early;
     let early = |x: usize, y: usize, d: Dir| -> u32 {
-        if d.is_horizontal() != down {
+        if !bias || d.is_horizontal() != down {
             return 0;
         }
         let at = if down { y } else { x };

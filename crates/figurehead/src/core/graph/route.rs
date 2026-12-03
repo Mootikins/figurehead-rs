@@ -264,7 +264,7 @@ pub(crate) fn route_with(
     let mut done = vec![false; edges.len()];
     // The other edges go from the longest distance across the ranks to the
     // shortest. In a fan, the outer route then takes the outer port and the
-    // first turn (see `router::route`), and the inner routes turn below it,
+    // first turn (see `router::route_turning`), and the inner routes turn below it,
     // without a crossing.
     let across_x = matches!(boxes.direction, Direction::TopDown | Direction::BottomUp);
     let center = |end: End| {
@@ -1118,7 +1118,8 @@ impl Search<'_> {
                 })
                 .collect()
         };
-        let path = router::route(window.w, window.h, &local(starts), &local(goals), &passable)?;
+        let ends = (&local(starts)[..], &local(goals)[..]);
+        let path = router::route_turning(window.w, window.h, ends, &passable, true)?;
         Some(
             path.into_iter()
                 .map(|(x, y)| (x + window.x, y + window.y))
