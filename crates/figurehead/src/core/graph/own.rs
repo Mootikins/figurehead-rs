@@ -15,7 +15,7 @@ use std::cmp::Reverse;
 use super::tree::Tree;
 use super::{
     Direction, Edge, EdgeId, End, Fallback, Graph, Group, GroupBox, GroupFlow, GroupId, Item,
-    Layout, Node, NodeId, Rect, Route, Sides, Size,
+    Layout, Node, NodeId, Rect, Route, Sides, Size, Span,
 };
 
 /// The direction of each group that keeps its own layout after the border
@@ -231,20 +231,40 @@ pub(super) fn layout(graph: &Graph, flat: fn(&Graph, usize) -> Layout) -> Option
                 Err(g) => {
                     let inner = parts[g].as_ref().map(|p| &p.layout);
                     let size = inner.map_or(Size::default(), |l| l.size);
+                    let b = inner.and_then(|l| l.groups.first());
+                    let rect = b.map_or(Rect::new(0, 0, size.w, size.h), |b| b.rect);
                     // A line to the group meets its border on the sides that
                     // face the ranks (all sides for a self loop), but not on
                     // the title or the space before it.
-                    let mut ports = if looped[g] {
-                        Sides::off_corners(size)
+                    let inside = Size::new(rect.w, rect.h);
+                    let mut on = if looped[g] {
+                        Sides::off_corners(inside)
                     } else {
-                        Sides::rank_sides(size, direction)
+                        Sides::rank_sides(inside, direction)
                     };
-                    if let Some(b) = inner.and_then(|l| l.groups.first()) {
-                        if b.title.w > 0 && b.title.y == b.rect.y {
-                            ports.top.start = ports.top.start.max(b.title.right() + 1);
-                            ports.top.end = ports.top.end.max(ports.top.start);
-                        }
+                    if let Some(b) = b.filter(|b| b.title.w > 0 && b.title.y == b.rect.y) {
+                        on.top.start = on.top.start.max(b.title.right() + 1 - b.rect.x);
+                        on.top.end = on.top.end.max(on.top.start);
                     }
+                    // The box is the full part. A fallback route of the
+                    // part can stand outside the group; then a side of the
+                    // box is not the border, and it has no ports.
+                    let shift = |s: Span, by: usize, keep: bool| {
+                        if keep {
+                            Span {
+                                start: s.start + by,
+                                end: s.end + by,
+                            }
+                        } else {
+                            Span { start: 0, end: 0 }
+                        }
+                    };
+                    let ports = Sides {
+                        top: shift(on.top, rect.x, rect.y == 0),
+                        bottom: shift(on.bottom, rect.x, rect.bottom() == size.h),
+                        left: shift(on.left, rect.y, rect.x == 0),
+                        right: shift(on.right, rect.y, rect.right() == size.w),
+                    };
                     Node {
                         size,
                         group: group_in(tree.parent[g]),

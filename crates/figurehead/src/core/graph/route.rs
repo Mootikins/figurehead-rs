@@ -1147,8 +1147,10 @@ impl Search<'_> {
                 Fixed::CrossAcross | Fixed::CrossDown => Pass::Blocked,
             }
         };
-        let loose = |x: usize, y: usize, _: Dir| {
-            if nodes.contains(x, y) {
+        // The second search keeps the route in its group (R8) if it can;
+        // the third one only keeps it out of the boxes, which matters more.
+        let loose = |x: usize, y: usize, walled: bool| {
+            if nodes.contains(x, y) || (walled && beyond(self.wall, (x, y))) {
                 Pass::Blocked
             } else {
                 Pass::Free
@@ -1198,8 +1200,13 @@ impl Search<'_> {
                 strict(x + wx, y + wy, d)
             })
             .or_else(|| {
-                router::route(w, h, &local(&starts2), &local(&goals2), &|x, y, d| {
-                    loose(x + wx, y + wy, d)
+                router::route(w, h, &local(&starts2), &local(&goals2), &|x, y, _| {
+                    loose(x + wx, y + wy, true)
+                })
+            })
+            .or_else(|| {
+                router::route(w, h, &local(&starts2), &local(&goals2), &|x, y, _| {
+                    loose(x + wx, y + wy, false)
                 })
             });
             if let Some(cells) = found {

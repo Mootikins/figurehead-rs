@@ -131,19 +131,36 @@ pub(super) fn graphs_with(shape: Shape) -> BoxedStrategy<Graph> {
     // stay the same graphs for one seed.
     graphs
         .prop_flat_map(|g| {
-            let count = g.groups.len();
+            let (groups, edges) = (g.groups.len(), g.edges.len());
+            let index = any::<prop::sample::Index>;
             (
                 Just(g),
-                prop::collection::vec((0usize..6, 0usize..4), count),
+                prop::collection::vec((0usize..6, 0usize..4), groups),
+                // Some edges join two members of one group, so that a group
+                // with its own layout has edges of its own (the border rule
+                // makes such a group Shared for an edge that leaves it).
+                prop::collection::vec((any::<bool>(), index(), index(), index()), edges),
             )
         })
-        .prop_map(|(mut g, flows)| {
+        .prop_map(|(mut g, flows, inner)| {
             for (group, (kind, d)) in g.groups.iter_mut().zip(flows) {
                 group.flow = match kind {
                     0..=2 => GroupFlow::Shared,
                     3 | 4 => GroupFlow::Own(DIRECTIONS[d]),
                     _ => GroupFlow::Row,
                 };
+            }
+            if !g.groups.is_empty() {
+                for (k, (join, h, a, b)) in inner.into_iter().enumerate() {
+                    let h = GroupId(h.index(g.groups.len()));
+                    let members: Vec<usize> = (0..g.nodes.len())
+                        .filter(|&v| g.nodes[v].beside.is_none() && g.nodes[v].group == Some(h))
+                        .collect();
+                    if join && !members.is_empty() {
+                        g.edges[k].from = n(members[a.index(members.len())]);
+                        g.edges[k].to = n(members[b.index(members.len())]);
+                    }
+                }
             }
             g
         })
