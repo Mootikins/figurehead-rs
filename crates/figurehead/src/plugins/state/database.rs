@@ -654,28 +654,29 @@ impl StateDatabase {
         };
         // The paths to the scopes that declare the endpoints. While both
         // go into the same nested scope, the transition belongs there.
-        let from_path = self.endpoint_path(at, &from).unwrap_or_default();
-        let to_path = self.endpoint_path(at, &to).unwrap_or_default();
+        let from_path = self.endpoint_path(at, &from);
+        let to_path = self.endpoint_path(at, &to);
+        let (fp, tp) = (
+            from_path.clone().unwrap_or_default(),
+            to_path.clone().unwrap_or_default(),
+        );
         let mut k = 0;
-        while k < from_path.len() && k < to_path.len() && from_path[k] == to_path[k] {
-            at = from_path[k];
+        while k < fp.len() && k < tp.len() && fp[k] == tp[k] {
+            at = fp[k];
             k += 1;
         }
-        // Otherwise the transition renders at this level; an endpoint
-        // inside a composite attaches to its composite (not inside a
-        // region: a region has no state of its own here)
-        let attach = |path: &[usize], id: String| match path.get(k) {
-            Some(&child) => self.scopes[at]
-                .composites
-                .iter()
-                .find(|(_, c)| *c == child)
-                .map_or(id, |(name, _)| name.clone()),
-            None => id,
-        };
-        let from = attach(&from_path, from);
-        let to = attach(&to_path, to);
-        self.ensure_state_internal(at, &from)?;
-        self.ensure_state_internal(at, &to)?;
+        // Otherwise the transition is at this level, and an end inside a
+        // composite keeps its id: the line reaches the inner state (plan
+        // 2.1, decision D7). Only an end that no scope declares is a new
+        // state here.
+        // An end at this level (or a terminal of this level) is made here
+        // if it is new.
+        if from_path.is_none() || fp.len() == k {
+            self.ensure_state_internal(at, &from)?;
+        }
+        if to_path.is_none() || tp.len() == k {
+            self.ensure_state_internal(at, &to)?;
+        }
         self.scopes[at].transitions.push(EdgeData {
             from,
             to,

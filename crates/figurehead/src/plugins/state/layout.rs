@@ -110,6 +110,12 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
     let mut labels: Vec<Option<String>> = Vec::new();
     let mut directions: Vec<Direction> = Vec::new();
     let mut floating: Vec<Vec<String>> = Vec::new();
+    // The end of each state id over all levels (the first declaration in
+    // the order of the walk), and the transitions whose ends are known
+    // when all levels have their nodes
+    let mut named: HashMap<String, End> = HashMap::new();
+    type Pending = (Result<End, String>, Result<End, String>, Option<String>);
+    let mut pending: Vec<Pending> = Vec::new();
     let mut work = vec![Work {
         db: db.root(),
         group: None,
@@ -162,6 +168,7 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
                 });
                 titles.push((state.label.clone(), depth));
                 ends.insert(&state.id, End::Group(g));
+                named.entry(state.id.clone()).or_insert(End::Group(g));
                 inner.push(Work {
                     db: child,
                     group: Some(g),
@@ -182,6 +189,9 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
                 _ => (Shape::State(state.label.clone()), state_size(&state.label)),
             };
             ends.insert(&state.id, End::Node(NodeId(nodes.len())));
+            named
+                .entry(state.id.clone())
+                .or_insert(End::Node(NodeId(nodes.len())));
             nodes.push(Node {
                 size,
                 group,
@@ -199,33 +209,20 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
         // same label) draws one line.
         let mut seen: Vec<(&str, &str, Option<&str>)> = Vec::new();
         for t in db.transitions() {
-            let (Some(&from), Some(&to)) = (ends.get(t.from.as_str()), ends.get(t.to.as_str()))
-            else {
-                continue;
-            };
             let key = (t.from.as_str(), t.to.as_str(), t.label.as_deref());
             if seen.contains(&key) {
                 continue;
             }
             seen.push(key);
-            let label = t.label.clone().filter(|l| !l.is_empty());
-            edges.push(Edge {
-                from,
-                to,
-                labels: EdgeLabels {
-                    middle: label.as_deref().map(graph::padded_size),
-                    ..EdgeLabels::default()
-                },
-                style: StyleClass(0),
-                marks: Marks {
-                    start: None,
-                    end: Some(MarkKind(0)),
-                },
-                visible: true,
-                alone: false,
-            });
-            lines.push(Line::Transition);
-            labels.push(label);
+            // An end of this level now; an end inside a composite (the line
+            // reaches the inner state) when all levels have their nodes
+            let end = |id: &str| ends.get(id).copied().ok_or_else(|| id.to_string());
+            let label = t
+                .label
+                .as_deref()
+                .map(str::to_string)
+                .filter(|l| !l.is_empty());
+            pending.push((end(&t.from), end(&t.to), label));
         }
         for note in db.notes() {
             let text = note.text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -264,6 +261,29 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
             labels.push(None);
         }
         work.extend(inner.into_iter().rev());
+    }
+    for (from, to, label) in pending {
+        let find = |end: Result<End, String>| end.or_else(|id| named.get(&id).copied().ok_or(()));
+        let (Ok(from), Ok(to)) = (find(from), find(to)) else {
+            continue;
+        };
+        edges.push(Edge {
+            from,
+            to,
+            labels: EdgeLabels {
+                middle: label.as_deref().map(graph::padded_size),
+                ..EdgeLabels::default()
+            },
+            style: StyleClass(0),
+            marks: Marks {
+                start: None,
+                end: Some(MarkKind(0)),
+            },
+            visible: true,
+            alone: false,
+        });
+        lines.push(Line::Transition);
+        labels.push(label);
     }
     if nodes.is_empty() && groups.is_empty() {
         return StateLayout {
@@ -375,5 +395,57 @@ pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
         footnotes: placed.footnotes,
         problems,
         floating,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{Parser, Rect};
+    use crate::plugins::state::StateParser;
+
+    fn parsed(input: &str) -> StateDatabase {
+        let mut db = StateDatabase::new();
+        StateParser::new().parse(input, &mut db).unwrap();
+        db
+    }
+
+    /// The box of the state with this label
+    fn state_box(placed: &StateLayout, label: &str) -> Rect {
+        let out = placed.layout.as_ref().unwrap();
+        let v = placed
+            .shapes
+            .iter()
+            .position(|s| *s == Shape::State(label.to_string()))
+            .unwrap_or_else(|| panic!("no state {label}"));
+        out.nodes[v]
+    }
+
+    /// True if a route of the layout joins the boxes of `a` and `b`
+    fn joined(placed: &StateLayout, a: &str, b: &str) -> bool {
+        let (ra, rb) = (state_box(placed, a), state_box(placed, b));
+        let near = |r: Rect, (x, y): (usize, usize)| {
+            let (x, y) = (x as i64, y as i64);
+            let (l, t, rr, bb) = (r.x as i64, r.y as i64, r.right() as i64, r.bottom() as i64);
+            (x >= l - 1 && x <= rr && y >= t - 1 && y <= bb)
+                && !(x >= l && x < rr && y >= t && y < bb)
+        };
+        let out = placed.layout.as_ref().unwrap();
+        out.edges.iter().flatten().any(|route| {
+            let (first, last) = (route.cells[0], route.cells[route.cells.len() - 1]);
+            near(ra, first) && near(rb, last)
+        })
+    }
+
+    /// Review b4 of B14, item I1 (b14-cross.mmd): a transition across the
+    /// border of a composite reaches the inner state (plan 2.1, D7).
+    #[test]
+    fn a_transition_across_a_composite_border_reaches_the_inner_state() {
+        let placed = layout(&parsed(
+            "stateDiagram-v2\n  state A {\n    X --> Z\n  }\n  X --> Y\n  W --> Z\n",
+        ));
+        assert!(joined(&placed, "X", "Y"), "X --> Y");
+        assert!(joined(&placed, "W", "Z"), "W --> Z");
+        assert!(joined(&placed, "X", "Z"), "X --> Z");
     }
 }

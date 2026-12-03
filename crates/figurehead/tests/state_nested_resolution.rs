@@ -41,11 +41,12 @@ fn transition_to_nested_state_does_not_duplicate_it_at_top_level() {
     let child_db = db.composite("Parent").expect("Parent is composite");
     assert!(child_db.states().iter().any(|s| s.id == "Child"));
 
-    // The outside transition attaches to the composite ancestor instead
+    // The outside transition keeps the inner state: the line reaches it
+    // (plan 2.1, decision D7)
     assert!(
         db.transitions()
             .iter()
-            .any(|t| t.from == "Other" && t.to == "Parent"),
+            .any(|t| t.from == "Other" && t.to == "Child"),
         "transitions: {:?}",
         db.transitions()
     );
@@ -59,7 +60,7 @@ fn nested_state_rendered_exactly_once() {
 }
 
 #[test]
-fn transition_from_nested_state_resolves_to_composite() {
+fn transition_from_nested_state_keeps_the_inner_state() {
     let input = "stateDiagram-v2
     state Parent {
         Child
@@ -71,7 +72,7 @@ fn transition_from_nested_state_resolves_to_composite() {
     assert!(db
         .transitions()
         .iter()
-        .any(|t| t.from == "Parent" && t.to == "Other"));
+        .any(|t| t.from == "Child" && t.to == "Other"));
 }
 
 #[test]
@@ -109,7 +110,7 @@ fn transition_resolves_into_deeply_nested_composite() {
     assert!(db
         .transitions()
         .iter()
-        .any(|t| t.from == "Other" && t.to == "Outer"));
+        .any(|t| t.from == "Other" && t.to == "Deep"));
 }
 
 #[test]
@@ -127,7 +128,7 @@ fn transition_resolves_state_inside_concurrent_region() {
     assert!(db
         .transitions()
         .iter()
-        .any(|t| t.from == "Other" && t.to == "Active"));
+        .any(|t| t.from == "Other" && t.to == "NumLockOff"));
 }
 
 #[test]
@@ -253,7 +254,7 @@ fn first_declared_composite_owns_a_repeated_state() {
     assert!(db
         .transitions()
         .iter()
-        .any(|t| t.from == "P" && t.to == "W"));
+        .any(|t| t.from == "X" && t.to == "W"));
     let label = |id: &str| {
         let states = db.composite(id).unwrap().states();
         states.iter().find(|s| s.id == "X").unwrap().label.clone()

@@ -59,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- State diagrams: a transition between a state inside a composite state
+  and a state outside it reaches the inner state (as in Mermaid); before,
+  it ended at the composite. `StateDatabase::transitions` keeps the inner
+  id, and the composite then has the layout of its parent.
 - State diagrams use the graph core (plan item B14). The lines do not go
   through states, a split or two transitions between the same states show
   each label, and a composite state with its own `direction` gets its own
