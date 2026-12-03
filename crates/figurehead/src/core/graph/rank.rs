@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use super::tree::Tree;
-use super::{Edge, End, Graph, NodeId};
+use super::{Edge, End, Graph, GroupFlow, GroupId, NodeId};
 
 /// Find the pairs to turn, so that the graph has no cycle.
 ///
@@ -91,10 +91,33 @@ pub(super) fn ranks(nodes: usize, pairs: &[(usize, usize)]) -> Vec<usize> {
 ///
 /// A self loop does not. An edge between a group and a node or group
 /// inside it does not either: its pairs would put the members of the group
-/// in different ranks.
+/// in different ranks. An edge between two child groups of one `Row` group
+/// does not either: the children stand side by side, and the line goes
+/// across the gap between them.
 pub(super) fn ranks_edge(graph: &Graph, edge: &Edge) -> bool {
     let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
-    edge.from != edge.to && !holds(edge.from, edge.to) && !holds(edge.to, edge.from)
+    edge.from != edge.to
+        && !holds(edge.from, edge.to)
+        && !holds(edge.to, edge.from)
+        && !across_row(graph, edge)
+}
+
+/// True if the ends of `edge` are in two different child groups of one
+/// `Row` group
+fn across_row(graph: &Graph, edge: &Edge) -> bool {
+    // The child group of `row` that holds `end` (or is `end`)
+    let child = |row: usize, end: End| {
+        (0..graph.groups.len()).find(|&c| {
+            graph.groups[c].parent == Some(GroupId(row))
+                && (end == End::Group(GroupId(c)) || graph.inside(end, GroupId(c)))
+        })
+    };
+    (0..graph.groups.len())
+        .filter(|&g| graph.groups[g].flow == GroupFlow::Row)
+        .any(|g| match (child(g, edge.from), child(g, edge.to)) {
+            (Some(a), Some(b)) => a != b,
+            _ => false,
+        })
 }
 
 /// The result of the rank stage. A unit is a node or a dummy: the units

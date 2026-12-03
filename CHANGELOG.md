@@ -68,7 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of a composite state. A line to an inner state enters at a side or at
   the bottom. A composite state has one empty row below its divider.
 - State diagrams: a transition between two concurrent regions of one
-  composite state is drawn. Before, it was not drawn, with no warning. A
+  composite state is drawn across the divider, and the regions stay side
+  by side. Before, it was not drawn, with no warning. A
   state or a transition that the layout cannot place gives a layout
   warning.
 - Graph core: the trim of unused growth also takes back the rank gaps

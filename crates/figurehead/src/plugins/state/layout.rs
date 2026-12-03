@@ -509,6 +509,11 @@ mod tests {
         );
         assert!(joined(&placed, "Y", "P"), "Y --> P");
         assert!(placed.texts.iter().any(|t| t.0 == "across"));
+        // The regions stand side by side, with a divider between them.
+        let out = placed.layout.as_ref().unwrap();
+        let (a, b) = (state_box(&placed, "Y"), state_box(&placed, "P"));
+        assert!(a.right() <= b.x || b.right() <= a.x, "{a:?} {b:?}");
+        assert_eq!(out.groups[0].dividers.len(), 1, "{:?}", out.groups[0]);
     }
 
     /// Review of B15, item I4: a transition that the layout cannot draw
