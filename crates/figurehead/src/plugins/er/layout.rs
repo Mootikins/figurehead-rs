@@ -117,12 +117,6 @@ fn boxes(db: &ErDatabase) -> Vec<(String, Vec<String>, Size)> {
         .collect()
 }
 
-/// The size of a label of one line, with one space at each side. The spaces
-/// keep two labels in one row apart.
-fn text_size(text: &str) -> Size {
-    Size::new(text_cells(text) + 2, 1)
-}
-
 /// Lay out an ER diagram on the graph core
 pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
     let layout_span = span!(
@@ -187,9 +181,9 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
                 from: End::Node(NodeId(from)),
                 to: End::Node(NodeId(to)),
                 labels: graph::EdgeLabels {
-                    start: t.start.as_deref().map(text_size),
-                    middle: t.middle.as_deref().map(text_size),
-                    end: t.end.as_deref().map(text_size),
+                    start: t.start.as_deref().map(graph::padded_size),
+                    middle: t.middle.as_deref().map(graph::padded_size),
+                    end: t.end.as_deref().map(graph::padded_size),
                 },
                 style: StyleClass(u8::from(!r.identifying)),
                 marks: Marks::default(),

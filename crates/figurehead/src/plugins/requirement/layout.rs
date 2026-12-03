@@ -144,7 +144,7 @@ pub(crate) fn layout(database: &RequirementDatabase) -> RequirementLayoutResult 
                 to: End::Node(NodeId(to)),
                 labels: graph::EdgeLabels {
                     // One space at each side of the label
-                    middle: Some(Size::new(text_cells(label) + 2, 1)),
+                    middle: Some(graph::padded_size(label)),
                     ..graph::EdgeLabels::default()
                 },
                 style: StyleClass(0),

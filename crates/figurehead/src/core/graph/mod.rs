@@ -32,7 +32,9 @@ pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
 pub(crate) use labels::{place_labels, Place, Unplaced};
 pub(crate) use place::{place, place_with, Placement, Ranks};
 pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};
-pub(crate) use texts::{label_texts, problems, with_footnotes, LabelProblem, LabelTexts};
+pub(crate) use texts::{
+    label_texts, padded_size, problems, with_footnotes, LabelProblem, LabelTexts,
+};
 pub(crate) use widen::layout_widened;
 
 use std::collections::BTreeMap;

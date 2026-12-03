@@ -2,7 +2,8 @@
 //! footnotes, and the reason for each label without room. Each plugin
 //! with edge labels uses it, so the footnote rules are in one place.
 
-use super::{EdgeId, EdgeLabels, Item, Layout, Place, Rule};
+use super::{EdgeId, EdgeLabels, Item, Layout, Place, Rule, Size};
+use crate::core::text_cells;
 
 /// The label texts of a layout, ready to draw
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +89,13 @@ fn text_at_ref(labels: &EdgeLabels<String>, place: Place) -> Option<&String> {
         Place::Middle => labels.middle.as_ref(),
         Place::End => labels.end.as_ref(),
     }
+}
+
+/// The size of a label of one line, with one space at each side. The
+/// spaces keep two labels in one row apart; `label_texts` with `pad` 1
+/// puts the text after the first space.
+pub(crate) fn padded_size(text: &str) -> Size {
+    Size::new(text_cells(text) + 2, 1)
 }
 
 /// The drawing with the list of footnotes below it

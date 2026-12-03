@@ -259,11 +259,6 @@ fn mark(head: HeadKind) -> Option<MarkKind> {
     }
 }
 
-/// The size of a label of one line, with one space at each side
-fn text_size(text: &str) -> Size {
-    Size::new(text_cells(text) + 2, 1)
-}
-
 /// Lay out a class diagram on the graph core
 pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
     let classes = database.classes();
@@ -361,9 +356,9 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
             from: End::Node(NodeId(from)),
             to: End::Node(NodeId(to)),
             labels: graph::EdgeLabels {
-                start: labels.start.as_deref().map(text_size),
-                middle: labels.middle.as_deref().map(text_size),
-                end: labels.end.as_deref().map(text_size),
+                start: labels.start.as_deref().map(graph::padded_size),
+                middle: labels.middle.as_deref().map(graph::padded_size),
+                end: labels.end.as_deref().map(graph::padded_size),
             },
             style: if rel.kind.line == LineStyle::Dashed {
                 DASHED
@@ -421,7 +416,7 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
             .iter()
             .map(|ns| Group {
                 parent: None,
-                title: text_size(&ns.name),
+                title: graph::padded_size(&ns.name),
                 flow: GroupFlow::Shared,
             })
             .collect(),
