@@ -12,8 +12,19 @@ pub(crate) struct LabelTexts {
     pub texts: Vec<Vec<(String, usize, usize)>>,
     /// The lines `[n] text`, for the list below the drawing
     pub footnotes: Vec<String>,
-    /// The edge and the reason of each label without room
-    pub problems: Vec<(EdgeId, String)>,
+    /// Each label without room, in the order of the edges
+    pub problems: Vec<LabelProblem>,
+}
+
+/// A label without room. The plugin writes the warning text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LabelProblem {
+    pub edge: EdgeId,
+    /// The text of the label
+    pub text: String,
+    /// `Some(n)`: the label is footnote `[n]` below the drawing. `None`:
+    /// the label stands beside its line and covers other lines.
+    pub note: Option<usize>,
 }
 
 /// Place the texts of the labels. `texts` holds the texts of the labels
@@ -26,14 +37,14 @@ pub(crate) fn label_texts(layout: &Layout, texts: &[EdgeLabels<String>], pad: us
     let mut problems = Vec::new();
     for f in &layout.fallbacks {
         let text = text_at(f.edge.0, f.place).cloned().unwrap_or_default();
-        let reason = match f.note {
-            Some(n) => {
-                footnotes.push(format!("[{n}] {text}"));
-                format!("the label '{text}' has no room, so it is footnote [{n}] below the drawing")
-            }
-            None => format!("the label '{text}' has no room, so it covers other lines"),
-        };
-        problems.push((f.edge, reason));
+        if let Some(n) = f.note {
+            footnotes.push(format!("[{n}] {text}"));
+        }
+        problems.push(LabelProblem {
+            edge: f.edge,
+            text,
+            note: f.note,
+        });
     }
     let note = |e: usize, place: Place| {
         layout

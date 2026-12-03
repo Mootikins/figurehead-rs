@@ -239,7 +239,18 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
     let mut problems: Vec<(String, String)> = placed
         .problems
         .iter()
-        .map(|(e, reason)| (rel_text(e.0), reason.clone()))
+        .map(|p| {
+            let text = &p.text;
+            let reason = match p.note {
+                Some(n) => {
+                    format!(
+                        "the label '{text}' has no room, so it is footnote [{n}] below the drawing"
+                    )
+                }
+                None => format!("the label '{text}' has no room, so it covers other lines"),
+            };
+            (rel_text(p.edge.0), reason)
+        })
         .collect();
     problems.extend(
         out.violations
