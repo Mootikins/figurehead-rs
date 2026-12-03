@@ -156,12 +156,16 @@ pub(super) fn growth(
         if again && older.1.iter().any(|b| b.same(u)) {
             everywhere = everywhere.max(across + 2);
         }
+        // shortcut: a label with a fallback row still grows its gap in each
+        // round, so a gap can keep a few empty rows (5 in b7-parallel.mmd);
+        // stop that growth once the row of the label stays, if it matters.
         grow(gaps.clone(), along + 2);
-        // The labels without a fallback row of their own need a row each.
+        // The labels without a fallback row of their own need a row each
+        // (their height along the ranks).
         if !u.row {
             for g in gaps {
                 if let Some(r) = rowless.get_mut(g) {
-                    *r += along + 1;
+                    *r += along;
                 }
             }
         }
