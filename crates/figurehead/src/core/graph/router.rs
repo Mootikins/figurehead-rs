@@ -115,13 +115,28 @@ pub fn route(
 pub fn route_turning(
     width: usize,
     height: usize,
-    (starts, goals): (&[Endpoint], &[Endpoint]),
+    ends: (&[Endpoint], &[Endpoint]),
     passable: &dyn Fn(usize, usize, Dir) -> Pass,
     early: bool,
 ) -> Option<Vec<(usize, usize)>> {
+    route_in(width, height, ends, passable, early).0
+}
+
+/// As [`route_turning`], and true if the search went to a state at the
+/// border of the window (or the work budget stopped it). If not, a search
+/// in a larger window has the same result: it visits the same states.
+pub fn route_in(
+    width: usize,
+    height: usize,
+    (starts, goals): (&[Endpoint], &[Endpoint]),
+    passable: &dyn Fn(usize, usize, Dir) -> Pass,
+    early: bool,
+) -> (Option<Vec<(usize, usize)>>, bool) {
     if width == 0 || height == 0 {
-        return None;
+        return (None, false);
     }
+    let border = |x: usize, y: usize| x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+    let mut touched = false;
     let state = |x: usize, y: usize, d: Dir| (y * width + x) * 4 + d.index();
 
     // Dense arrays over the states of the window: a search visits many of
@@ -149,7 +164,7 @@ pub fn route_turning(
     }
     if !any_goal {
         SCRATCH.with(|s| *s.borrow_mut() = sc);
-        return None;
+        return (None, false);
     }
 
     // Costs are in 1/64 of a step. Of two paths with the same steps and
@@ -209,6 +224,7 @@ pub fn route_turning(
         // The work budget of the layout (see `budget`): a search stops when
         // it is spent, and the edge gets its fallback.
         if !spend() {
+            touched = true;
             break;
         }
         let cost = sc.dist(id);
@@ -221,6 +237,7 @@ pub fn route_turning(
         }
         let d = Dir::ALL[id % 4];
         let (x, y) = ((id / 4) % width, id / 4 / width);
+        touched |= border(x, y);
 
         // Straight step
         if let Some((nx, ny)) = d.step(x, y) {
@@ -281,7 +298,7 @@ pub fn route_turning(
         cells
     });
     SCRATCH.with(|s| *s.borrow_mut() = sc);
-    cells
+    (cells, touched)
 }
 
 /// Set the work budget of a layout: the number of search states that all
@@ -464,6 +481,79 @@ pub fn dir_between(from: (usize, usize), to: (usize, usize)) -> Dir {
     } else {
         Dir::Up
     }
+}
+
+/// True if no window larger than this one has a path from a start to a
+/// goal: the states from which [`route_turning`] can reach a goal do not
+/// meet the border of this window.
+pub fn closed(
+    width: usize,
+    height: usize,
+    goals: &[Endpoint],
+    passable: &dyn Fn(usize, usize, Dir) -> Pass,
+) -> bool {
+    let state = |x: usize, y: usize, d: Dir| (y * width + x) * 4 + d.index();
+    let border = |x: usize, y: usize| x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+    let ends = |ts: &[Endpoint]| -> Vec<usize> {
+        ts.iter()
+            .filter(|e| e.x < width && e.y < height && passable(e.x, e.y, e.dir) == Pass::Free)
+            .map(|e| state(e.x, e.y, e.dir))
+            .collect()
+    };
+    let goals = ends(goals);
+    let mut is_goal = vec![false; width * height * 4];
+    for &g in &goals {
+        is_goal[g] = true;
+    }
+    // A flood over the states; `next` gives the states after (or before)
+    // one state. False if the flood meets the border.
+    let flood = |from: &[usize], next: &dyn Fn(usize, &mut Vec<usize>)| -> bool {
+        let mut seen = vec![false; width * height * 4];
+        let mut stack: Vec<usize> = from.to_vec();
+        for &s in from {
+            seen[s] = true;
+        }
+        let mut out = Vec::new();
+        while let Some(id) = stack.pop() {
+            let (x, y) = ((id / 4) % width, id / 4 / width);
+            // The flood is work of the budget too; a spent budget gives no
+            // answer.
+            if border(x, y) || !spend() {
+                return false;
+            }
+            out.clear();
+            next(id, &mut out);
+            for &n in &out {
+                if !seen[n] {
+                    seen[n] = true;
+                    stack.push(n);
+                }
+            }
+        }
+        true
+    };
+    // The states before one state: a straight step into a cell that is not
+    // blocked, and a turn on a cell that is free in both directions, not
+    // into a goal state.
+    let before = |id: usize, out: &mut Vec<usize>| {
+        let d = Dir::ALL[id % 4];
+        let (x, y) = ((id / 4) % width, id / 4 / width);
+        if passable(x, y, d) != Pass::Blocked {
+            if let Some((px, py)) = d.opposite().step(x, y) {
+                if px < width && py < height {
+                    out.push(state(px, py, d));
+                }
+            }
+        }
+        if !is_goal[id] && passable(x, y, d) == Pass::Free {
+            for pd in Dir::ALL {
+                if pd.is_horizontal() != d.is_horizontal() && passable(x, y, pd) == Pass::Free {
+                    out.push(state(x, y, pd));
+                }
+            }
+        }
+    };
+    flood(&goals, &before)
 }
 
 /// The most start and goal pairs that `simple` tries

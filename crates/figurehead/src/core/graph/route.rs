@@ -63,10 +63,9 @@ const TILE: usize = 16;
 /// The extra cost of a step that crosses a border or another route
 const CROSS_COST: u32 = 4;
 
-/// The margins of the search windows around the terminals. The last
-/// window limits the cost of an edge without a route: a search of the full
-/// layout costs time in proportion to its area.
-const WINDOWS: [usize; 3] = [3, 12, 48];
+/// The margin of the first search window around the terminals. If the
+/// search fails, the margin doubles, up to a window of the full layout.
+const FIRST_MARGIN: usize = 3;
 
 /// The largest window of a fallback search (see `Search::around`), in
 /// cells. A long stuck edge of a large graph had a window of 4700 x 2650
@@ -1251,11 +1250,19 @@ impl Search<'_> {
             .fold((usize::MAX, 0), |a, c| (a.0.min(c.0), a.1.max(c.0)));
         let (y0, y1) = cells.fold((usize::MAX, 0), |a, c| (a.0.min(c.1), a.1.max(c.1)));
         let size = self.statics.size;
-        let windows = WINDOWS.iter().map(|&m| {
-            let (wx, wy) = (x0.saturating_sub(m), y0.saturating_sub(m));
-            let (wr, wb) = ((x1 + m + 1).min(size.w), (y1 + m + 1).min(size.h));
-            Rect::new(wx, wy, wr - wx, wb - wy)
-        });
+        let full = Rect::new(0, 0, size.w, size.h);
+        let windows = std::iter::successors(Some(FIRST_MARGIN), |&m| Some(m * 2))
+            .map(|m| {
+                let (wx, wy) = (x0.saturating_sub(m), y0.saturating_sub(m));
+                let (wr, wb) = ((x1 + m + 1).min(size.w), (y1 + m + 1).min(size.h));
+                Rect::new(wx, wy, wr - wx, wb - wy)
+            })
+            .scan(false, |done, w| {
+                // The windows up to and with the full layout
+                let last = *done;
+                *done = w == full;
+                (!last).then_some(w)
+            });
         // The best path can hold a cell two times: it can pass a goal cell
         // along the side of the box, and come back to it. Then the search
         // removes that goal and runs again, for at most `GOAL_ROUNDS` rounds.
@@ -1263,8 +1270,13 @@ impl Search<'_> {
         // times in one cell) fails in this window.
         for window in windows {
             let mut goals = goals.to_vec();
+            // True while each search in this window has the result that a
+            // larger window would give: then a larger window fails too.
+            let mut settled = true;
             for _ in 0..GOAL_ROUNDS {
-                let Some(path) = self.find_in(window, starts, &goals, used) else {
+                let (path, done) = self.find_in(window, starts, &goals, used);
+                settled &= done;
+                let Some(path) = path else {
                     break;
                 };
                 let mut seen = path.clone();
@@ -1283,6 +1295,9 @@ impl Search<'_> {
                     break;
                 }
             }
+            if settled {
+                return None;
+            }
         }
         None
     }
@@ -1293,7 +1308,7 @@ impl Search<'_> {
         starts: &[Terminal],
         goals: &[Terminal],
         used: &FastSet<(usize, usize)>,
-    ) -> Option<Vec<(usize, usize)>> {
+    ) -> (Option<Vec<(usize, usize)>>, bool) {
         let fixed = self.statics.raster(window);
         // The terminals of each cell, and the start cells: an index, so that
         // a step does not scan all ports (a wide box has hundreds)
@@ -1329,6 +1344,28 @@ impl Search<'_> {
             }
             self.rule(cell, fixed[ly * window.w + lx], d, None)
         };
+        // The rules of a cell are the same through one search, and the
+        // search asks for most cells many times: a table keeps each answer.
+        // 0 is not known yet, 1 Free, 2 Blocked, 3 + k Cross(k).
+        let known: Vec<std::cell::Cell<u8>> =
+            vec![std::cell::Cell::new(0); window.w * window.h * 4];
+        let passable = |lx: usize, ly: usize, d: Dir| {
+            let slot = &known[(ly * window.w + lx) * 4 + d as usize];
+            match slot.get() {
+                0 => {
+                    let pass = passable(lx, ly, d);
+                    slot.set(match pass {
+                        Pass::Free => 1,
+                        Pass::Blocked => 2,
+                        Pass::Cross(k) => u8::try_from(k + 3).unwrap_or(u8::MAX),
+                    });
+                    pass
+                }
+                1 => Pass::Free,
+                2 => Pass::Blocked,
+                k => Pass::Cross(u32::from(k) - 3),
+            }
+        };
         let local = |ts: &[Terminal]| -> Vec<Endpoint> {
             ts.iter()
                 .filter(|t| window.contains_point(t.cell.0, t.cell.1))
@@ -1342,13 +1379,23 @@ impl Search<'_> {
         };
         let ends = (&local(starts)[..], &local(goals)[..]);
         // A straight, L or Z path first; the search only if none is legal
-        let path = router::simple(window.w, window.h, ends, &passable)
-            .or_else(|| router::route_turning(window.w, window.h, ends, &passable, true))?;
-        Some(
-            path.into_iter()
-                .map(|(x, y)| (x + window.x, y + window.y))
-                .collect(),
-        )
+        let (path, touched) = match router::simple(window.w, window.h, ends, &passable) {
+            Some(path) => (Some(path), false),
+            None => router::route_in(window.w, window.h, ends, &passable, true),
+        };
+        // The result is final (true) if the search did not meet the border
+        // of the window. A failed search is also final if the states that
+        // reach the goals do not meet it. A spent work budget stops each
+        // search, so a larger window fails too.
+        let Some(path) = path else {
+            let closed = router::spent() || router::closed(window.w, window.h, ends.1, &passable);
+            return (None, !touched || closed);
+        };
+        let path = path
+            .into_iter()
+            .map(|(x, y)| (x + window.x, y + window.y))
+            .collect();
+        (Some(path), !touched)
     }
 
     /// The rules of one cell for a step in direction `d`. `terminal` is
