@@ -6,7 +6,7 @@
 //! along the ranks, with its rank band.
 
 use super::labels::{Place, Unplaced};
-use super::{Edge, End, GroupId, Ranks, Route, Stuck};
+use super::{Edge, End, GroupId, Ranks, Route, Side, Stuck};
 
 /// The first and the last rank of an end, or `None` (a note, an empty
 /// group)
@@ -51,10 +51,10 @@ pub(super) struct Growth {
     pub room: Vec<(usize, usize)>,
     /// More cells beside each node (the node gap of the whole graph)
     pub everywhere: usize,
-    /// More cells between the border of a group and its members:
-    /// `(group, cells)`. A route or a label inside a group stays inside
-    /// it (R8), so the margin of the layout does not help it.
-    pub pads: Vec<(usize, usize)>,
+    /// More cells between one side of the border of a group and its
+    /// members: `(group, side, cells)`. A route or a label inside a group
+    /// stays inside it (R8), so the margin of the layout does not help it.
+    pub pads: Vec<(usize, Side, usize)>,
 }
 
 impl Growth {
@@ -84,8 +84,8 @@ impl Growth {
             pads: self
                 .pads
                 .iter()
-                .map(|&(g, a)| (g, half(a)))
-                .filter(|p| p.1 > 0)
+                .map(|&(g, side, a)| (g, side, half(a)))
+                .filter(|p| p.2 > 0)
                 .collect(),
         }
     }
@@ -113,14 +113,17 @@ pub(super) fn growth(
     stuck: &[Stuck],
     rounds: [(&[Stuck], &[Unplaced]); 2],
     unplaced: &[Unplaced],
-    walls: &[Option<GroupId>],
+    walls: &dyn Fn(usize, Option<Place>) -> Option<(GroupId, Side)>,
 ) -> Growth {
-    let mut pads: Vec<(usize, usize)> = Vec::new();
-    let mut pad = |e: usize, by: usize| {
-        if let Some(g) = walls.get(e).copied().flatten() {
-            match pads.iter_mut().find(|p| p.0 == g.0) {
-                Some(p) => p.1 = p.1.max(by),
-                None => pads.push((g.0, by)),
+    let mut pads: Vec<(usize, Side, usize)> = Vec::new();
+    // `by` cells on the side of the group nearest to the failure; `size`
+    // gives the cells for a side (the label size across it)
+    let mut pad = |e: usize, place: Option<Place>, by: &dyn Fn(Side) -> usize| {
+        if let Some((g, side)) = walls(e, place) {
+            let by = by(side);
+            match pads.iter_mut().find(|p| (p.0, p.1) == (g.0, side)) {
+                Some(p) => p.2 = p.2.max(by),
+                None => pads.push((g.0, side, by)),
             }
         }
     };
@@ -154,7 +157,9 @@ pub(super) fn growth(
         if !own || before.0.contains(s) {
             margin = 2;
             beside(&edges[e], 2);
-            pad(e, 2);
+            // In a group, the margin does not help: the side of the group
+            // nearest to the route grows.
+            pad(e, None, &|_| 2);
         }
         if before.0.contains(s) && older.0.contains(s) {
             everywhere = 2;
@@ -175,11 +180,15 @@ pub(super) fn growth(
         if !own || again {
             beside(&edges[u.edge], across + 2);
         }
-        if again {
-            pad(u.edge, along.max(across) + 2);
-        }
         if again && older.1.iter().any(|b| b.same(u)) {
             everywhere = everywhere.max(across + 2);
+            // The room beside the ends did not help: the side of the
+            // group nearest to the label grows by the label size.
+            let size = u.size;
+            pad(u.edge, Some(u.place), &|side| match side {
+                Side::Left | Side::Right => size.w + 2,
+                Side::Top | Side::Bottom => size.h + 2,
+            });
         }
         // shortcut: a label with a fallback row still grows its gap in each
         // round, so a gap can keep a few empty rows (5 in b7-parallel.mmd);
@@ -207,7 +216,7 @@ pub(super) fn growth(
         .zip(&rowless)
         .for_each(|(a, r)| *a = (*a).max(*r));
     room.sort_unstable();
-    pads.sort_unstable();
+    pads.sort_unstable_by_key(|p| (p.0, p.1 as u8, p.2));
     Growth {
         gaps: add,
         margin,

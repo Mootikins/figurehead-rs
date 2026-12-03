@@ -497,7 +497,7 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
     }
     let mut grow: Vec<usize> = Vec::new();
     let mut room = vec![0; graph.nodes.len()];
-    let mut pad = vec![0; graph.groups.len()];
+    let mut pad = vec![Sides::splat(0); graph.groups.len()];
     // The group that holds both ends of each edge (R8)
     let walls: Vec<Option<GroupId>> = edges.iter().map(|e| check::holder(graph, e)).collect();
     let placed = place_with(graph, &grow, &room, &pad);
@@ -530,7 +530,25 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
             &routed.stuck,
             [(&before.0, &before.1), (&older.0, &older.1)],
             &unplaced,
-            &walls,
+            &|e: usize, place: Option<Place>| {
+                let g = walls[e]?;
+                let r = boxes.groups[g.0].rect;
+                // The failure is where its route is: the label's end or the
+                // middle of the route, or the start of a stuck route
+                let cells = &routed.routes[e].as_ref()?.cells;
+                let (x, y) = match place {
+                    Some(Place::End) => cells[cells.len() - 1],
+                    Some(Place::Middle) => cells[cells.len() / 2],
+                    _ => cells[0],
+                };
+                let near = [
+                    (y.saturating_sub(r.y), Side::Top),
+                    (r.right().saturating_sub(x + 1), Side::Right),
+                    (r.bottom().saturating_sub(y + 1), Side::Bottom),
+                    (x.saturating_sub(r.x), Side::Left),
+                ];
+                near.into_iter().min_by_key(|n| n.0).map(|n| (g, n.1))
+            },
         );
         // Place with the growth. A layout that would pass the limit takes
         // half of the growth, and so on, until it fits or nothing is left.
@@ -548,8 +566,8 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
             }
             r.iter_mut().for_each(|r| *r += add.everywhere);
             let mut p = pad.clone();
-            for &(g, by) in &add.pads {
-                p[g] += by;
+            for &(g, side, by) in &add.pads {
+                *p[g].get_mut(side) += by;
             }
             let placed = place_with(graph, &g, &r, &p);
             let m = 2 * (margin + add.margin);
