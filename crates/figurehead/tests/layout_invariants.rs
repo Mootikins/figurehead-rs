@@ -306,7 +306,6 @@ fn er_sample_labels() {
 }
 
 #[test]
-#[ignore = "known layout defect: the Owner cardinality 1 is missing"]
 fn class_sample_labels() {
     draw(CLASS).check_labels(&["1", "0..*", "owns"]);
 }

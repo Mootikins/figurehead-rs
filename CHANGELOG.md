@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RequirementLayoutAlgorithm`, `RequirementLayoutResult`, `PositionedNode`,
   `PositionedRelationship`, `ArrowDirection` and `RequirementRenderer` are
   no longer public. Use `RequirementPipeline`.
+- `ClassLayoutAlgorithm`, `ClassLayoutResult`, `PositionedClass`,
+  `PositionedNamespace`, `PositionedNote` and `PositionedRelationship` are
+  no longer public. `ClassRenderer::render` is no longer public; use
+  `ClassRenderer::render_database` or `ClassPipeline`.
 - `Diagnostic` has a new field `kind`: `DiagnosticKind::Skipped` for a
   skipped part of the input, or `DiagnosticKind::Layout` for a layout
   failure. `figurehead validate` fails only for `Skipped`.
@@ -46,6 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Class diagrams use the graph core for the layout. The classes stand in
+  ranks in the direction of the diagram (top to bottom by default), not
+  in a grid of three. Namespaces are frames around their classes. A note
+  stands beside its class. Multiplicities stand near their ends, and a
+  box grows for the lines at one side. Edges into one parent can share a
+  line. Layout failures give diagnostics of the kind `Layout`. Most
+  drawings change.
 - Requirement diagrams use the graph core for the layout, as ER diagrams
   do. The boxes stand in ranks in the direction of the diagram, not in a
   grid of three. Lines do not overlap, and a label does not cover another

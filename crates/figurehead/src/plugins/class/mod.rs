@@ -15,10 +15,7 @@ pub use database::{
     Relationship, RelationshipKind, Visibility,
 };
 pub use detector::ClassDetector;
-pub use layout::{
-    translate_generics, ClassLayoutAlgorithm, ClassLayoutResult, PositionedClass,
-    PositionedNamespace, PositionedNote, PositionedRelationship,
-};
+pub use layout::translate_generics;
 pub use parser::ClassParser;
 pub use renderer::ClassRenderer;
 
@@ -59,6 +56,8 @@ impl DiagramPipeline for ClassPipeline {
             relationship_count = database.relationship_count(),
             "Parsing completed"
         );
-        ClassRenderer::with_charset(config.style).render_database(&database)
+        let layout = layout::layout(&database);
+        diagnostics.layout(layout.problems.iter().cloned());
+        Ok(ClassRenderer::with_charset(config.style).render(&layout))
     }
 }

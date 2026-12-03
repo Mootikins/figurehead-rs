@@ -1,25 +1,14 @@
 //! Class diagram renderer
 //!
-//! Renders class diagrams to ASCII art (Unicode or plain ASCII character sets).
+//! Draws the class boxes, the namespace frames, the notes, the routes of
+//! the relationships with their heads, and the labels.
 
 use anyhow::Result;
 
 use super::database::{ClassDatabase, HeadKind, LineStyle};
-use super::layout::{
-    ClassLayoutAlgorithm, ClassLayoutResult, PositionedClass, PositionedNamespace, PositionedNote,
-    PositionedRelationship,
-};
-use crate::core::graph::router::{self, Dir, Pass, RectMask};
-use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet, Rect};
-
-/// Direction an arrowhead points (toward the class it touches)
-#[derive(Debug, Clone, Copy)]
-enum HeadDirection {
-    Left,
-    Right,
-    Up,
-    Down,
-}
+use super::layout::{layout, ClassLayoutResult, PositionedClass, PositionedNote};
+use crate::core::graph::{draw_routes, with_footnotes, EdgeGlyphs, Lines, Mark};
+use crate::core::{text_cells, AsciiCanvas, BoxChars, CharacterSet};
 
 /// Class diagram renderer
 pub struct ClassRenderer {
@@ -33,7 +22,6 @@ impl ClassRenderer {
         }
     }
 
-    /// Create a renderer using the given character set (ascii or unicode)
     pub fn with_charset(charset: CharacterSet) -> Self {
         Self { charset }
     }
@@ -42,88 +30,24 @@ impl ClassRenderer {
         matches!(self.charset, CharacterSet::Unicode)
     }
 
-    fn solid_h(&self) -> char {
-        if self.is_unicode() {
-            '─'
-        } else {
-            '-'
-        }
-    }
-
-    fn dashed_h(&self) -> char {
-        if self.is_unicode() {
-            '╌'
-        } else {
-            '.'
-        }
-    }
-
-    fn solid_v(&self) -> char {
-        if self.is_unicode() {
-            '│'
-        } else {
-            '|'
-        }
-    }
-
-    fn dashed_v(&self) -> char {
-        if self.is_unicode() {
-            '┆'
-        } else {
-            ':'
-        }
-    }
-
-    fn line_char(&self, line: LineStyle, horizontal: bool) -> char {
-        match (line, horizontal) {
-            (LineStyle::Solid, true) => self.solid_h(),
-            (LineStyle::Dashed, true) => self.dashed_h(),
-            (LineStyle::Solid, false) => self.solid_v(),
-            (LineStyle::Dashed, false) => self.dashed_v(),
-        }
-    }
-
-    /// Arrowhead glyph for a head kind pointing in a direction
-    fn head_char(&self, kind: HeadKind, dir: HeadDirection) -> Option<char> {
+    /// The mark of a head kind
+    fn head(&self, kind: HeadKind) -> Option<Mark> {
         let unicode = self.is_unicode();
+        // Indexed by the side of the box: top, right, bottom, left
+        let arrow = Mark::of(['^', '>', 'v', '<']);
         match kind {
             HeadKind::None => None,
-            HeadKind::Arrow => Some(match dir {
-                HeadDirection::Left => '<',
-                HeadDirection::Right => '>',
-                HeadDirection::Up => '^',
-                HeadDirection::Down => 'v',
-            }),
-            HeadKind::Triangle => Some(if unicode {
-                match dir {
-                    HeadDirection::Left => '◁',
-                    HeadDirection::Right => '▷',
-                    HeadDirection::Up => '△',
-                    HeadDirection::Down => '▽',
-                }
-            } else {
-                match dir {
-                    HeadDirection::Left => '<',
-                    HeadDirection::Right => '>',
-                    HeadDirection::Up => '^',
-                    HeadDirection::Down => 'v',
-                }
-            }),
-            HeadKind::FilledDiamond => Some(if unicode { '◆' } else { '*' }),
-            HeadKind::OpenDiamond => Some(if unicode { '◇' } else { 'o' }),
-            HeadKind::Lollipop => Some(if unicode { '○' } else { 'O' }),
+            HeadKind::Arrow => Some(arrow),
+            HeadKind::Triangle if unicode => Some(Mark::of(['△', '▷', '▽', '◁'])),
+            HeadKind::Triangle => Some(arrow),
+            HeadKind::FilledDiamond => Some(Mark::same(if unicode { '◆' } else { '*' })),
+            HeadKind::OpenDiamond => Some(Mark::same(if unicode { '◇' } else { 'o' })),
+            HeadKind::Lollipop => Some(Mark::same(if unicode { '○' } else { 'O' })),
         }
     }
 
     /// Draw text centered within a given width
-    fn draw_text_in_box(
-        &self,
-        canvas: &mut AsciiCanvas,
-        x: usize,
-        y: usize,
-        width: usize,
-        text: &str,
-    ) {
+    fn draw_text_in_box(canvas: &mut AsciiCanvas, x: usize, y: usize, width: usize, text: &str) {
         let text_width = text_cells(text);
         let padding = (width.saturating_sub(text_width)) / 2;
         canvas.draw_text(x + padding, y, text);
@@ -132,9 +56,9 @@ impl ClassRenderer {
     /// Draw a class box on the canvas
     fn draw_class(&self, canvas: &mut AsciiCanvas, class: &PositionedClass) {
         let chars = BoxChars::rectangle(self.charset);
-        let frame = Rect::new(class.x, class.y, class.width, class.height);
-        let (x, inner) = (class.x, class.width - 2);
-        let mut cy = class.y + 1;
+        let frame = class.rect;
+        let (x, inner) = (frame.x, frame.w - 2);
+        let mut cy = frame.y + 1;
         canvas.clear_inside(frame);
 
         // Annotation (centered above the class name)
@@ -144,12 +68,12 @@ impl ClassRenderer {
             } else {
                 format!("<<{}>>", annotation)
             };
-            self.draw_text_in_box(canvas, x + 1, cy, inner, &text);
+            Self::draw_text_in_box(canvas, x + 1, cy, inner, &text);
             cy += 1;
         }
 
         // Class name (centered)
-        self.draw_text_in_box(canvas, x + 1, cy, inner, &class.display_name);
+        Self::draw_text_in_box(canvas, x + 1, cy, inner, &class.display_name);
         cy += 1;
 
         let mut dividers = Vec::new();
@@ -172,572 +96,57 @@ impl ClassRenderer {
         }
     }
 
-    /// Draw a namespace enclosure frame (double-line box with title)
-    fn draw_namespace(&self, canvas: &mut AsciiCanvas, ns: &PositionedNamespace) {
-        let chars = BoxChars::double(self.charset);
-        canvas.draw_frame(Rect::new(ns.x, ns.y, ns.width, ns.height), &chars);
-
-        // Title on the top border
-        let title = format!(" {} ", ns.name);
-        canvas.draw_text(ns.x + 2, ns.y, &title);
-    }
-
-    /// Draw a note box with an optional dashed connector to its class
+    /// Draw a note box
     fn draw_note(&self, canvas: &mut AsciiCanvas, note: &PositionedNote) {
         let chars = BoxChars::rectangle(self.charset);
-        let frame = Rect::new(note.x, note.y, note.width, note.height);
+        let frame = note.rect;
         canvas.clear_inside(frame);
         for (i, line) in note.lines.iter().enumerate() {
-            canvas.draw_text(note.x + 2, note.y + 1 + i, line);
+            canvas.draw_text(frame.x + 2, frame.y + 1 + i, line);
         }
         // The border covers text that is too wide for the box
         canvas.draw_frame(frame, &chars);
     }
 
-    fn draw_note_connector(&self, canvas: &mut AsciiCanvas, note: &PositionedNote) {
-        if let Some((x, top, bottom)) = note.connector {
-            for row in top..bottom {
-                canvas.set_char(x, row, self.dashed_v());
-            }
-        }
-    }
-
-    /// Draw relationship line (without arrow heads)
-    fn draw_relationship_line(&self, canvas: &mut AsciiCanvas, rel: &PositionedRelationship) {
-        let is_horizontal = rel.from_y == rel.to_y;
-        let line_char = self.line_char(rel.kind.line, is_horizontal);
-
-        if is_horizontal {
-            let y = rel.from_y;
-            let (left_x, right_x) = if rel.from_x < rel.to_x {
-                (rel.from_x, rel.to_x)
-            } else {
-                (rel.to_x, rel.from_x)
-            };
-
-            for x in left_x..right_x {
-                canvas.set_char(x, y, line_char);
-            }
-        } else {
-            let x = rel.from_x;
-            let (top_y, bottom_y) = if rel.from_y < rel.to_y {
-                (rel.from_y, rel.to_y)
-            } else {
-                (rel.to_y, rel.from_y)
-            };
-
-            for y in top_y..bottom_y {
-                canvas.set_char(x, y, line_char);
-            }
-        }
-    }
-
-    /// Draw arrow heads on both ends as dictated by the relationship kind
-    fn draw_relationship_heads(&self, canvas: &mut AsciiCanvas, rel: &PositionedRelationship) {
-        let is_horizontal = rel.from_y == rel.to_y;
-
-        if is_horizontal {
-            let y = rel.from_y;
-            let from_is_left = rel.from_x < rel.to_x;
-            let (left_x, right_x) = if from_is_left {
-                (rel.from_x, rel.to_x)
-            } else {
-                (rel.to_x, rel.from_x)
-            };
-            let (left_head, right_head) = if from_is_left {
-                (rel.kind.from_head, rel.kind.to_head)
-            } else {
-                (rel.kind.to_head, rel.kind.from_head)
-            };
-
-            if let Some(c) = self.head_char(left_head, HeadDirection::Left) {
-                canvas.set_char(left_x, y, c);
-            }
-            if let Some(c) = self.head_char(right_head, HeadDirection::Right) {
-                canvas.set_char(right_x.saturating_sub(1), y, c);
-            }
-        } else {
-            let x = rel.from_x;
-            let from_is_top = rel.from_y < rel.to_y;
-            let (top_y, bottom_y) = if from_is_top {
-                (rel.from_y, rel.to_y)
-            } else {
-                (rel.to_y, rel.from_y)
-            };
-            let (top_head, bottom_head) = if from_is_top {
-                (rel.kind.from_head, rel.kind.to_head)
-            } else {
-                (rel.kind.to_head, rel.kind.from_head)
-            };
-
-            if let Some(c) = self.head_char(top_head, HeadDirection::Up) {
-                canvas.set_char(x, top_y, c);
-            }
-            if let Some(c) = self.head_char(bottom_head, HeadDirection::Down) {
-                canvas.set_char(x, bottom_y.saturating_sub(1), c);
-            }
-        }
-    }
-
-    /// Draw cardinality labels near the line endpoints
-    fn draw_relationship_cardinalities(
-        &self,
-        canvas: &mut AsciiCanvas,
-        rel: &PositionedRelationship,
-    ) {
-        if rel.from_cardinality.is_none() && rel.to_cardinality.is_none() {
-            return;
-        }
-        let is_horizontal = rel.from_y == rel.to_y;
-
-        if is_horizontal {
-            let y = rel.from_y;
-            let from_is_left = rel.from_x < rel.to_x;
-            let (left_x, right_x) = if from_is_left {
-                (rel.from_x, rel.to_x)
-            } else {
-                (rel.to_x, rel.from_x)
-            };
-            let (left_card, right_card) = if from_is_left {
-                (&rel.from_cardinality, &rel.to_cardinality)
-            } else {
-                (&rel.to_cardinality, &rel.from_cardinality)
-            };
-
-            if let Some(card) = left_card {
-                canvas.draw_text(left_x + 1, y, card);
-            }
-            if let Some(card) = right_card {
-                let len = text_cells(card);
-                let start = right_x.saturating_sub(1 + len);
-                canvas.draw_text(start, y, card);
-            }
-        } else {
-            let x = rel.from_x;
-            let from_is_top = rel.from_y < rel.to_y;
-            let (top_y, bottom_y) = if from_is_top {
-                (rel.from_y, rel.to_y)
-            } else {
-                (rel.to_y, rel.from_y)
-            };
-            let (top_card, bottom_card) = if from_is_top {
-                (&rel.from_cardinality, &rel.to_cardinality)
-            } else {
-                (&rel.to_cardinality, &rel.from_cardinality)
-            };
-
-            if let Some(card) = top_card {
-                canvas.draw_text(x + 2, top_y, card);
-            }
-            if let Some(card) = bottom_card {
-                canvas.draw_text(x + 2, bottom_y.saturating_sub(1), card);
-            }
-        }
-    }
-
-    /// Draw relationship label (drawn last so it's on top)
-    fn draw_relationship_label(&self, canvas: &mut AsciiCanvas, rel: &PositionedRelationship) {
-        if let Some(ref label) = rel.label {
-            let is_horizontal = rel.from_y == rel.to_y;
-
-            if is_horizontal {
-                let y = rel.from_y;
-                let (left_x, right_x) = if rel.from_x < rel.to_x {
-                    (rel.from_x, rel.to_x)
-                } else {
-                    (rel.to_x, rel.from_x)
-                };
-                let mid_x = (left_x + right_x) / 2;
-                let label_start = mid_x.saturating_sub(text_cells(label) / 2);
-                canvas.draw_text(label_start, y.saturating_sub(1), label);
-            } else {
-                // Vertical edge: draw the label beside the line at its midpoint
-                let x = rel.from_x;
-                let (top_y, bottom_y) = if rel.from_y < rel.to_y {
-                    (rel.from_y, rel.to_y)
-                } else {
-                    (rel.to_y, rel.from_y)
-                };
-                let mid_y = (top_y + bottom_y) / 2;
-                canvas.draw_text(x + 2, mid_y, label);
-            }
-        }
-    }
-
-    /// Map a travel direction onto the arrowhead direction pointing that way
-    fn head_dir(d: Dir) -> HeadDirection {
-        match d {
-            Dir::Up => HeadDirection::Up,
-            Dir::Down => HeadDirection::Down,
-            Dir::Left => HeadDirection::Left,
-            Dir::Right => HeadDirection::Right,
-        }
-    }
-
-    /// Corner glyph for a turn entered traveling `in_dir` and left traveling
-    /// `out_dir`
-    fn corner_char(&self, in_dir: Dir, out_dir: Dir) -> char {
-        if !self.is_unicode() {
-            return '+';
-        }
-        match (in_dir, out_dir) {
-            (Dir::Right, Dir::Down) | (Dir::Up, Dir::Left) => '┐',
-            (Dir::Left, Dir::Down) | (Dir::Up, Dir::Right) => '┌',
-            (Dir::Right, Dir::Up) | (Dir::Down, Dir::Left) => '┘',
-            (Dir::Left, Dir::Up) | (Dir::Down, Dir::Right) => '└',
-            _ => self.solid_h(),
-        }
-    }
-
-    /// True when the straight from→to segment computed by the layout does
-    /// not cut through any class or note box and actually lands on the
-    /// target box.
-    fn straight_is_clear(
-        &self,
-        rel: &PositionedRelationship,
-        layout: &ClassLayoutResult,
-        obstacles: &RectMask,
-    ) -> bool {
-        // Self-relationships keep the legacy rendering
-        if rel.from_class == rel.to_class {
-            return true;
-        }
-        if rel.from_y == rel.to_y {
-            // Horizontal: check the drawn open range between the boxes
-            let y = rel.from_y;
-            let (lo, hi) = (rel.from_x.min(rel.to_x), rel.from_x.max(rel.to_x));
-            !(lo..hi).any(|x| obstacles.contains(x, y))
-        } else {
-            // Vertical: the shared column must lie strictly inside both
-            // boxes and cross no other box on the way
-            let x = rel.from_x;
-            let inside = |c: &PositionedClass| c.width >= 3 && x > c.x && x <= c.x + c.width - 2;
-            let (Some(from), Some(to)) = (
-                layout.classes.iter().find(|c| c.name == rel.from_class),
-                layout.classes.iter().find(|c| c.name == rel.to_class),
-            ) else {
-                return true;
-            };
-            if !inside(from) || !inside(to) {
-                return false;
-            }
-            let (lo, hi) = (rel.from_y.min(rel.to_y), rel.from_y.max(rel.to_y));
-            !(lo..hi).any(|y| obstacles.contains(x, y))
-        }
-    }
-
-    /// Route a relationship around obstacles; `None` when no path exists
-    fn route_relationship(
-        &self,
-        canvas: &AsciiCanvas,
-        rel: &PositionedRelationship,
-        layout: &ClassLayoutResult,
-        obstacles: &RectMask,
-    ) -> Option<Vec<(usize, usize)>> {
-        let from = layout.classes.iter().find(|c| c.name == rel.from_class)?;
-        let to = layout.classes.iter().find(|c| c.name == rel.to_class)?;
-        let starts = router::perimeter(from.x, from.y, from.width, from.height, true);
-        let goals = router::perimeter(to.x, to.y, to.width, to.height, false);
-        let width = (layout.width + 8).max(canvas.width() + 2);
-        let height = (layout.height + 8).max(canvas.height() + 2);
-
-        let passable = |x: usize, y: usize, d: Dir| -> Pass {
-            if obstacles.contains(x, y) {
-                return Pass::Blocked;
-            }
-            match canvas.get_char(x, y) {
-                ' ' => Pass::Free,
-                // Plain edge lines: crossable perpendicular
-                '─' | '╌' | '-' | '.' => {
-                    if d.is_horizontal() {
-                        Pass::Blocked
-                    } else {
-                        Pass::Cross(2)
-                    }
-                }
-                '│' | '┆' | '|' | ':' => {
-                    if d.is_horizontal() {
-                        Pass::Cross(2)
-                    } else {
-                        Pass::Blocked
-                    }
-                }
-                // Namespace frame borders: crossable but expensive
-                '═' | '=' => {
-                    if d.is_horizontal() {
-                        Pass::Blocked
-                    } else {
-                        Pass::Cross(10)
-                    }
-                }
-                '║' | '#' => {
-                    if d.is_horizontal() {
-                        Pass::Cross(10)
-                    } else {
-                        Pass::Blocked
-                    }
-                }
-                // Namespace captions sit on the top border: allow a
-                // vertical crossing so boxed classes stay reachable
-                c if !d.is_horizontal() && c.is_alphanumeric() => Pass::Cross(12),
-                _ => Pass::Blocked,
-            }
-        };
-
-        router::route(width, height, &starts, &goals, &passable)
-    }
-
-    /// Direction from an attach cell toward the box it touches; falls back
-    /// to `fallback` when the cell is not directly adjacent
-    fn dir_toward_box(cell: (usize, usize), class: &PositionedClass, fallback: Dir) -> Dir {
-        let (x, y) = cell;
-        if y + 1 == class.y {
-            Dir::Down
-        } else if y == class.y + class.height {
-            Dir::Up
-        } else if x + 1 == class.x {
-            Dir::Right
-        } else if x == class.x + class.width {
-            Dir::Left
-        } else {
-            fallback
-        }
-    }
-
-    /// Draw a routed relationship path with corners, crossings and heads
-    fn draw_routed_relationship(
-        &self,
-        canvas: &mut AsciiCanvas,
-        rel: &PositionedRelationship,
-        path: &[(usize, usize)],
-        layout: &ClassLayoutResult,
-    ) {
-        let n = path.len();
-        if n == 0 {
-            return;
-        }
-        let from_box = layout.classes.iter().find(|c| c.name == rel.from_class);
-        let to_box = layout.classes.iter().find(|c| c.name == rel.to_class);
-        let h_char = self.line_char(rel.kind.line, true);
-        let v_char = self.line_char(rel.kind.line, false);
-        let cross = if self.is_unicode() { '┼' } else { '+' };
-
-        for i in 0..n {
-            let (x, y) = path[i];
-            let first_move = if n > 1 {
-                router::dir_between(path[0], path[1])
-            } else {
-                Dir::Down
-            };
-            // At the endpoints, pretend the line comes out of / goes into
-            // the attached box so the end cells connect visually.
-            let in_dir = if i == 0 {
-                from_box
-                    .map(|b| Self::dir_toward_box((x, y), b, first_move.opposite()).opposite())
-                    .unwrap_or(first_move)
-            } else {
-                router::dir_between(path[i - 1], path[i])
-            };
-            let out_dir = if i + 1 < n {
-                router::dir_between(path[i], path[i + 1])
-            } else {
-                let last_move = in_dir;
-                to_box
-                    .map(|b| Self::dir_toward_box((x, y), b, last_move))
-                    .unwrap_or(last_move)
-            };
-
-            // Heads point back into the from box / forward into the to box
-            if i == 0 {
-                let dir = in_dir.opposite();
-                if let Some(c) = self.head_char(rel.kind.from_head, Self::head_dir(dir)) {
-                    canvas.set_char(x, y, c);
-                    continue;
-                }
-            }
-            if i == n - 1 {
-                if let Some(c) = self.head_char(rel.kind.to_head, Self::head_dir(out_dir)) {
-                    canvas.set_char(x, y, c);
-                    continue;
-                }
-            }
-
-            let existing = canvas.get_char(x, y);
-            if existing != ' ' {
-                // Crossing another edge: mark it; leave frames untouched
-                if matches!(existing, '─' | '│' | '╌' | '┆' | '-' | '|' | '.' | ':') {
-                    canvas.set_char(x, y, cross);
-                }
-                continue;
-            }
-
-            let c = if in_dir == out_dir {
-                if in_dir.is_horizontal() {
-                    h_char
-                } else {
-                    v_char
-                }
-            } else {
-                self.corner_char(in_dir, out_dir)
-            };
-            canvas.set_char(x, y, c);
-        }
-    }
-
-    /// Cardinalities and label for a routed relationship
-    fn draw_routed_extras(
-        &self,
-        canvas: &mut AsciiCanvas,
-        rel: &PositionedRelationship,
-        path: &[(usize, usize)],
-    ) {
-        let n = path.len();
-        if n == 0 {
-            return;
-        }
-        let seg_dir = |i: usize| {
-            if n < 2 {
-                Dir::Down
-            } else if i == 0 {
-                router::dir_between(path[0], path[1])
-            } else {
-                router::dir_between(path[i - 1], path[i])
-            }
-        };
-
-        if let Some(card) = &rel.from_cardinality {
-            let (x, y) = path[0];
-            if seg_dir(0).is_horizontal() {
-                canvas.draw_text(x.min(x + 1), y.saturating_sub(1), card);
-            } else {
-                canvas.draw_text(x + 2, y, card);
-            }
-        }
-        if let Some(card) = &rel.to_cardinality {
-            let (x, y) = path[n - 1];
-            if seg_dir(n - 1).is_horizontal() {
-                canvas.draw_text(x, y.saturating_sub(1), card);
-            } else {
-                canvas.draw_text(x + 2, y, card);
-            }
-        }
-        if let Some(label) = &rel.label {
-            let mid = n / 2;
-            let (x, y) = path[mid];
-            if seg_dir(mid).is_horizontal() {
-                let start = x.saturating_sub(text_cells(label) / 2);
-                canvas.draw_text(start, y.saturating_sub(1), label);
-            } else {
-                canvas.draw_text(x + 2, y, label);
-            }
-        }
-    }
-
-    /// Render the layout to ASCII art
-    pub fn render(&self, layout: &ClassLayoutResult) -> Result<String> {
+    /// Render the layout to text
+    pub(crate) fn render(&self, layout: &ClassLayoutResult) -> String {
         if layout.classes.is_empty() && layout.notes.is_empty() {
-            return Ok(String::new());
+            return String::new();
         }
-
-        // Add extra space for relationship lines
-        let extra_height = if layout.relationships.is_empty() {
-            0
-        } else {
-            2
-        };
-        let mut canvas = AsciiCanvas::new(layout.width + 1, layout.height + extra_height + 1);
-
-        // Namespace frames behind everything else
+        let mut canvas = AsciiCanvas::new(layout.width, layout.height);
+        // Namespace frames (double lines) with the title on the top border
+        let double = BoxChars::double(self.charset);
         for ns in &layout.namespaces {
-            self.draw_namespace(&mut canvas, ns);
+            canvas.draw_frame(ns.rect, &double);
+            canvas.draw_text(ns.title.x, ns.title.y, &format!(" {} ", ns.name));
         }
-
-        // Box rectangles the relationship lines must not cut through
-        let obstacles = RectMask::new(
-            layout
-                .classes
-                .iter()
-                .map(|c| Rect::new(c.x, c.y, c.width, c.height))
-                .chain(
-                    layout
-                        .notes
-                        .iter()
-                        .map(|n| Rect::new(n.x, n.y, n.width, n.height)),
-                ),
-        );
-
-        let needs_route: Vec<bool> = layout
-            .relationships
-            .iter()
-            .map(|rel| !self.straight_is_clear(rel, layout, &obstacles))
-            .collect();
-
-        // Straight relationship lines first, then their arrow heads
-        for (rel, routed) in layout.relationships.iter().zip(&needs_route) {
-            if !routed {
-                self.draw_relationship_line(&mut canvas, rel);
-            }
-        }
-        for (rel, routed) in layout.relationships.iter().zip(&needs_route) {
-            if !routed {
-                self.draw_relationship_heads(&mut canvas, rel);
-            }
-        }
-
-        // Blocked relationships detour around occupied cells; when no
-        // route exists fall back to the straight line
-        let mut routed_paths: Vec<Option<Vec<(usize, usize)>>> =
-            vec![None; layout.relationships.len()];
-        for (i, rel) in layout.relationships.iter().enumerate() {
-            if !needs_route[i] {
-                continue;
-            }
-            match self.route_relationship(&canvas, rel, layout, &obstacles) {
-                Some(path) => {
-                    self.draw_routed_relationship(&mut canvas, rel, &path, layout);
-                    routed_paths[i] = Some(path);
-                }
-                None => {
-                    self.draw_relationship_line(&mut canvas, rel);
-                    self.draw_relationship_heads(&mut canvas, rel);
-                }
-            }
-        }
-
-        // Note connectors (before boxes so boxes overwrite crossings)
-        for note in &layout.notes {
-            self.draw_note_connector(&mut canvas, note);
-        }
-
-        // Class boxes on top
         for class in &layout.classes {
             self.draw_class(&mut canvas, class);
         }
-
-        // Note boxes
         for note in &layout.notes {
             self.draw_note(&mut canvas, note);
         }
-
-        // Cardinalities and labels last (visible on top)
-        for (i, rel) in layout.relationships.iter().enumerate() {
-            match &routed_paths[i] {
-                Some(path) => self.draw_routed_extras(&mut canvas, rel, path),
-                None => {
-                    self.draw_relationship_cardinalities(&mut canvas, rel);
-                    self.draw_relationship_label(&mut canvas, rel);
-                }
+        let routes: Vec<_> = layout.edges.iter().map(|e| e.route.clone()).collect();
+        draw_routes(&mut canvas, &routes, |e| {
+            let edge = &layout.edges[e];
+            EdgeGlyphs {
+                lines: match edge.line {
+                    LineStyle::Solid => Lines::solid(self.charset),
+                    LineStyle::Dashed => Lines::dotted(self.charset),
+                },
+                start: self.head(edge.heads.0),
+                end: self.head(edge.heads.1),
             }
+        });
+        for (text, x, y) in &layout.texts {
+            canvas.draw_text(*x, *y, text);
         }
-
-        Ok(canvas.to_string())
+        with_footnotes(canvas.to_string(), &layout.footnotes)
     }
 
-    /// Convenience method to render directly from database
+    /// Lay out and render a class diagram
     pub fn render_database(&self, database: &ClassDatabase) -> Result<String> {
-        let layout = ClassLayoutAlgorithm::new();
-        let result = layout.layout(database)?;
-        self.render(&result)
+        Ok(self.render(&layout(database)))
     }
 }
 
@@ -923,8 +332,8 @@ mod tests {
 
         assert!(result.contains("Animal"));
         assert!(result.contains("Dog"));
-        // Inheritance triangle points at Animal (the from/parent side, on the left)
-        assert!(result.contains("│◁"));
+        // The inheritance triangle points at Animal (the parent, above Dog)
+        assert!(result.contains('△'), "{result}");
     }
 
     #[test]
@@ -961,8 +370,8 @@ mod tests {
         let renderer = ClassRenderer::new();
         let result = renderer.render_database(&db).unwrap();
 
-        // Arrow points at Order (the to side, on the right)
-        assert!(result.contains(">│"));
+        // The arrow points at Order (the target, below Customer)
+        assert!(result.contains('v'), "{result}");
     }
 
     #[test]
@@ -980,8 +389,8 @@ mod tests {
         let renderer = ClassRenderer::new();
         let result = renderer.render_database(&db).unwrap();
 
-        assert!(result.contains('◁'));
-        assert!(result.contains('▷'));
+        // One triangle at each end
+        assert!(result.contains('△') && result.contains('▽'), "{result}");
     }
 
     #[test]
@@ -1016,10 +425,9 @@ mod tests {
         let renderer = ClassRenderer::new();
         let result = renderer.render_database(&db).unwrap();
 
-        // Both cardinalities on the line row
-        let line = result.lines().find(|l| l.contains('>')).unwrap();
-        assert!(line.contains('1'));
-        assert!(line.contains('*'));
+        // Each cardinality stands near its end
+        let row = |c: char| result.lines().position(|l| l.contains(c)).unwrap();
+        assert!(row('1') < row('*'), "{result}");
     }
 
     #[test]
@@ -1055,8 +463,8 @@ mod tests {
 
         assert!(result.contains("can fly"));
         assert!(result.contains("can swim"));
-        // Dashed connector to the class
-        assert!(result.contains('┆'));
+        // A dotted connector to the class
+        assert!(result.contains('┄') || result.contains('┆'), "{result}");
     }
 
     #[test]
