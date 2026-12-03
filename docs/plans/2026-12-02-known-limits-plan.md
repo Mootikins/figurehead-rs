@@ -250,6 +250,10 @@ Class: layout change for state.
 
 **B16. Clean up and document (S).** Remove each remaining `Dir` and corner copy. Add "graph diagrams" to `AGENTS.md`. Remove the fixed limits from `CHANGELOG.md`. Stop: `tests/layout_invariants.rs` has no `ignore`.
 
+Open items for B16 (recorded during B9 and B10, no work yet):
+- Trunk preference: a route that joins a shared trunk (same target, style and mark) gets a lower cost, so that inheritance edges into one parent form one UML tree. The router has no step that is free with an extra cost; class and C4 used the router, and since B10 only the core uses it.
+- `demo/classchart.html#11` has 3 crossings (1 before B9). The cause is not known.
+
 ### What the core makes unnecessary
 
 Write no separate fix for limits 2, 3 and 8, or for the layout part of limit 5. B11, B14 and B12 fix them.
