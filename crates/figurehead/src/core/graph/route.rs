@@ -132,6 +132,23 @@ impl Boxes {
         self
     }
 
+    /// The box of the innermost group that holds both ends of `edge`: the
+    /// route and the labels of the edge stay inside it (R8)
+    pub fn wall(&self, edge: &Edge) -> Option<Rect> {
+        let mut at = match edge.from {
+            End::Node(v) => self.node_group[v.0],
+            End::Group(h) => self.group_parent[h.0],
+        };
+        for _ in 0..=self.groups.len() {
+            let g = at?;
+            if self.inside(edge.to, g) {
+                return Some(self.groups[g.0].rect);
+            }
+            at = self.group_parent[g.0];
+        }
+        None
+    }
+
     /// True if `end` is inside group `g` (see `Graph::inside`)
     fn inside(&self, end: End, g: GroupId) -> bool {
         inside(
@@ -252,6 +269,7 @@ pub(crate) fn route_with(
             statics: &statics,
             grid: &grid,
             edge: e,
+            wall: boxes.wall(&edges[e]),
         };
         let fits = route
             .as_ref()
@@ -270,6 +288,7 @@ pub(crate) fn route_with(
             statics: &statics,
             grid: &grid,
             edge: e,
+            wall: boxes.wall(&edges[e]),
         };
         if search.agrees(&route.cells, &runs[e]) {
             grid.add_route(edges, e, &route.cells, &runs[e]);
@@ -314,6 +333,7 @@ pub(crate) fn route_with(
             statics: &statics,
             grid: &grid,
             edge: e,
+            wall: boxes.wall(&edges[e]),
         };
         let (cells, fallback) = match search.edge_cells(&runs[e]) {
             Ok(cells) => (cells, false),
@@ -406,6 +426,7 @@ pub(crate) fn route_fallbacks(
                 statics: &statics,
                 grid: &grid,
                 edge: e,
+                wall: boxes.wall(&edges[e]),
             };
             let found = search.around(&fixed, &nodes);
             let edge = &edges[e];
@@ -851,6 +872,13 @@ struct Search<'a> {
     statics: &'a Statics,
     grid: &'a Grid,
     edge: usize,
+    /// The group box that the route stays inside (see `Boxes::wall`)
+    wall: Option<Rect>,
+}
+
+/// True if `cell` is not inside the border of `wall`
+fn beyond(wall: Option<Rect>, (x, y): (usize, usize)) -> bool {
+    wall.is_some_and(|w| x <= w.x || y <= w.y || x + 1 >= w.right() || y + 1 >= w.bottom())
 }
 
 impl Search<'_> {
@@ -968,7 +996,8 @@ impl Search<'_> {
                 _ => false,
             }
         });
-        leaves && enters && lanes && connected && clear
+        let inside = !cells.iter().any(|&c| beyond(self.wall, c));
+        leaves && enters && lanes && connected && clear && inside
     }
 
     /// True if `cells` shares no cell against the rules with the routes and
@@ -1108,6 +1137,9 @@ impl Search<'_> {
             starts.iter().chain(&goals).map(|e| (e.x, e.y)).collect();
         let strict = |x: usize, y: usize, d: Dir| {
             let on_route = || !ends.contains(&(x, y)) && self.grid.visits.contains_key(&(x, y));
+            if beyond(self.wall, (x, y)) {
+                return Pass::Blocked;
+            }
             match fixed[y * size.w + x] {
                 Fixed::Blocked => Pass::Blocked,
                 // A terminal on a group border: the line starts there.
@@ -1481,6 +1513,9 @@ impl Search<'_> {
         d: Dir,
         terminal: Option<Option<CellMark>>,
     ) -> Pass {
+        if beyond(self.wall, cell) {
+            return Pass::Blocked;
+        }
         let axis = Axis::of(d);
         let mut cross = match fixed {
             Fixed::Free => false,
@@ -2190,6 +2225,34 @@ mod tests {
         numbers.sort_unstable();
         assert!(numbers.len() >= 10, "{numbers:?}");
         assert_eq!(numbers, (1..=numbers.len()).collect::<Vec<_>>());
+    }
+
+    /// Review b4, item I1 (b12-foot.mmd): two groups, each with one node
+    /// and six self loops with long labels, and an edge between the nodes.
+    /// The loops and their labels stay inside their group.
+    #[test]
+    fn self_loops_in_a_group_stay_inside_it() {
+        let mut list = Vec::new();
+        for v in 0..2 {
+            for _ in 0..6 {
+                let mut e = edge(n(v), n(v));
+                e.labels.middle = Some(Size::new(22, 1));
+                list.push(e);
+            }
+        }
+        list.push(edge(n(0), n(1)));
+        let g = graph(
+            Direction::LeftRight,
+            vec![node(7, 5, Some(0)), node(7, 5, Some(1))],
+            vec![group(None, Size::new(4, 1)), group(None, Size::new(4, 1))],
+            list,
+        );
+        let out = layout(&g);
+        let outside: Vec<_> = check(&g, &out)
+            .into_iter()
+            .filter(|v| v.rule == super::super::Rule::LeavesGroup)
+            .collect();
+        assert_eq!(outside, []);
     }
 
     /// Four edges from one node with one style share a trunk, unless they

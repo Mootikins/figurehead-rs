@@ -6,7 +6,7 @@
 //! along the ranks, with its rank band.
 
 use super::labels::{Place, Unplaced};
-use super::{Edge, End, Ranks, Route, Stuck};
+use super::{Edge, End, GroupId, Ranks, Route, Stuck};
 
 /// The first and the last rank of an end, or `None` (a note, an empty
 /// group)
@@ -51,6 +51,10 @@ pub(super) struct Growth {
     pub room: Vec<(usize, usize)>,
     /// More cells beside each node (the node gap of the whole graph)
     pub everywhere: usize,
+    /// More cells between the border of a group and its members:
+    /// `(group, cells)`. A route or a label inside a group stays inside
+    /// it (R8), so the margin of the layout does not help it.
+    pub pads: Vec<(usize, usize)>,
 }
 
 impl Growth {
@@ -58,6 +62,7 @@ impl Growth {
         self.margin == 0
             && self.everywhere == 0
             && self.room.is_empty()
+            && self.pads.is_empty()
             && self.gaps.iter().all(|&g| g == 0)
     }
 
@@ -75,6 +80,12 @@ impl Growth {
                 .iter()
                 .map(|&(v, a)| (v, half(a)))
                 .filter(|r| r.1 > 0)
+                .collect(),
+            pads: self
+                .pads
+                .iter()
+                .map(|&(g, a)| (g, half(a)))
+                .filter(|p| p.1 > 0)
                 .collect(),
         }
     }
@@ -102,7 +113,17 @@ pub(super) fn growth(
     stuck: &[Stuck],
     rounds: [(&[Stuck], &[Unplaced]); 2],
     unplaced: &[Unplaced],
+    walls: &[Option<GroupId>],
 ) -> Growth {
+    let mut pads: Vec<(usize, usize)> = Vec::new();
+    let mut pad = |e: usize, by: usize| {
+        if let Some(g) = walls.get(e).copied().flatten() {
+            match pads.iter_mut().find(|p| p.0 == g.0) {
+                Some(p) => p.1 = p.1.max(by),
+                None => pads.push((g.0, by)),
+            }
+        }
+    };
     let [before, older] = rounds;
     let mut rowless = vec![0; ranks.bands.len().saturating_sub(1)];
     let mut everywhere = 0;
@@ -133,6 +154,7 @@ pub(super) fn growth(
         if !own || before.0.contains(s) {
             margin = 2;
             beside(&edges[e], 2);
+            pad(e, 2);
         }
         if before.0.contains(s) && older.0.contains(s) {
             everywhere = 2;
@@ -152,6 +174,9 @@ pub(super) fn growth(
         let again = before.1.iter().any(|b| b.same(u));
         if !own || again {
             beside(&edges[u.edge], across + 2);
+        }
+        if again {
+            pad(u.edge, 2);
         }
         if again && older.1.iter().any(|b| b.same(u)) {
             everywhere = everywhere.max(across + 2);
@@ -182,11 +207,13 @@ pub(super) fn growth(
         .zip(&rowless)
         .for_each(|(a, r)| *a = (*a).max(*r));
     room.sort_unstable();
+    pads.sort_unstable();
     Growth {
         gaps: add,
         margin,
         room,
         everywhere,
+        pads,
     }
 }
 

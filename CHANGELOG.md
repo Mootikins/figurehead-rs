@@ -136,6 +136,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   because they do not agree on these widths.
 ### Fixed
 
+- Graph layout: a line between two members of a group (a subgraph, a
+  namespace) and its labels stay inside the group. Before, a self loop or a
+  label could go out over the border and come back. A group now grows
+  inside when such a line or label has no room.
+
 - ER: in LR and RL, a line met an entity box on the divider row below its
   name, and the divider became `┼`. The side ports of an entity are now the
   attribute rows, as for a class box.

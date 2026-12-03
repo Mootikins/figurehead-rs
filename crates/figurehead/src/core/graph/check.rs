@@ -47,6 +47,9 @@ pub(crate) enum Rule {
     /// the same ends, neither has all its cells in the other route: the
     /// reader must see both.
     SharedCell,
+    /// R8. The route and the labels of an edge whose two ends are inside a
+    /// group stay inside the border of that group (review b4, item I1).
+    LeavesGroup,
 }
 
 /// One route cell
@@ -118,9 +121,54 @@ pub(crate) fn check(graph: &Graph, layout: &Layout) -> Vec<Violation> {
     check_cells(layout, &visits, &mut found);
     check_shared(graph, layout, &visits, &mut found);
     check_labels(graph, layout, &visits, &mut found);
+    check_inside(graph, layout, &mut found);
     found.sort_unstable();
     found.dedup();
     found
+}
+
+/// The innermost group that holds both ends of `edge`, if any
+pub(crate) fn holder(graph: &Graph, edge: &Edge) -> Option<GroupId> {
+    let mut at = match edge.from {
+        End::Node(v) => graph.group_of(v),
+        End::Group(h) => graph.groups.get(h.0).and_then(|g| g.parent),
+    };
+    for _ in 0..=graph.groups.len() {
+        let g = at?;
+        if graph.inside(edge.to, g) {
+            return Some(g);
+        }
+        at = graph.groups.get(g.0).and_then(|h| h.parent);
+    }
+    None
+}
+
+/// R8: the route and labels of an edge inside a group stay inside it
+fn check_inside(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) {
+    for (e, (edge, route)) in graph.edges.iter().zip(&layout.edges).enumerate() {
+        let (Some(route), Some(g)) = (route, holder(graph, edge)) else {
+            continue;
+        };
+        let Some(b) = layout.groups.get(g.0) else {
+            continue;
+        };
+        let inner = interior(&b.rect);
+        let cells = route.cells.iter().all(|&(x, y)| inner.contains_point(x, y));
+        let labels = route.labels.places().into_iter().flatten().all(|r| {
+            r.x >= inner.x
+                && r.y >= inner.y
+                && r.right() <= inner.right()
+                && r.bottom() <= inner.bottom()
+        });
+        if !cells || !labels {
+            add(
+                found,
+                Rule::LeavesGroup,
+                Item::Edge(EdgeId(e)),
+                Some(Item::Group(g)),
+            );
+        }
+    }
 }
 
 fn add(found: &mut Vec<Violation>, rule: Rule, item: Item, other: Option<Item>) {
@@ -705,6 +753,28 @@ mod tests {
         (graph, layout)
     }
 
+    #[test]
+    fn a_route_or_label_that_leaves_its_group_is_found() {
+        // Edge 0 (A to B, both in group 0) goes out over the right border
+        // (column 8) and back.
+        let (graph, mut layout) = group();
+        layout.edges[0] = route(&path(&[(4, 5), (4, 6), (10, 6), (10, 7), (4, 7), (4, 8)]));
+        assert!(rules(&graph, &layout).contains(&Rule::LeavesGroup));
+        // A label of edge 0 outside the group
+        let (mut graph, mut layout) = group();
+        middle_label(
+            &mut graph,
+            &mut layout,
+            0,
+            Size::new(3, 1),
+            Rect::new(10, 7, 3, 1),
+        );
+        assert!(rules(&graph, &layout).contains(&Rule::LeavesGroup));
+        // Edge 1 ends at the border from outside: no member edge
+        let (graph, layout) = group();
+        assert!(!rules(&graph, &layout).contains(&Rule::LeavesGroup));
+    }
+
     fn middle_label(graph: &mut Graph, layout: &mut Layout, edge: usize, want: Size, got: Rect) {
         graph.edges[edge].labels.middle = Some(want);
         layout.edges[edge].as_mut().unwrap().labels.middle = Some(got);
@@ -924,7 +994,7 @@ mod tests {
             Size::new(2, 1),
             Rect::new(7, 6, 2, 1),
         );
-        assert_eq!(rules(&graph, &layout), [Rule::Label]);
+        assert_eq!(rules(&graph, &layout), [Rule::Label, Rule::LeavesGroup]);
     }
 
     // R3

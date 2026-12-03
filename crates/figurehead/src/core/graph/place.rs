@@ -173,6 +173,8 @@ struct Parts<'a> {
     /// Each node with its notes
     feet: Vec<Foot>,
     group_notes: Vec<NoteList>,
+    /// More cells between the border of each group and its members
+    pad: &'a [usize],
 }
 
 /// The result of step 4
@@ -303,9 +305,10 @@ fn measure(parts: &Parts, pos: &[usize]) -> Widths {
             width = content;
             continue;
         };
+        let more = parts.pad.get(c).copied().unwrap_or(0);
         let margin = frame.sides(Sides {
-            top: border + group.title.h.saturating_sub(1),
-            ..Sides::splat(border)
+            top: border + more + group.title.h.saturating_sub(1),
+            ..Sides::splat(border + more)
         });
         // The group is tall enough for its title and for each note on its
         // left or right side, so that a note does not reach another rank.
@@ -523,13 +526,19 @@ fn position(parts: &Parts, widths: &Widths, rows: &Rows) -> Rects {
 /// Find a rectangle for each node and group of `graph`, and a lane for
 /// each long edge.
 pub(crate) fn place(graph: &Graph) -> Placement {
-    place_with(graph, &[], &[])
+    place_with(graph, &[], &[], &[])
 }
 
 /// Find the rectangles and lanes of `graph`, with `grow[r]` more cells in
 /// the gap after rank `r`, and `room[v]` more cells on each side of node
-/// `v` across the ranks (for the retry of `layout`).
-pub(crate) fn place_with(graph: &Graph, grow: &[usize], room: &[usize]) -> Placement {
+/// `v` across the ranks, and `pad[g]` more cells between the border of
+/// group `g` and its members (for the retry of `layout`).
+pub(crate) fn place_with(
+    graph: &Graph,
+    grow: &[usize],
+    room: &[usize],
+    pad: &[usize],
+) -> Placement {
     let _span = span!(
         Level::DEBUG,
         "place",
@@ -576,6 +585,7 @@ pub(crate) fn place_with(graph: &Graph, grow: &[usize], room: &[usize]) -> Place
         ranked: &ranked,
         feet,
         group_notes,
+        pad,
     };
 
     let widths = measure(&parts, &pos);

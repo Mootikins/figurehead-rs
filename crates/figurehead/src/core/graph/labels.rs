@@ -19,7 +19,9 @@
 
 use std::collections::HashMap;
 
-use super::{straight_at, Axis, Edge, EdgeLabels, FastMap, Occupied, Rect, Route, Size, NEAR_END};
+use super::{
+    straight_at, Axis, Boxes, Edge, EdgeLabels, FastMap, Occupied, Rect, Route, Size, NEAR_END,
+};
 
 /// The most route cells that the stage tries for one label
 const ANCHORS: usize = 64;
@@ -62,9 +64,17 @@ pub(crate) fn place_labels(
     edges: &[Edge],
     routes: &[Option<Route>],
     occupied: &Occupied,
-    size: Size,
+    boxes: &Boxes,
     notes_before: usize,
 ) -> (Vec<EdgeLabels<Rect>>, Vec<Unplaced>) {
+    let size = boxes.size;
+    // The labels of an edge inside a group stay inside its border (R8).
+    let walls: Vec<Option<Rect>> = edges.iter().map(|e| boxes.wall(e)).collect();
+    let within = |e: usize, r: &Rect| {
+        walls[e].is_none_or(|w| {
+            r.x > w.x && r.y > w.y && r.right() < w.right() && r.bottom() < w.bottom()
+        })
+    };
     let mut placed = Placed::default();
     let mut unplaced = Vec::new();
     let mut out = vec![EdgeLabels::default(); edges.len()];
@@ -83,7 +93,8 @@ pub(crate) fn place_labels(
         for (place, label) in wanted {
             let Some(label) = label else { continue };
             let free = |r: &Rect| {
-                r.right() <= size.w
+                within(e, r)
+                    && r.right() <= size.w
                     && r.bottom() <= size.h
                     && !placed.overlaps(r)
                     && cells_of(r).all(|c| {
@@ -142,7 +153,8 @@ pub(crate) fn place_labels(
         };
         // A fallback can stand outside the layout, which then grows.
         let fits = |r: &Rect| {
-            !placed.overlaps(r)
+            within(u.edge, r)
+                && !placed.overlaps(r)
                 && !rows.iter().any(|o| near_in_row(o, r))
                 && cells_of(r).all(|c| {
                     c.0 >= size.w || c.1 >= size.h || (!ends.contains(&c) && occupied.is_open(c))
@@ -163,10 +175,13 @@ pub(crate) fn place_labels(
             // takes free cells; if none are free, cells of other routes.
             let outside = |c: (usize, usize)| c.0 >= size.w || c.1 >= size.h;
             let free = |r: &Rect| {
-                !placed.overlaps(r) && cells_of(r).all(|c| outside(c) || occupied.is_free(c))
+                within(u.edge, r)
+                    && !placed.overlaps(r)
+                    && cells_of(r).all(|c| outside(c) || occupied.is_free(c))
             };
             let open = |r: &Rect| {
-                !placed.overlaps(r)
+                within(u.edge, r)
+                    && !placed.overlaps(r)
                     && cells_of(r)
                         .all(|c| outside(c) || (!ends.contains(&c) && occupied.is_open(c)))
             };

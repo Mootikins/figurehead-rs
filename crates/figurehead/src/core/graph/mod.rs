@@ -497,7 +497,10 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
     }
     let mut grow: Vec<usize> = Vec::new();
     let mut room = vec![0; graph.nodes.len()];
-    let placed = place_with(graph, &grow, &room);
+    let mut pad = vec![0; graph.groups.len()];
+    // The group that holds both ends of each edge (R8)
+    let walls: Vec<Option<GroupId>> = edges.iter().map(|e| check::holder(graph, e)).collect();
+    let placed = place_with(graph, &grow, &room, &pad);
     let mut ranks = placed.ranks.clone();
     let mut margin = route::MARGIN;
     let mut boxes = Boxes::new(graph, placed).grown(margin);
@@ -507,7 +510,7 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
         edges,
         &routed.routes,
         &routed.occupied,
-        boxes.size,
+        &boxes,
         notes_before,
     );
     // The layout may grow to at most 4 times its first width plus height.
@@ -527,13 +530,14 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
             &routed.stuck,
             [(&before.0, &before.1), (&older.0, &older.1)],
             &unplaced,
+            &walls,
         );
         // Place with the growth. A layout that would pass the limit takes
         // half of the growth, and so on, until it fits or nothing is left.
         let mut add = add;
-        let (placed, next_grow, next_room) = loop {
+        let (placed, next_grow, next_room, next_pad) = loop {
             if add.is_empty() {
-                break (None, Vec::new(), Vec::new());
+                break (None, Vec::new(), Vec::new(), Vec::new());
             }
             let mut g = grow.clone();
             g.resize(add.gaps.len().max(g.len()), 0);
@@ -543,10 +547,14 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
                 r[v] += by;
             }
             r.iter_mut().for_each(|r| *r += add.everywhere);
-            let placed = place_with(graph, &g, &r);
+            let mut p = pad.clone();
+            for &(g, by) in &add.pads {
+                p[g] += by;
+            }
+            let placed = place_with(graph, &g, &r, &p);
             let m = 2 * (margin + add.margin);
             if placed.size.w + placed.size.h + 2 * m <= cap {
-                break (Some(placed), g, r);
+                break (Some(placed), g, r, p);
             }
             add = add.halved();
         };
@@ -554,6 +562,7 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
         older = std::mem::replace(&mut before, (routed.stuck.clone(), unplaced.clone()));
         grow = next_grow;
         room = next_room;
+        pad = next_pad;
         let old_margin = margin;
         margin += add.margin;
         // The failed edges, the edges that share an end with them (their
@@ -609,7 +618,7 @@ fn layout_flat(graph: &Graph, notes_before: usize) -> Layout {
             edges,
             &routed.routes,
             &routed.occupied,
-            boxes.size,
+            &boxes,
             notes_before,
         );
         // Stop when the failures do not fall in two rounds.
@@ -694,7 +703,7 @@ pub(crate) fn layout_placed(
     // (`Best::finish`), so that the two paths cannot differ there.
     let _budget = router::Budget::new(work_budget(boxes.size, edges.len()));
     let routed = route(&boxes, edges);
-    let (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size, 0);
+    let (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, &boxes, 0);
     let best = Best::of(&boxes, &routed, &labels, &unplaced);
     let (out, (x0, y0)) = best.finish(edges, 0).trimmed_by();
     (out, (margin - x0, margin - y0))
@@ -741,7 +750,7 @@ impl Best {
         let (labels, unplaced) = if routes.iter().flatten().any(|r| r.fallback) {
             router::set_budget(work_budget(self.boxes.size, edges.len()));
             let occupied = route::route_fallbacks(&self.boxes, edges, &mut routes);
-            place_labels(edges, &routes, &occupied, self.boxes.size, notes_before)
+            place_labels(edges, &routes, &occupied, &self.boxes, notes_before)
         } else {
             (self.labels, self.unplaced)
         };
