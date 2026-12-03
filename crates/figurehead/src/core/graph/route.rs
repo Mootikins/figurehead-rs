@@ -1447,8 +1447,14 @@ impl Search<'_> {
         };
         let ends = (&local(starts)[..], &local(goals)[..]);
         // A straight, L or Z path first; the search only if none is legal
-        let (path, touched) = match router::simple(window.w, window.h, ends, &passable) {
+        // The cheap path on free cells, then the search. A spent work
+        // budget skips the search: then the cheap path may cross a line.
+        let (path, touched) = match router::simple(window.w, window.h, ends, &passable, false) {
             Some(path) => (Some(path), false),
+            None if router::spent() => (
+                router::simple(window.w, window.h, ends, &passable, true),
+                false,
+            ),
             None => router::route_in(window.w, window.h, ends, &passable, true),
         };
         // The result is final (true) if the search did not meet the border
@@ -1638,6 +1644,36 @@ mod tests {
         let wall = out.nodes[2];
         let around = |&(x, _): &(usize, usize)| x < wall.x || x >= wall.right();
         assert!(route.cells.iter().any(around), "{:?}", route.cells);
+    }
+
+    /// With a spent work budget the search does not run: an edge that
+    /// needs a crossing then takes the cheap path with the crossing, not
+    /// the fallback route.
+    #[test]
+    fn a_spent_budget_gives_a_cheap_path_with_a_crossing() {
+        // Nodes 0 and 1 above, 2 and 3 below; the edges 0 -> 3 and 1 -> 2
+        // cross.
+        let mut g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, None); 4],
+            vec![],
+            edges(&[(0, 3), (1, 2), (0, 2), (1, 3)]),
+        );
+        g.spacing.rank_gap = 5;
+        let boxes = Boxes::new(&g, super::super::place(&g)).grown(MARGIN);
+        let routed = {
+            let _budget = router::Budget::new(0);
+            route(&boxes, &g.edges)
+        };
+        assert_eq!(routed.stuck, []);
+        let routes: Vec<&Route> = routed.routes.iter().flatten().collect();
+        assert!(routes.iter().all(|r| !r.fallback));
+        let crossed = routes.iter().enumerate().any(|(k, a)| {
+            routes[k + 1..]
+                .iter()
+                .any(|b| a.cells.iter().any(|c| b.cells.contains(c)))
+        });
+        assert!(crossed);
     }
 
     fn edges(pairs: &[(usize, usize)]) -> Vec<Edge> {
