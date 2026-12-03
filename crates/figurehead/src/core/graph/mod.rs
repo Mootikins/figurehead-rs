@@ -493,7 +493,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
     let mut ranks = placed.ranks.clone();
     let mut margin = route::MARGIN;
     let mut boxes = Boxes::new(graph, placed).grown(margin);
-    router::set_budget(work_budget(boxes.size, edges.len()));
+    let _budget = router::Budget::new(work_budget(boxes.size, edges.len()));
     let mut routed = route(&boxes, edges);
     let (mut labels, mut unplaced) =
         place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
@@ -604,9 +604,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
             }
         }
     }
-    let out = best.layout(edges);
-    router::set_budget(u64::MAX);
-    out
+    best.layout(edges)
 }
 
 /// The search states that the route searches of one layout may visit
@@ -675,12 +673,11 @@ pub(crate) fn layout_placed(
     .grown(margin);
     // One round, with the same end as the last round of `layout`
     // (`Best::finish`), so that the two paths cannot differ there.
-    router::set_budget(work_budget(boxes.size, edges.len()));
+    let _budget = router::Budget::new(work_budget(boxes.size, edges.len()));
     let routed = route(&boxes, edges);
     let (labels, unplaced) = place_labels(edges, &routed.routes, &routed.occupied, boxes.size);
     let best = Best::of(&boxes, &routed, &labels, &unplaced);
     let (out, (x0, y0)) = best.finish(edges).trimmed_by();
-    router::set_budget(u64::MAX);
     (out, (margin - x0, margin - y0))
 }
 

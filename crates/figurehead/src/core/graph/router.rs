@@ -307,6 +307,23 @@ pub fn set_budget(states: u64) {
     BUDGET.with(|b| b.set(states));
 }
 
+/// The work budget of one layout: `set_budget` while it lives, and no
+/// limit after it, also after a panic
+pub struct Budget;
+
+impl Budget {
+    pub fn new(states: u64) -> Self {
+        set_budget(states);
+        Budget
+    }
+}
+
+impl Drop for Budget {
+    fn drop(&mut self) {
+        set_budget(u64::MAX);
+    }
+}
+
 /// True if the budget still has room for one more state (and spend it)
 pub fn spend() -> bool {
     BUDGET.with(|b| {
@@ -708,6 +725,18 @@ mod tests {
                 Pass::Free
             }
         }
+    }
+
+    /// A panic in a layout does not leave its budget for the next one.
+    #[test]
+    fn the_budget_ends_with_its_guard() {
+        let caught = std::panic::catch_unwind(|| {
+            let _budget = Budget::new(0);
+            assert!(spent());
+            panic!("a layout fails");
+        });
+        assert!(caught.is_err());
+        assert!(!spent());
     }
 
     #[test]
