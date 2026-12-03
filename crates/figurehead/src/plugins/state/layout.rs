@@ -1,714 +1,367 @@
-//! State diagram layout algorithm
+//! State diagram layout on the graph core (plan item B14).
 //!
-//! Positions states and transitions for rendering.
+//! The state tree becomes one `Graph`: each state is a node, each
+//! composite state is a group with its own layout (`GroupFlow::Own`), and
+//! each concurrent region is a group in its composite. A work list, not a
+//! recursion, walks the nested databases, so a deep nest needs no deep
+//! stack. A note is a node beside its state, with a dotted connector.
 
-use super::database::{StateDatabase, StateKind, END_TERMINAL, START_TERMINAL};
-use crate::core::{text_cells, LayoutAlgorithm, NodeShape};
-use anyhow::Result;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashMap;
 
-/// Width of the choice diamond glyph area
+use tracing::{debug, span, Level};
+
+use super::database::{NotePosition, StateDatabase, StateKind, END_TERMINAL, START_TERMINAL};
+use crate::core::graph::{
+    self, Edge, EdgeLabels, End, Graph, Group, GroupFlow, GroupId, Item, Layout, MarkKind, Marks,
+    Node, NodeId, Side, Sides, Size, Spacing, Span, StyleClass,
+};
+use crate::core::{text_cells, wrap_label, Direction, NodeShape};
+
+/// The width of a choice diamond
 const CHOICE_WIDTH: usize = 5;
-/// Width of the fork/join bar
+/// The width of a fork or join bar
 const BAR_WIDTH: usize = 9;
+/// The smallest width of a state box
+const MIN_STATE_WIDTH: usize = 8;
+/// The most text columns in a note before it wraps
+const NOTE_WRAP_WIDTH: usize = 28;
 
-/// Type alias for rank layout info: (state dimensions, max height, row width)
-type RankInfo = (Vec<(usize, usize)>, usize, usize);
-
-/// Type alias for column layout info: (state dimensions, column width,
-/// column height)
-type ColInfo = (Vec<(usize, usize)>, usize, usize);
-
-/// Layout flow orientation, from the mermaid `direction` statement
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Orientation {
-    /// TB / TD (default): flow top to bottom
-    #[default]
-    TopBottom,
-    /// BT: flow bottom to top
-    BottomTop,
-    /// LR: flow left to right
-    LeftRight,
-    /// RL: flow right to left
-    RightLeft,
+/// What a node of the graph draws
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// A state box with its label
+    State(String),
+    /// The start or the end terminal
+    Terminal {
+        start: bool,
+    },
+    Choice,
+    /// A fork or a join bar
+    Bar,
+    /// A note box with its lines
+    Note(Vec<String>),
 }
 
-impl Orientation {
-    /// Map a mermaid direction string to an orientation
-    pub fn from_direction(direction: Option<&str>) -> Self {
-        match direction {
-            Some("BT") => Orientation::BottomTop,
-            Some("LR") => Orientation::LeftRight,
-            Some("RL") => Orientation::RightLeft,
-            _ => Orientation::TopBottom,
-        }
+/// The line style of an edge
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Line {
+    /// A transition, with an arrow at its end
+    Transition,
+    /// The dotted connector of a note
+    Note,
+}
+
+/// The layout of a state diagram, ready to draw
+#[derive(Debug, Default)]
+pub(crate) struct StateLayout {
+    pub layout: Option<Layout>,
+    /// What each node of the layout draws
+    pub shapes: Vec<Shape>,
+    /// The title of each group (empty for a region) and its depth
+    pub groups: Vec<(String, usize)>,
+    /// The line style of each edge
+    pub lines: Vec<Line>,
+    /// The label texts at their cells
+    pub texts: Vec<(String, usize, usize)>,
+    pub footnotes: Vec<String>,
+    pub problems: Vec<(String, String)>,
+}
+
+/// The direction of a `direction` statement; `None` for no statement
+fn direction_of(text: Option<&str>) -> Option<Direction> {
+    match text? {
+        "BT" => Some(Direction::BottomUp),
+        "LR" => Some(Direction::LeftRight),
+        "RL" => Some(Direction::RightLeft),
+        "TB" | "TD" => Some(Direction::TopDown),
+        _ => None,
     }
-
-    /// True for LR / RL layouts
-    pub fn is_horizontal(self) -> bool {
-        matches!(self, Orientation::LeftRight | Orientation::RightLeft)
-    }
 }
 
-/// Positioned state for rendering
-#[derive(Debug, Clone)]
-pub struct PositionedState {
-    pub id: String,
-    pub label: String,
-    pub shape: NodeShape,
-    pub x: usize,
-    pub y: usize,
-    pub width: usize,
-    pub height: usize,
-    pub rank: usize,
+/// The size of a state box for `label`
+fn state_size(label: &str) -> Size {
+    Size::new((text_cells(label) + 4).max(MIN_STATE_WIDTH), 3)
 }
 
-/// Positioned transition for rendering
-#[derive(Debug, Clone)]
-pub struct PositionedTransition {
-    pub from_id: String,
-    pub to_id: String,
-    pub label: Option<String>,
-    pub from_x: usize,
-    pub from_y: usize,
-    pub to_x: usize,
-    pub to_y: usize,
+/// One nested database on the work list
+struct Work<'a> {
+    db: &'a StateDatabase,
+    /// The group of its states (`None` at the top level)
+    group: Option<GroupId>,
+    direction: Direction,
 }
 
-/// Layout result containing positioned elements
-#[derive(Debug, Clone)]
-pub struct StateLayoutResult {
-    pub states: Vec<PositionedState>,
-    pub transitions: Vec<PositionedTransition>,
-    pub width: usize,
-    pub height: usize,
-    pub orientation: Orientation,
-}
-
-/// State diagram layout algorithm
-pub struct StateLayoutAlgorithm {
-    /// Minimum state box width
-    min_state_width: usize,
-    /// State box height (for normal states)
-    state_height: usize,
-    /// Terminal state size
-    terminal_size: usize,
-    /// Horizontal spacing between states
-    h_spacing: usize,
-    /// Vertical spacing between ranks
-    v_spacing: usize,
-    /// Padding around labels
-    padding: usize,
-}
-
-impl StateLayoutAlgorithm {
-    pub fn new() -> Self {
-        Self {
-            min_state_width: 8,
-            state_height: 3,
-            terminal_size: 3,
-            h_spacing: 4,
-            v_spacing: 3,
-            padding: 2,
-        }
-    }
-
-    /// Assign ranks to states using BFS from start state
-    fn assign_ranks(&self, db: &StateDatabase) -> HashMap<String, usize> {
-        let mut ranks: HashMap<String, usize> = HashMap::new();
-        let mut visited: HashSet<String> = HashSet::new();
-        let mut queue: VecDeque<(String, usize)> = VecDeque::new();
-
-        // Find start terminal or first state
-        let start = if db.has_start_terminal() {
-            START_TERMINAL.to_string()
-        } else if let Some(first) = db.states().first() {
-            first.id.clone()
-        } else {
-            return ranks;
-        };
-
-        // The targets of each state, in the order of the transitions
-        let mut targets: HashMap<&str, Vec<&String>> = HashMap::new();
-        for edge in db.transitions() {
-            targets.entry(&edge.from).or_default().push(&edge.to);
-        }
-
-        // BFS from start
-        queue.push_back((start, 0));
-
-        while let Some((state_id, rank)) = queue.pop_front() {
-            if visited.contains(&state_id) {
-                continue;
+/// Lay out the state tree of `db` on the graph core
+pub(crate) fn layout(db: &StateDatabase) -> StateLayout {
+    let _span = span!(Level::INFO, "state_layout", states = db.state_count()).entered();
+    let top = direction_of(db.direction()).unwrap_or(Direction::TopDown);
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut shapes: Vec<Shape> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
+    let mut titles: Vec<(String, usize)> = Vec::new();
+    let mut edges: Vec<Edge> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
+    let mut labels: Vec<Option<String>> = Vec::new();
+    let mut directions: Vec<Direction> = Vec::new();
+    let mut work = vec![Work {
+        db,
+        group: None,
+        direction: top,
+    }];
+    while let Some(Work {
+        db,
+        group,
+        direction,
+    }) = work.pop()
+    {
+        let depth = group.map_or(0, |g| titles[g.0].1 + 1);
+        if db.has_regions() {
+            // Each region is a group without a title in the composite.
+            for region in db.regions().iter().rev() {
+                let g = GroupId(groups.len());
+                groups.push(Group {
+                    parent: group,
+                    title: Size::default(),
+                    flow: GroupFlow::Shared,
+                });
+                titles.push((String::new(), depth));
+                work.push(Work {
+                    db: region,
+                    group: Some(g),
+                    direction,
+                });
             }
-            visited.insert(state_id.clone());
-            ranks.insert(state_id.clone(), rank);
-
-            // Add all states reachable from this one
-            for &to in targets.get(state_id.as_str()).into_iter().flatten() {
-                if !visited.contains(to) {
-                    queue.push_back((to.clone(), rank + 1));
-                }
-            }
+            continue;
         }
-
-        // The end terminal belongs below everything that transitions into it
-        // (BFS can otherwise pull it up next to intermediate states, which
-        // forces spurious back-edges through occupied rows)
-        if ranks.contains_key(END_TERMINAL) {
-            let pred_max = db
-                .transitions()
-                .iter()
-                .filter(|e| e.to == END_TERMINAL && e.from != END_TERMINAL)
-                .filter_map(|e| ranks.get(&e.from))
-                .copied()
-                .max();
-            if let Some(m) = pred_max {
-                let entry = ranks.entry(END_TERMINAL.to_string()).or_insert(0);
-                if *entry < m + 1 {
-                    *entry = m + 1;
-                }
-            }
-        }
-
-        // Handle any unvisited states (disconnected)
-        let max_rank = ranks.values().copied().max().unwrap_or(0);
+        // The ends of this level: its states and its composites. Terminal
+        // ids repeat at each level; the other ids are global.
+        let mut ends: HashMap<&str, End> = HashMap::new();
+        let mut inner = Vec::new();
         for state in db.states() {
-            if !ranks.contains_key(&state.id) {
-                ranks.insert(state.id.clone(), max_rank + 1);
-            }
-        }
-
-        ranks
-    }
-
-    /// Calculate state dimensions
-    fn calculate_state_size(&self, label: &str, shape: NodeShape) -> (usize, usize) {
-        match shape {
-            NodeShape::Terminal => (self.terminal_size, self.terminal_size),
-            _ => {
-                let label_width = text_cells(label);
-                let width = (label_width + self.padding * 2).max(self.min_state_width);
-                (width, self.state_height)
-            }
-        }
-    }
-
-    /// Size of a state, considering explicit overrides (composites) and
-    /// pseudo-state kinds (choice diamonds, fork/join bars)
-    fn state_size(
-        &self,
-        db: &StateDatabase,
-        overrides: &HashMap<String, (usize, usize)>,
-        state: &crate::core::NodeData,
-    ) -> (usize, usize) {
-        if let Some(&size) = overrides.get(&state.id) {
-            return size;
-        }
-        match db.kind_of(&state.id) {
-            StateKind::Choice => (CHOICE_WIDTH, self.state_height),
-            StateKind::Fork | StateKind::Join => (BAR_WIDTH, self.state_height),
-            _ => self.calculate_state_size(&state.label, state.shape),
-        }
-    }
-
-    /// Layout the database
-    pub fn layout(&self, db: &StateDatabase) -> Result<StateLayoutResult> {
-        self.layout_with_sizes(db, &HashMap::new())
-    }
-
-    /// Layout the database with explicit per-state size overrides
-    /// (used for composite states whose size depends on their rendered body)
-    pub fn layout_with_sizes(
-        &self,
-        db: &StateDatabase,
-        size_overrides: &HashMap<String, (usize, usize)>,
-    ) -> Result<StateLayoutResult> {
-        let orientation = Orientation::from_direction(db.direction());
-        if db.state_count() == 0 {
-            return Ok(StateLayoutResult {
-                states: vec![],
-                transitions: vec![],
-                width: 0,
-                height: 0,
-                orientation,
-            });
-        }
-
-        let ranks = self.assign_ranks(db);
-
-        // Group states by rank
-        let mut by_rank: HashMap<usize, Vec<&crate::core::NodeData>> = HashMap::new();
-        for state in db.states() {
-            let rank = ranks.get(&state.id).copied().unwrap_or(0);
-            by_rank.entry(rank).or_default().push(state);
-        }
-
-        let max_rank = *ranks.values().max().unwrap_or(&0);
-
-        // Rank display order: BT and RL reverse the flow axis
-        let rank_order: Vec<usize> = match orientation {
-            Orientation::TopBottom | Orientation::LeftRight => (0..=max_rank).collect(),
-            Orientation::BottomTop | Orientation::RightLeft => (0..=max_rank).rev().collect(),
-        };
-
-        let positioned_states = if orientation.is_horizontal() {
-            self.place_columns(db, size_overrides, &by_rank, &rank_order)
-        } else {
-            self.place_rows(db, size_overrides, &by_rank, &rank_order)
-        };
-
-        let mut state_positions: HashMap<String, (usize, usize, usize, usize)> = HashMap::new();
-        for s in &positioned_states {
-            state_positions.insert(s.id.clone(), (s.x, s.y, s.width, s.height));
-        }
-
-        // Position transitions with attach points chosen from the relative
-        // geometry (target below/above/right/left of source)
-        let mut positioned_transitions: Vec<PositionedTransition> = Vec::new();
-        for edge in db.transitions() {
-            if let (Some(&(fx, fy, fw, fh)), Some(&(tx, ty, tw, th))) = (
-                state_positions.get(&edge.from),
-                state_positions.get(&edge.to),
-            ) {
-                let (from_x, from_y, to_x, to_y) = if orientation.is_horizontal() {
-                    if tx >= fx + fw {
-                        // Target to the right: exit right edge, enter left edge
-                        (fx + fw, fy + fh / 2, tx, ty + th / 2)
-                    } else if fx >= tx + tw {
-                        // Target to the left: exit left edge, enter right edge
-                        (fx.saturating_sub(1), fy + fh / 2, tx + tw, ty + th / 2)
+            let kind = db.kind_of(&state.id);
+            if let (StateKind::Composite, Some(child)) = (kind, db.composite(&state.id)) {
+                let g = GroupId(groups.len());
+                let own = direction_of(child.direction()).unwrap_or(direction);
+                let title = graph::padded_size(&state.label);
+                groups.push(Group {
+                    parent: group,
+                    // The title row and the row of the divider below it
+                    title: Size::new(title.w, 2),
+                    flow: if child.has_regions() {
+                        GroupFlow::Row
                     } else {
-                        // Overlapping columns: centers (routed via channels)
-                        (fx + fw / 2, fy + fh / 2, tx + tw / 2, ty + th / 2)
-                    }
-                } else if ty >= fy + fh {
-                    // Target below: exit bottom edge, enter top edge
-                    (fx + fw / 2, fy + fh, tx + tw / 2, ty)
-                } else if fy >= ty + th {
-                    // Target above: exit top edge, enter bottom edge
-                    (fx + fw / 2, fy.saturating_sub(1), tx + tw / 2, ty + th)
-                } else {
-                    (fx + fw / 2, fy + fh, tx + tw / 2, ty)
-                };
-
-                positioned_transitions.push(PositionedTransition {
-                    from_id: edge.from.clone(),
-                    to_id: edge.to.clone(),
-                    label: edge.label.clone(),
-                    from_x,
-                    from_y,
-                    to_x,
-                    to_y,
+                        GroupFlow::Own(own)
+                    },
                 });
+                titles.push((state.label.clone(), depth));
+                ends.insert(&state.id, End::Group(g));
+                inner.push(Work {
+                    db: child,
+                    group: Some(g),
+                    direction: own,
+                });
+                continue;
+            }
+            let (shape, size) = match kind {
+                // A pseudo-state is one row: its glyph or its bar
+                StateKind::Choice => (Shape::Choice, Size::new(CHOICE_WIDTH, 1)),
+                StateKind::Fork | StateKind::Join => (Shape::Bar, Size::new(BAR_WIDTH, 1)),
+                _ if state.shape == NodeShape::Terminal => (
+                    Shape::Terminal {
+                        start: state.id == START_TERMINAL,
+                    },
+                    Size::new(3, 1),
+                ),
+                _ => (Shape::State(state.label.clone()), state_size(&state.label)),
+            };
+            ends.insert(&state.id, End::Node(NodeId(nodes.len())));
+            nodes.push(Node {
+                size,
+                group,
+                ports: Sides::rank_sides(size, direction),
+                beside: None,
+            });
+            shapes.push(shape);
+            names.push(match state.id.as_str() {
+                START_TERMINAL | END_TERMINAL => "[*]".to_string(),
+                id => id.to_string(),
+            });
+            directions.push(direction);
+        }
+        // A transition that repeats an earlier one (the same ends and the
+        // same label) draws one line.
+        let mut seen: Vec<(&str, &str, Option<&str>)> = Vec::new();
+        for t in db.transitions() {
+            let (Some(&from), Some(&to)) = (ends.get(t.from.as_str()), ends.get(t.to.as_str()))
+            else {
+                continue;
+            };
+            let key = (t.from.as_str(), t.to.as_str(), t.label.as_deref());
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            let label = t.label.clone().filter(|l| !l.is_empty());
+            edges.push(Edge {
+                from,
+                to,
+                labels: EdgeLabels {
+                    middle: label.as_deref().map(graph::padded_size),
+                    ..EdgeLabels::default()
+                },
+                style: StyleClass(0),
+                marks: Marks {
+                    start: None,
+                    end: Some(MarkKind(0)),
+                },
+                visible: true,
+                alone: false,
+            });
+            lines.push(Line::Transition);
+            labels.push(label);
+        }
+        for note in db.notes() {
+            let text = note.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let rows = wrap_label(&text, NOTE_WRAP_WIDTH);
+            let width = rows.iter().map(|l| text_cells(l)).max().unwrap_or(0) + 4;
+            let size = Size::new(width, rows.len() + 2);
+            let target = note.target.as_deref().and_then(|id| ends.get(id)).copied();
+            let side = match note.position {
+                NotePosition::LeftOf => Side::Left,
+                _ => Side::Right,
+            };
+            let v = NodeId(nodes.len());
+            nodes.push(Node {
+                size,
+                group,
+                ports: Sides::inside_corners(size),
+                beside: target.map(|t| (t, side)),
+            });
+            shapes.push(Shape::Note(rows));
+            names.push("note".to_string());
+            directions.push(direction);
+            if let Some(target) = target {
+                edges.push(Edge {
+                    from: End::Node(v),
+                    to: target,
+                    labels: EdgeLabels::default(),
+                    style: StyleClass(1),
+                    marks: Marks::default(),
+                    visible: true,
+                    alone: false,
+                });
+                lines.push(Line::Note);
+                labels.push(None);
             }
         }
-
-        // Calculate total dimensions
-        let width = positioned_states
-            .iter()
-            .map(|s| s.x + s.width)
-            .max()
-            .unwrap_or(0);
-        let height = positioned_states
-            .iter()
-            .map(|s| s.y + s.height)
-            .max()
-            .unwrap_or(0);
-
-        Ok(StateLayoutResult {
-            states: positioned_states,
-            transitions: positioned_transitions,
-            width,
-            height,
-            orientation,
+        work.extend(inner.into_iter().rev());
+    }
+    if nodes.is_empty() && groups.is_empty() {
+        return StateLayout::default();
+    }
+    // A state with a self loop or a note has ports on each side: the loop
+    // goes around it, and the connector of a note meets it at the side of
+    // the note.
+    let looped: Vec<bool> = (0..nodes.len())
+        .map(|v| {
+            let me = End::Node(NodeId(v));
+            edges.iter().zip(&lines).any(|(e, line)| {
+                (e.from == me && e.to == me) || (*line == Line::Note && e.to == me)
+            })
         })
-    }
-
-    /// Place ranks as horizontal rows (TB/BT), centered on a shared vertical
-    /// axis
-    fn place_rows(
-        &self,
-        db: &StateDatabase,
-        size_overrides: &HashMap<String, (usize, usize)>,
-        by_rank: &HashMap<usize, Vec<&crate::core::NodeData>>,
-        rank_order: &[usize],
-    ) -> Vec<PositionedState> {
-        // First pass: calculate dimensions and find max row width
-        let mut rank_info: HashMap<usize, RankInfo> = HashMap::new();
-        let mut max_row_width = 0;
-
-        for &rank in rank_order {
-            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
-            if states_in_rank.is_empty() {
-                rank_info.insert(rank, (vec![], 0, 0));
-                continue;
+        .collect();
+    let ports = |v: usize, size: Size| {
+        if size.h == 1 {
+            // A pseudo-state of one row: lines meet it at the middle cell of
+            // the left and the right side, and at each cell of the top and
+            // the bottom but the ends (a terminal glyph has its center
+            // there)
+            let across = Span {
+                start: 1,
+                end: size.w.saturating_sub(1).max(1),
+            };
+            let side = Span { start: 0, end: 1 };
+            let none = Span { start: 0, end: 0 };
+            // The sides that face the ranks; each side for a self loop
+            let down = matches!(directions[v], Direction::TopDown | Direction::BottomUp);
+            let (a, b) = match (looped[v], down) {
+                (true, _) => (across, side),
+                (false, true) => (across, none),
+                (false, false) => (none, side),
+            };
+            Sides {
+                top: a,
+                bottom: a,
+                left: b,
+                right: b,
             }
-
-            let mut max_height = 0;
-            let mut state_dims: Vec<(usize, usize)> = Vec::new();
-            let mut row_width = 0;
-
-            for (i, state) in states_in_rank.iter().enumerate() {
-                let (w, h) = self.state_size(db, size_overrides, state);
-                state_dims.push((w, h));
-                max_height = max_height.max(h);
-                row_width += w;
-                if i > 0 {
-                    row_width += self.h_spacing;
-                }
-            }
-
-            max_row_width = max_row_width.max(row_width);
-            rank_info.insert(rank, (state_dims, max_height, row_width));
+        } else if looped[v] || matches!(shapes[v], Shape::Note(_)) {
+            Sides::off_corners(size)
+        } else {
+            Sides::rank_sides(size, directions[v])
         }
-
-        // The center line for the entire diagram
-        let center_x = max_row_width / 2;
-
-        // Second pass: position states with centers aligned
-        let mut positioned_states: Vec<PositionedState> = Vec::new();
-        let mut current_y = 0;
-
-        for &rank in rank_order {
-            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
-            if states_in_rank.is_empty() {
-                continue;
-            }
-            let (state_dims, max_height, row_width) = &rank_info[&rank];
-
-            // Center this row on center_x
-            let row_start = center_x.saturating_sub(row_width / 2);
-            let mut current_x = row_start;
-
-            for (i, state) in states_in_rank.iter().enumerate() {
-                let (w, h) = state_dims[i];
-                let y_offset = (max_height - h) / 2;
-
-                positioned_states.push(PositionedState {
-                    id: state.id.clone(),
-                    label: state.label.clone(),
-                    shape: state.shape,
-                    x: current_x,
-                    y: current_y + y_offset,
-                    width: w,
-                    height: h,
-                    rank,
-                });
-
-                current_x += w + self.h_spacing;
-            }
-
-            current_y += max_height + self.v_spacing;
+    };
+    for (v, node) in nodes.iter_mut().enumerate() {
+        node.ports = ports(v, node.size);
+    }
+    let mut graph = Graph {
+        direction: top,
+        nodes,
+        groups,
+        edges,
+        spacing: Spacing {
+            node_gap: 4,
+            rank_gap: 3,
+            padding: 1,
+        },
+    };
+    let out = graph::layout_widened(&mut graph, 1, true, ports);
+    graph::debug_assert_sound(&graph, &out);
+    debug!(
+        width = out.size.w,
+        height = out.size.h,
+        violations = out.violations.len(),
+        "state layout done"
+    );
+    let texts: Vec<EdgeLabels<String>> = labels
+        .iter()
+        .map(|l| EdgeLabels {
+            middle: l.clone(),
+            ..EdgeLabels::default()
+        })
+        .collect();
+    let placed = graph::label_texts(&out, &texts, 1);
+    let name = |end: End| match end {
+        End::Node(v) => names[v.0].clone(),
+        End::Group(g) => titles[g.0].0.clone(),
+    };
+    let problems = graph::problems(&out, &placed, |item| match item {
+        Item::Edge(e) => {
+            let edge = &graph.edges[e.0];
+            format!("{} to {}", name(edge.from), name(edge.to))
         }
-
-        positioned_states
-    }
-
-    /// Place ranks as vertical columns (LR/RL), centered on a shared
-    /// horizontal axis
-    fn place_columns(
-        &self,
-        db: &StateDatabase,
-        size_overrides: &HashMap<String, (usize, usize)>,
-        by_rank: &HashMap<usize, Vec<&crate::core::NodeData>>,
-        rank_order: &[usize],
-    ) -> Vec<PositionedState> {
-        // First pass: per-column dimensions
-        // (state dims, column width, column height)
-        let mut col_info: HashMap<usize, ColInfo> = HashMap::new();
-        let mut max_col_height = 0;
-
-        for &rank in rank_order {
-            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
-            if states_in_rank.is_empty() {
-                col_info.insert(rank, (vec![], 0, 0));
-                continue;
-            }
-
-            let mut col_width = 0;
-            let mut col_height = 0;
-            let mut state_dims: Vec<(usize, usize)> = Vec::new();
-
-            for (i, state) in states_in_rank.iter().enumerate() {
-                let (w, h) = self.state_size(db, size_overrides, state);
-                state_dims.push((w, h));
-                col_width = col_width.max(w);
-                col_height += h;
-                if i > 0 {
-                    col_height += self.v_spacing;
-                }
-            }
-
-            max_col_height = max_col_height.max(col_height);
-            col_info.insert(rank, (state_dims, col_width, col_height));
-        }
-
-        let center_y = max_col_height / 2;
-
-        // Column gaps: wide enough for the h_spacing default and for any
-        // transition label between adjacent columns
-        let display_pos: HashMap<usize, usize> = rank_order
-            .iter()
-            .enumerate()
-            .map(|(i, &r)| (r, i))
-            .collect();
-        let state_rank: HashMap<&str, usize> = by_rank
-            .iter()
-            .flat_map(|(&rank, states)| states.iter().map(move |s| (s.id.as_str(), rank)))
-            .collect();
-        let mut gaps = vec![self.h_spacing; rank_order.len().saturating_sub(1)];
-        for edge in db.transitions() {
-            if let (Some(&fr), Some(&tr)) = (
-                state_rank.get(edge.from.as_str()),
-                state_rank.get(edge.to.as_str()),
-            ) {
-                let (Some(&fp), Some(&tp)) = (display_pos.get(&fr), display_pos.get(&tr)) else {
-                    continue;
-                };
-                if fp.abs_diff(tp) == 1 {
-                    if let Some(label) = &edge.label {
-                        let needed = text_cells(label) + 4;
-                        let gap = fp.min(tp);
-                        if gap < gaps.len() && gaps[gap] < needed {
-                            gaps[gap] = needed;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Second pass: position states column by column
-        let mut positioned_states: Vec<PositionedState> = Vec::new();
-        let mut current_x = 0;
-
-        for (col, &rank) in rank_order.iter().enumerate() {
-            let states_in_rank = by_rank.get(&rank).map(|v| v.as_slice()).unwrap_or(&[]);
-            if states_in_rank.is_empty() {
-                continue;
-            }
-            let (state_dims, col_width, col_height) = &col_info[&rank];
-
-            let mut current_y = center_y.saturating_sub(col_height / 2);
-
-            for (i, state) in states_in_rank.iter().enumerate() {
-                let (w, h) = state_dims[i];
-                let x_offset = (col_width - w) / 2;
-
-                positioned_states.push(PositionedState {
-                    id: state.id.clone(),
-                    label: state.label.clone(),
-                    shape: state.shape,
-                    x: current_x + x_offset,
-                    y: current_y,
-                    width: w,
-                    height: h,
-                    rank,
-                });
-
-                current_y += h + self.v_spacing;
-            }
-
-            current_x += col_width + gaps.get(col).copied().unwrap_or(self.h_spacing);
-        }
-
-        positioned_states
-    }
-}
-
-impl Default for StateLayoutAlgorithm {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl LayoutAlgorithm<StateDatabase> for StateLayoutAlgorithm {
-    type Output = StateLayoutResult;
-
-    fn layout(&self, database: &StateDatabase) -> Result<Self::Output> {
-        self.layout(database)
-    }
-
-    fn name(&self) -> &'static str {
-        "state"
-    }
-
-    fn direction(&self) -> &'static str {
-        "TB"
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::core::EdgeData;
-
-    #[test]
-    fn test_empty_layout() {
-        let db = StateDatabase::new();
-        let algo = StateLayoutAlgorithm::new();
-        let result = algo.layout(&db).unwrap();
-
-        assert!(result.states.is_empty());
-        assert!(result.transitions.is_empty());
-    }
-
-    #[test]
-    fn test_single_state_layout() {
-        let mut db = StateDatabase::new();
-        db.add_state(crate::core::NodeData::new("Idle", "Idle"))
-            .unwrap();
-
-        let algo = StateLayoutAlgorithm::new();
-        let result = algo.layout(&db).unwrap();
-
-        assert_eq!(result.states.len(), 1);
-        assert_eq!(result.states[0].id, "Idle");
-    }
-
-    #[test]
-    fn test_linear_layout() {
-        let mut db = StateDatabase::new();
-        db.add_transition(EdgeData::new("[*]", "Idle")).unwrap();
-        db.add_transition(EdgeData::new("Idle", "Running")).unwrap();
-        db.add_transition(EdgeData::new("Running", "[*]")).unwrap();
-
-        let algo = StateLayoutAlgorithm::new();
-        let result = algo.layout(&db).unwrap();
-
-        // Should have 3 states (2x [*] collapsed + Idle + Running)
-        assert!(result.states.len() >= 3);
-
-        // States should be in different ranks (y positions)
-        let y_positions: Vec<usize> = result.states.iter().map(|s| s.y).collect();
-        // Multiple y positions means vertical layout
-        assert!(y_positions.iter().collect::<HashSet<_>>().len() > 1);
-    }
-
-    #[test]
-    fn test_terminal_state_size() {
-        let algo = StateLayoutAlgorithm::new();
-        let (w, h) = algo.calculate_state_size("", NodeShape::Terminal);
-        assert_eq!(w, algo.terminal_size);
-        assert_eq!(h, algo.terminal_size);
-    }
-
-    #[test]
-    fn test_orientation_from_direction() {
-        assert_eq!(Orientation::from_direction(None), Orientation::TopBottom);
-        assert_eq!(
-            Orientation::from_direction(Some("TB")),
-            Orientation::TopBottom
-        );
-        assert_eq!(
-            Orientation::from_direction(Some("TD")),
-            Orientation::TopBottom
-        );
-        assert_eq!(
-            Orientation::from_direction(Some("BT")),
-            Orientation::BottomTop
-        );
-        assert_eq!(
-            Orientation::from_direction(Some("LR")),
-            Orientation::LeftRight
-        );
-        assert_eq!(
-            Orientation::from_direction(Some("RL")),
-            Orientation::RightLeft
-        );
-    }
-
-    #[test]
-    fn test_lr_layout_places_ranks_left_to_right() {
-        let mut db = StateDatabase::new();
-        db.set_direction("LR");
-        db.add_transition(EdgeData::new("[*]", "A")).unwrap();
-        db.add_transition(EdgeData::new("A", "B")).unwrap();
-
-        let algo = StateLayoutAlgorithm::new();
-        let result = algo.layout(&db).unwrap();
-        assert_eq!(result.orientation, Orientation::LeftRight);
-
-        let x_of = |id: &str| result.states.iter().find(|s| s.id == id).unwrap().x;
-        assert!(x_of(START_TERMINAL) < x_of("A"));
-        assert!(x_of("A") < x_of("B"));
-    }
-
-    #[test]
-    fn test_rl_layout_places_ranks_right_to_left() {
-        let mut db = StateDatabase::new();
-        db.set_direction("RL");
-        db.add_transition(EdgeData::new("[*]", "A")).unwrap();
-        db.add_transition(EdgeData::new("A", "B")).unwrap();
-
-        let algo = StateLayoutAlgorithm::new();
-        let result = algo.layout(&db).unwrap();
-
-        let x_of = |id: &str| result.states.iter().find(|s| s.id == id).unwrap().x;
-        assert!(x_of(START_TERMINAL) > x_of("A"));
-        assert!(x_of("A") > x_of("B"));
-    }
-
-    #[test]
-    fn test_bt_layout_places_start_at_bottom() {
-        let mut db = StateDatabase::new();
-        db.set_direction("BT");
-        db.add_transition(EdgeData::new("[*]", "A")).unwrap();
-        db.add_transition(EdgeData::new("A", "B")).unwrap();
-
-        let algo = StateLayoutAlgorithm::new();
-        let result = algo.layout(&db).unwrap();
-
-        let y_of = |id: &str| result.states.iter().find(|s| s.id == id).unwrap().y;
-        assert!(y_of(START_TERMINAL) > y_of("A"));
-        assert!(y_of("A") > y_of("B"));
-    }
-
-    #[test]
-    fn test_lr_gap_widens_for_edge_labels() {
-        let mut db = StateDatabase::new();
-        db.set_direction("LR");
-        db.add_transition(crate::core::EdgeData::with_label(
-            "A",
-            "B",
-            crate::core::EdgeType::Arrow,
-            "a rather long transition label",
-        ))
-        .unwrap();
-
-        let algo = StateLayoutAlgorithm::new();
-        let result = algo.layout(&db).unwrap();
-        let a = result.states.iter().find(|s| s.id == "A").unwrap();
-        let b = result.states.iter().find(|s| s.id == "B").unwrap();
-        let gap = b.x - (a.x + a.width);
-        assert!(gap >= 34, "gap {gap} too small for label");
-    }
-
-    #[test]
-    fn test_branching_layout() {
-        let mut db = StateDatabase::new();
-        db.add_transition(EdgeData::new("[*]", "Idle")).unwrap();
-        db.add_transition(EdgeData::new("Idle", "Processing"))
-            .unwrap();
-        db.add_transition(EdgeData::new("Processing", "Success"))
-            .unwrap();
-        db.add_transition(EdgeData::new("Processing", "Failed"))
-            .unwrap();
-        db.add_transition(EdgeData::new("Success", "[*]")).unwrap();
-        db.add_transition(EdgeData::new("Failed", "[*]")).unwrap();
-
-        let algo = StateLayoutAlgorithm::new();
-        let result = algo.layout(&db).unwrap();
-
-        // Find the start terminal
-        let start = result
-            .states
-            .iter()
-            .find(|s| s.id == START_TERMINAL)
-            .unwrap();
-
-        // The start terminal should be horizontally centered
-        // It should NOT be at x=0 for a branching diagram
-        assert!(start.x > 0, "Start terminal x={} should be > 0", start.x);
+        Item::Node(v) => names[v.0].clone(),
+        Item::Group(g) => titles[g.0].0.clone(),
+    });
+    StateLayout {
+        layout: Some(out),
+        shapes,
+        groups: titles,
+        lines,
+        // A label of more lines: one text for each line
+        texts: placed
+            .texts
+            .into_iter()
+            .flatten()
+            .flat_map(|(text, x, y)| {
+                text.split('\n')
+                    .enumerate()
+                    .map(|(i, line)| (line.to_string(), x, y + i))
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+        footnotes: placed.footnotes,
+        problems,
     }
 }

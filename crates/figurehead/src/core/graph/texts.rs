@@ -94,11 +94,13 @@ fn text_at_ref(labels: &EdgeLabels<String>, place: Place) -> Option<&String> {
     }
 }
 
-/// The size of a label of one line, with one space at each side. The
-/// spaces keep two labels in one row apart; `label_texts` with `pad` 1
-/// puts the text after the first space.
+/// The size of a label, one row for each line, with one space at each
+/// side of its widest line. The spaces keep two labels in one row apart;
+/// `label_texts` with `pad` 1 puts the text after the first space.
 pub(crate) fn padded_size(text: &str) -> Size {
-    Size::new(text_cells(text) + 2, 1)
+    let lines = text.split('\n');
+    let w = lines.clone().map(text_cells).max().unwrap_or(0);
+    Size::new(w + 2, lines.count())
 }
 
 /// The drawing with the list of footnotes below it

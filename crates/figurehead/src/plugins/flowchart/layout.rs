@@ -219,13 +219,6 @@ pub(crate) fn marks(edge_type: EdgeType) -> Marks {
     }
 }
 
-/// The size of an edge label: its lines, with one space at each side
-fn label_size(label: &str) -> Size {
-    let lines: Vec<&str> = label.split('\n').collect();
-    let w = lines.iter().map(|l| text_cells(l)).max().unwrap_or(0);
-    Size::new(w + 2, lines.len())
-}
-
 impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
     type Output = FlowchartLayoutResult;
 
@@ -307,7 +300,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                 from,
                 to,
                 labels: graph::EdgeLabels {
-                    middle: label.as_deref().map(label_size),
+                    middle: label.as_deref().map(graph::padded_size),
                     ..graph::EdgeLabels::default()
                 },
                 style: style_class(e.edge_type),

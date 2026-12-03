@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- `state::StateLayoutAlgorithm`, `state::StateLayoutResult` and
+  `state::Orientation` are removed: state diagrams use the graph core.
+
 - `DiagramPipeline::process` is replaced by `render`. `render` also takes a
   `&mut Diagnostics`, and records each part of the input that it skips. To
   run a pipeline, use `Orchestrator::process` or `Orchestrator::process_with`.
@@ -49,6 +52,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A pipeline outside the crate records a skip with `Diagnostics::push`.
 
 ### Changed
+
+- State diagrams use the graph core (plan item B14). The lines do not go
+  through states, a split or two transitions between the same states show
+  each label, and a composite state with its own `direction` gets its own
+  layout. A note stands beside its state with a dotted connector. A deep
+  nest of composite states renders without a deep stack (2000 levels in
+  0.5 s). Concurrent regions stand in one rank but have no divider yet, and
+  a floating note stands in the diagram (item B15).
 
 - Flowchart: a subgraph with a `direction` of its own gets its own layout
   in that direction, as in Mermaid. If a link joins a node in the subgraph

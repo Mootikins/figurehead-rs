@@ -21,7 +21,6 @@ pub use database::{
     NotePosition, StateDatabase, StateKind, StateNote, END_TERMINAL, START_TERMINAL,
 };
 pub use detector::StateDetector;
-pub use layout::{Orientation, StateLayoutAlgorithm, StateLayoutResult};
 pub use parser::StateParser;
 pub use renderer::StateRenderer;
 
@@ -56,6 +55,6 @@ impl DiagramPipeline for StatePipeline {
     ) -> Result<String> {
         let mut database = StateDatabase::new();
         StateParser::new().parse_with(input, &mut database, diagnostics)?;
-        StateRenderer::with_style(config.style).render(&database)
+        StateRenderer::with_style(config.style).render_with(&database, diagnostics)
     }
 }

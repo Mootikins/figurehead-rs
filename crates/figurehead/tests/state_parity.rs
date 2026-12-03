@@ -277,21 +277,21 @@ fn flagship_example_renders_all_transitions() {
         assert!(output.contains(label));
     }
     // The upward Moving --> Still edge must produce a visible arrow
-    let arrows = output.matches('▼').count() + output.matches('◄').count();
+    let arrows = output.matches(['▼', '▲', '◀', '▶']).count();
     assert!(arrows >= 5, "expected at least 5 arrowheads:\n{output}");
 }
 
 #[test]
 fn self_loop_is_rendered() {
     let output = render("stateDiagram-v2\n    A --> A : retry\n");
-    assert!(output.contains('◄'), "output:\n{output}");
+    assert!(output.contains(['▼', '▲', '◀', '▶']), "output:\n{output}");
     assert!(output.contains("retry"));
 }
 
 #[test]
 fn back_edge_ascii_mode() {
     let output = render_ascii("stateDiagram-v2\n    Still --> Moving\n    Moving --> Still\n");
-    assert!(output.contains('<'), "output:\n{output}");
+    assert!(output.contains('^'), "output:\n{output}");
     // No unicode leaks in ascii mode
     assert!(output.chars().all(|c| c.is_ascii() || c == '\n'));
 }

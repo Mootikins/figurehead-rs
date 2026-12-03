@@ -345,37 +345,6 @@ impl AsciiCanvas {
             .map(|row| row.get(indent..).unwrap_or_default())
             .collect()
     }
-
-    /// The number of columns and rows that `Display` writes
-    pub(crate) fn written_size(&self) -> (usize, usize) {
-        let rows = self.written_rows();
-        (
-            rows.iter().map(|row| row.len()).max().unwrap_or(0),
-            rows.len(),
-        )
-    }
-
-    /// Draw the cells that `Display` writes for `from`, with the first written
-    /// cell at (x, y). This gives the same cells as `draw_text` for each line,
-    /// but does not divide the text into units again.
-    pub(crate) fn draw_canvas(&mut self, x: usize, y: usize, from: &AsciiCanvas) {
-        for (i, row) in from.written_rows().into_iter().enumerate() {
-            if row.is_empty() {
-                continue;
-            }
-            self.cells_to_replace(x, y + i, row.len());
-            let start = (y + i) * self.stride + x;
-            for (cell, &c) in self.cells[start..][..row.len()].iter_mut().zip(row) {
-                *cell = match from.marked_text(c) {
-                    None => c,
-                    Some(text) => {
-                        self.marked.push(text.into());
-                        FIRST_MARKED + (self.marked.len() - 1) as u32
-                    }
-                };
-            }
-        }
-    }
 }
 
 impl std::fmt::Display for AsciiCanvas {
@@ -636,37 +605,6 @@ mod tests {
         canvas.draw_text(5, 3, "Test");
         let output = canvas.to_string();
         assert_eq!(output, "Test");
-    }
-
-    #[test]
-    fn a_copy_of_a_canvas_draws_its_text() {
-        let mut from = AsciiCanvas::new(0, 0);
-        from.draw_text(3, 1, "  a日 x\u{a0}");
-        from.draw_text(2, 3, "ที่นี่ हिन्दी 👨\u{200d}👩 e\u{301}");
-        from.draw_text(2, 4, "\u{301}b日");
-        from.set_char(9, 4, '\u{3000}');
-        from.draw_text(4, 6, "│┆");
-        let text = from.to_string();
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(
-            from.written_size(),
-            (
-                lines.iter().map(|l| text_cells(l)).max().unwrap(),
-                lines.len()
-            )
-        );
-        for (x, y) in [(0, 0), (1, 2), (5, 0)] {
-            let mut copy = AsciiCanvas::new(1, 1);
-            copy.draw_text(0, y + 1, "日日日日日日日日日日日日日日日日日日日");
-            let mut expected = copy.clone();
-            copy.draw_canvas(x, y, &from);
-            for (i, line) in lines.iter().enumerate() {
-                expected.draw_text(x, y + i, line);
-            }
-            assert_eq!(cells(&copy), cells(&expected), "at ({x}, {y})");
-            assert_eq!(copy.to_string(), expected.to_string());
-        }
-        assert_eq!(AsciiCanvas::new(4, 4).written_size(), (0, 0));
     }
 
     /// Show each cell, because `to_string` removes empty rows and columns.
