@@ -39,20 +39,25 @@ use position::{position, Positioned};
 use rank::rank;
 
 use crate::core::graph::{
-    flows, foreign_frames, own_layout, reported, Edge, End, Graph, GroupFlow, Layout, Node, NodeId,
-    Side, Sides, Size, Span,
+    flows, foreign_frames, own_layout, reported, Edge, End, Graph, Layout, Node, NodeId, Side,
+    Sides, Size, Span,
 };
 use crate::core::Direction;
 use frame::Frame;
 
-/// True if the layered layout can lay out `graph`: no `Row` group, no
+/// True if the layered layout can lay out `graph`: no
 /// start or end label on a self loop or on an edge between a group and a
 /// part of it, a middle label only on the one loop of a node, and no
 /// label on an invisible edge. A note stands beside a node, with one edge
 /// to its target and no label. A side across the ranks has one note at
 /// most, and no note stands after a node with a self loop.
-// shortcut: phase P4 adds the Row groups.
+// shortcut: phase P5 adds each case (plan 6b).
 pub(crate) fn supports(graph: &Graph) -> bool {
+    unsupported(graph).is_ok()
+}
+
+/// `supports`, with the case that the layered layout cannot lay out
+fn unsupported(graph: &Graph) -> Result<(), &'static str> {
     let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
     let flows = flows(graph);
     // The direction of the part of node `v`: its innermost group with its own direction
@@ -105,39 +110,56 @@ pub(crate) fn supports(graph: &Graph) -> bool {
                 .iter()
                 .any(|e| e.cut.is_some() && (e.labels.start.is_some() || e.labels.end.is_some()))
     };
-    graph.groups.iter().all(|g| g.flow != GroupFlow::Row)
-        && (graph.groups.is_empty() || !cut_label())
-        && graph.edges.iter().all(|e| {
-            // A self loop of a node, or of a group with its own direction
-            // (a box in its parent part). Its label is a middle label, on
-            // the only loop of its end.
-            let looped = e.from == e.to;
-            let loops = graph.edges.iter().filter(|f| f.from == e.from && f.to == f.from).count();
-            let end = match e.from {
-                End::Node(v) => graph.note(v).is_none(),
-                End::Group(_) => true,
-            };
-            (!looped || end)
-                && (!looped || (e.labels.start.is_none() && e.labels.end.is_none()))
-                && (!looped || e.labels.middle.is_none() || loops == 1)
-                // An edge between a group and a part of it has no start or
-                // end label.
-                && (!(holds(e.from, e.to) || holds(e.to, e.from))
-                    || (e.labels.start.is_none() && e.labels.end.is_none()))
-                && (e.visible || e.labels.places().iter().all(Option::is_none))
-                && good_note(e)
-        })
-        // A note without its edge has no place, and two notes on one side
-        // of a target across the ranks would cross.
-        && (0..graph.nodes.len()).all(|v| match graph.note(NodeId(v)) {
-            None => true,
-            Some(place) => {
-                let across = (place.1 == Side::Top || place.1 == Side::Bottom)
-                    == Frame::of(direction(NodeId(v))).across_y;
-                graph.edges.iter().any(|e| e.from == End::Node(NodeId(v)))
-                    && (!across || (0..v).all(|w| graph.note(NodeId(w)) != Some(place)))
-            }
-        })
+    if !graph.groups.is_empty() && cut_label() {
+        return Err("label at a cut");
+    }
+    for e in &graph.edges {
+        // A self loop of a node, or of a group with its own direction
+        // (a box in its parent part). Its label is a middle label, on
+        // the only loop of its end.
+        let looped = e.from == e.to;
+        let loops = graph
+            .edges
+            .iter()
+            .filter(|f| f.from == e.from && f.to == f.from)
+            .count();
+        let ends = e.labels.start.is_some() || e.labels.end.is_some();
+        if looped && matches!(e.from, End::Node(v) if graph.note(v).is_some()) {
+            return Err("loop of a note");
+        }
+        if looped && ends {
+            return Err("end label on a loop");
+        }
+        if looped && e.labels.middle.is_some() && loops != 1 {
+            return Err("label on one of more loops");
+        }
+        // An edge between a group and a part of it has no start or end label.
+        if (holds(e.from, e.to) || holds(e.to, e.from)) && ends {
+            return Err("end label on an edge into its group");
+        }
+        if !e.visible && e.labels.places().iter().any(Option::is_some) {
+            return Err("label on an invisible edge");
+        }
+        if !good_note(e) {
+            return Err("note edge");
+        }
+    }
+    // A note without its edge has no place, and two notes on one side
+    // of a target across the ranks would cross.
+    for v in 0..graph.nodes.len() {
+        let Some(place) = graph.note(NodeId(v)) else {
+            continue;
+        };
+        let across = (place.1 == Side::Top || place.1 == Side::Bottom)
+            == Frame::of(direction(NodeId(v))).across_y;
+        if !graph.edges.iter().any(|e| e.from == End::Node(NodeId(v))) {
+            return Err("note without an edge");
+        }
+        if across && (0..v).any(|w| graph.note(NodeId(w)) == Some(place)) {
+            return Err("two notes on one side");
+        }
+    }
+    Ok(())
 }
 
 /// Lay out a graph that the layered layout `supports`. Each broken rule
@@ -184,9 +206,10 @@ pub(crate) fn try_layout(
     if !wanted() {
         return None;
     }
-    if !supports(graph) {
+    if let Err(case) = unsupported(graph) {
         tracing::debug!(
             reason = "supports",
+            case,
             "graph layout falls back to the current core"
         );
         return None;
@@ -353,8 +376,8 @@ mod tests {
     use super::testing::{graph, sized};
     use super::*;
     use crate::core::graph::{
-        check, order_crossings, EdgeLabels, Group, GroupId, Item, MarkKind, Rule, StyleClass,
-        Violation,
+        check, order_crossings, EdgeLabels, Group, GroupFlow, GroupId, Item, MarkKind, Rule,
+        StyleClass, Violation,
     };
     use crate::core::Direction;
     use proptest::prelude::*;
@@ -613,6 +636,25 @@ mod tests {
             node.group = h.map(GroupId);
         }
         g
+    }
+
+    // The regions of a `Row` group (stateDiagram.md#14) stand side by
+    // side, with the same ranks and a divider between each two.
+    #[test]
+    fn the_regions_of_a_row_group_stand_side_by_side() {
+        let groups = [(None, 6), (Some(0), 0), (Some(0), 0), (Some(0), 0)];
+        let homes = [Some(1), Some(1), Some(2), Some(2), Some(2), Some(3)];
+        let mut g = grouped(6, &[(0, 1), (2, 3), (3, 4)], &groups, &homes);
+        g.groups[0].flow = GroupFlow::Row;
+        assert!(supports(&g));
+        let out = layout(&g);
+        assert_eq!(out.violations, Vec::new());
+        assert_eq!(check(&g, &out), Vec::new());
+        let regions = &out.groups[1..];
+        assert!(regions.windows(2).all(|w| w[0].rect.y == w[1].rect.y
+            && w[0].rect.bottom() == w[1].rect.bottom()
+            && w[0].rect.right() < w[1].rect.x));
+        assert_eq!(out.groups[0].dividers.len(), 2);
     }
 
     // Input from a fuzz run (fz/10): the node before an empty group had

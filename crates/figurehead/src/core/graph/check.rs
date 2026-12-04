@@ -11,7 +11,8 @@ use std::ops::Range;
 
 use super::{
     mark_at, straight_at, touches, Axis, CellMark, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox,
-    GroupId, Item, Layout, NodeId, Rect, Route, Side, Sides, Size, Span, Violation, NEAR_END,
+    GroupFlow, GroupId, Item, Layout, NodeId, Rect, Route, Side, Sides, Size, Span, Violation,
+    NEAR_END,
 };
 
 /// A rule of section 2.2 of the plan
@@ -153,7 +154,12 @@ pub(crate) fn foreign_frames(graph: &Graph, layout: &Layout) -> Vec<Violation> {
         for (g, b) in layout.groups.iter().enumerate() {
             let (group, r) = (GroupId(g), b.rect);
             let ends_inside = graph.inside(edge.from, group) || graph.inside(edge.to, group);
-            if r.w == 0 || r.h == 0 || ends_inside {
+            // A region of a `Row` group has no frame: only a divider, which
+            // a route crosses straight (see `check`).
+            let region = graph.groups[g]
+                .parent
+                .is_some_and(|p| graph.groups[p.0].flow == GroupFlow::Row);
+            if r.w == 0 || r.h == 0 || ends_inside || region {
                 continue;
             }
             let on_frame = |(x, y): (usize, usize)| {
@@ -1381,6 +1387,35 @@ mod tests {
     fn a_route_can_cross_borders_and_a_divider_straight() {
         let (graph, layout) = row();
         assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
+    }
+
+    #[test]
+    fn a_route_can_cross_a_region_that_it_does_not_enter() {
+        // The edge goes from region 1 over region 2 to node 2 in region 3.
+        let (mut graph, mut layout) = row();
+        graph.groups.push(Group {
+            parent: Some(GroupId(0)),
+            title: Size::default(),
+            flow: GroupFlow::Shared,
+        });
+        graph.nodes.push(node(3, 3, Some(3)));
+        graph.nodes[1] = node(3, 3, Some(2));
+        graph.edges[0].to = n(2);
+        layout.size = Size::new(23, 9);
+        layout.groups[0].rect = Rect::new(0, 0, 23, 9);
+        layout.groups[0].dividers = vec![7, 15];
+        layout.groups.push(GroupBox {
+            rect: Rect::new(16, 1, 6, 7),
+            title: Rect::new(16, 1, 0, 0),
+            dividers: Vec::new(),
+        });
+        layout.nodes[1] = Rect::new(10, 4, 3, 3);
+        layout.nodes.push(Rect::new(18, 2, 3, 3));
+        layout.edges[0] = route(&line((5, 3), (17, 3)));
+        let layout = aimed(&graph, &layout);
+        assert_eq!(check(&graph, &layout), Vec::new());
+        // A region has no drawn frame.
+        assert_eq!(foreign_frames(&graph, &layout), Vec::new());
     }
 
     #[test]

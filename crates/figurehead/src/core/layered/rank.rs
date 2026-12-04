@@ -74,6 +74,23 @@ pub(crate) fn rank(dag: Dag) -> Ranked {
     for note in &dag.notes {
         rank[note.node] = rank[note.target];
     }
+    // The regions of a `Row` group get the least first rank and the
+    // greatest last rank of them. A nesting link holds each region between
+    // the borders of the group, and no other line ends at a region.
+    let nest = &dag.nest;
+    for (g, _) in nest.row.iter().enumerate().filter(|r| *r.1) {
+        let regions: Vec<usize> = (0..nest.parent.len())
+            .filter(|&h| nest.parent[h] == Some(g))
+            .collect();
+        let first = regions.iter().map(|&h| rank[nest.top(h)]).min();
+        let last = regions.iter().map(|&h| rank[nest.bottom(h)]).max();
+        if let (Some(first), Some(last)) = (first, last) {
+            for &h in &regions {
+                rank[nest.top(h)] = first;
+                rank[nest.bottom(h)] = last;
+            }
+        }
+    }
     Ranked { dag, rank }
 }
 

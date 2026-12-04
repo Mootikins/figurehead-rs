@@ -10,6 +10,7 @@
 //! its segments and the columns of its dummies, to the port at its lower
 //! end. A middle label covers its own line, in the middle of its rank.
 
+use super::acyclic::Nest;
 use super::channels::Channeled;
 use super::frame::Frame;
 use crate::core::graph::{
@@ -546,6 +547,10 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         .chain(&unplaced)
         .map(|&e| violation(Rule::Path, e));
     let violations = crowded.chain(lost).collect();
+    let mut groups = groups;
+    if !frame.across_y {
+        dividers(&mut groups, &walls, nest, &edges);
+    }
     Layout {
         size: frame.extent(columns, rows),
         nodes,
@@ -553,6 +558,53 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         edges,
         violations,
         fallbacks: Vec::new(),
+    }
+}
+
+/// The divider columns of each `Row` group: in the middle of the gap
+/// between two regions side by side. The regions have the same ranks (see
+/// `rank`), and a dogleg keeps away from a wall, so that a line crosses a
+/// divider only straight. A divider that a line runs along, or that a
+/// label covers, is left out.
+// shortcut: no divider rows in a left-right layout, as in the current
+// core; add them when a diagram needs regions in a horizontal composite.
+fn dividers(
+    groups: &mut [GroupBox],
+    walls: &[(usize, usize)],
+    nest: &Nest,
+    edges: &[Option<Route>],
+) {
+    for g in (0..groups.len()).filter(|&g| nest.row[g]) {
+        let mut regions: Vec<usize> = (0..groups.len())
+            .filter(|&h| nest.parent[h] == Some(g))
+            .collect();
+        regions.sort_by_key(|&h| walls[h].0);
+        let b = &groups[g];
+        let top = b.rect.y + b.title.h.max(1);
+        let bottom = b.rect.bottom().saturating_sub(1);
+        let rows = top..bottom;
+        let clear = |d: usize| {
+            edges.iter().flatten().all(|route| {
+                let cells = route.cells.to_vec();
+                let along = cells.windows(2).any(|w| {
+                    w[0].0 == d && w[1].0 == d && rows.contains(&w[0].1) && rows.contains(&w[1].1)
+                });
+                let covered = route
+                    .labels
+                    .places()
+                    .into_iter()
+                    .flatten()
+                    .any(|r| r.x <= d && d < r.right() && r.y < bottom && top < r.bottom());
+                !along && !covered
+            })
+        };
+        let found: Vec<usize> = regions
+            .windows(2)
+            .filter(|w| walls[w[0]].1 + 1 < walls[w[1]].0)
+            .map(|w| walls[w[0]].1 + (walls[w[1]].0 - walls[w[0]].1) / 2)
+            .filter(|&d| clear(d))
+            .collect();
+        groups[g].dividers = found;
     }
 }
 

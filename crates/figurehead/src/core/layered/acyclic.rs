@@ -2,7 +2,7 @@
 
 use super::frame::Frame;
 use crate::core::graph::{
-    turned, Edge, EdgeId, EdgeLabels, End, Graph, GroupId, MarkKind, NodeId, Side, Size,
+    turned, Edge, EdgeId, EdgeLabels, End, Graph, GroupFlow, GroupId, MarkKind, NodeId, Side, Size,
 };
 
 /// An edge of the graph without cycles. `from` and `to` are node indices.
@@ -83,6 +83,9 @@ pub(crate) struct Nest {
     /// True: the title is at the bottom unit, not at the top unit (the
     /// rank order goes up or left in the drawing)
     pub title_at_bottom: bool,
+    /// True for a `Row` group: its child groups (the regions) stand side
+    /// by side, with the same first and last rank
+    pub row: Vec<bool>,
 }
 
 impl Nest {
@@ -178,6 +181,11 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
             padding: graph.spacing.padding,
             title_on_wall: frame.across_y,
             title_at_bottom: frame.flip,
+            row: graph
+                .groups
+                .iter()
+                .map(|g| g.flow == GroupFlow::Row)
+                .collect(),
         };
         let mut empty = vec![true; groups];
         for u in 0..nodes {
@@ -418,7 +426,9 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
             at.checked_sub(1).map_or(groups + node, |i| chain[i])
         };
         let (x, y) = (below(&ups, a), below(&downs, b));
-        if x < groups || y < groups {
+        // The regions of a `Row` group stand side by side.
+        let row = common < groups && nest.row[common];
+        if (x < groups || y < groups) && !row {
             stacks.push((x, y));
         }
     }
@@ -565,7 +575,7 @@ fn reaches(next: &[Vec<usize>], from: usize, to: usize, seen: &mut [usize], mark
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::graph::{Group, GroupFlow};
+    use crate::core::graph::Group;
     use crate::core::layered::testing::graph;
 
     #[test]

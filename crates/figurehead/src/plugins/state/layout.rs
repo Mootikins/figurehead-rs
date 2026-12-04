@@ -135,18 +135,23 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
     {
         let depth = group.map_or(0, |g| titles[g.0].1 + 1);
         if db.has_regions() {
-            // Each region is a group without a title in the composite.
-            for region in db.regions().into_iter().rev() {
-                let g = GroupId(groups.len());
+            // Each region is a group without a title in the composite. The
+            // groups are in the order of the source. The work stack takes
+            // the first region first.
+            let first = groups.len();
+            let regions = db.regions();
+            for _ in &regions {
                 groups.push(Group {
                     parent: group,
                     title: Size::default(),
                     flow: GroupFlow::Shared,
                 });
                 titles.push((String::new(), depth));
+            }
+            for (i, region) in regions.into_iter().enumerate().rev() {
                 work.push(Work {
                     db: region,
-                    group: Some(g),
+                    group: Some(GroupId(first + i)),
                     direction,
                 });
             }
