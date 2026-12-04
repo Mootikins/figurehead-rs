@@ -38,17 +38,23 @@ use ports::ports;
 use position::{position, Positioned};
 use rank::rank;
 
-use crate::core::graph::{own_layout, reported, End, Graph, Layout, Node, Sides, Size, Span};
+use crate::core::graph::{
+    flows, own_layout, reported, End, Graph, GroupFlow, Layout, Node, NodeId, Sides, Size, Span,
+};
 use frame::Frame;
 
-/// True if the layered layout can lay out `graph`: no group, no note, no
-/// self loop, no edge to a group, and no label on an invisible edge.
-// shortcut: phase P4 adds the groups, the notes and the self loops.
+/// True if the layered layout can lay out `graph`: no `Row` group, no
+/// note, no self loop, no edge between a group and a part of it, and no
+/// label on an invisible edge.
+// shortcut: phase P4 adds the notes, the self loops and the Row groups.
 pub(crate) fn supports(graph: &Graph) -> bool {
-    graph.groups.is_empty()
+    let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
+    graph.groups.iter().all(|g| g.flow != GroupFlow::Row)
         && graph.nodes.iter().all(|n| n.beside.is_none())
         && graph.edges.iter().all(|e| {
-            matches!((e.from, e.to), (End::Node(a), End::Node(b)) if a != b)
+            e.from != e.to
+                && !holds(e.from, e.to)
+                && !holds(e.to, e.from)
                 && (e.visible || e.labels.places().iter().all(Option::is_none))
         })
 }
@@ -101,10 +107,22 @@ thread_local! {
 /// need (see `ports::need`), as `graph::layout_widened` does. `ports`
 /// gives the ports of node `v` with a new size. The ranks and the dummies
 /// do not depend on the sizes, so one pass is enough.
+///
+/// A node in a group with its own direction keeps its size: its part has
+/// other ranks. A crowded side there is a reported violation.
 pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span>) {
     let frame = Frame::of(graph.direction);
     let need = ports::need(&normalize(rank(acyclic(graph))));
-    for (v, need) in need.into_iter().enumerate() {
+    let flows = flows(graph);
+    let own = |v: usize| {
+        let group = graph.group_of(NodeId(v));
+        let parents = std::iter::successors(group, |g| graph.groups[g.0].parent);
+        parents
+            .take(graph.groups.len())
+            .any(|g| flows[g.0].is_some())
+    };
+    let free: Vec<bool> = (0..graph.nodes.len()).map(|v| !own(v)).collect();
+    for (v, need) in need.into_iter().enumerate().take(graph.nodes.len()) {
         let node = &mut graph.nodes[v];
         let short = |node: &Node| {
             [frame.lower, frame.upper]
@@ -115,13 +133,17 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
                     span.end.saturating_sub(span.start) < n
                 })
         };
-        while short(node) {
-            if frame.size(Size::new(1, 0)).0 == 1 {
-                node.size.w += 1;
-            } else {
+        // A side gains at least one cell for each cell of growth, after the
+        // corner cells: so many steps are enough.
+        let mut steps = need.iter().sum::<usize>() + 4;
+        while free[v] && short(node) && steps > 0 {
+            if frame.across_y {
                 node.size.h += 1;
+            } else {
+                node.size.w += 1;
             }
             node.ports = ports(v, node.size);
+            steps -= 1;
         }
     }
 }
@@ -135,7 +157,10 @@ fn positioned(graph: &Graph) -> Positioned {
 mod tests {
     use super::testing::{graph, sized};
     use super::*;
-    use crate::core::graph::{check, order_crossings, EdgeLabels, MarkKind, StyleClass};
+    use crate::core::graph::{
+        check, order_crossings, EdgeLabels, Group, GroupId, Item, MarkKind, Rule, StyleClass,
+        Violation,
+    };
     use crate::core::Direction;
     use proptest::prelude::*;
     use std::time::Instant;
@@ -182,22 +207,29 @@ mod tests {
         let node = (3usize..12, 3usize..6).prop_map(|(w, h)| Size::new(w, h));
         let edge = (0usize..20, 0usize..20, 0u8..2, any::<bool>(), 0u8..5);
         let label = (0u8..8, 1usize..8, 1usize..3);
+        // (parent, title width, title height, flow) of a group, and
+        // (group, end) of a node and of an edge
+        let group = (0usize..5, 0usize..8, 1usize..4, 0usize..6);
         (
             prop::collection::vec(node, 1..20),
             prop::collection::vec((edge, label), 0..50),
             0usize..4,
+            prop::collection::vec(group, 0..4),
+            prop::collection::vec(0usize..6, 20),
+            prop::collection::vec(0u8..8, 50),
         )
-            .prop_map(|(sizes, edges, d)| {
+            .prop_map(|(sizes, edges, d, groups, homes, group_ends)| {
                 let (edges, labels): (Vec<_>, Vec<_>) = edges.into_iter().unzip();
                 let n = sizes.len();
                 let pairs: Vec<_> = edges.iter().map(|e| (e.0 % n, e.1 % n)).collect();
                 let mut g = sized(&sizes, &pairs);
-                g.direction = [
+                let directions = [
                     Direction::TopDown,
                     Direction::BottomUp,
                     Direction::LeftRight,
                     Direction::RightLeft,
-                ][d];
+                ];
+                g.direction = directions[d];
                 for node in &mut g.nodes {
                     node.ports = Sides::rank_sides(node.size, g.direction);
                 }
@@ -216,7 +248,47 @@ mod tests {
                         end: size(4),
                     };
                 }
+                // Each group has an earlier group as its parent, or none.
+                g.groups = groups
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &(parent, w, h, flow))| Group {
+                        parent: (parent < k).then_some(GroupId(parent)),
+                        title: if w == 0 {
+                            Size::default()
+                        } else {
+                            Size::new(w, h)
+                        },
+                        flow: match flow {
+                            0..=3 if flow != d => GroupFlow::Own(directions[flow]),
+                            _ => GroupFlow::Shared,
+                        },
+                    })
+                    .collect();
+                let count = g.groups.len();
+                for (node, &h) in g.nodes.iter_mut().zip(&homes) {
+                    node.group = (h < count).then_some(GroupId(h));
+                }
+                for (k, (e, &end)) in g.edges.iter_mut().zip(&group_ends).enumerate() {
+                    if count > 0 && end < 2 {
+                        let at = End::Group(GroupId(k % count));
+                        if end == 0 {
+                            e.from = at
+                        } else {
+                            e.to = at
+                        }
+                    }
+                }
                 g.edges.retain(|e| e.from != e.to);
+                let holds =
+                    |outer: End, inner: End| matches!(outer, End::Group(h) if g.inside(inner, h));
+                let kept: Vec<_> = g
+                    .edges
+                    .iter()
+                    .filter(|e| !holds(e.from, e.to) && !holds(e.to, e.from))
+                    .cloned()
+                    .collect();
+                g.edges = kept;
                 g
             })
     }
@@ -226,13 +298,32 @@ mod tests {
         /// obeys the rules R1 to R8.
         #[test]
         fn the_layout_obeys_the_rules(graph in any_graph()) {
-            prop_assert!(supports(&graph));
+            prop_assume!(supports(&graph));
             let mut graph = graph;
             let direction = graph.direction;
             widen(&mut graph, |_, size| Sides::rank_sides(size, direction));
             let out = layout(&graph);
-            prop_assert_eq!(&out.violations, &Vec::new());
-            prop_assert_eq!(check(&graph, &out), Vec::new());
+            // Each broken rule is reported. A box of a group with its own
+            // direction cannot grow for its lines, so only such a box can
+            // be crowded.
+            let reported: Vec<Item> = out.violations.iter().map(|v| v.item).collect();
+            for v in check(&graph, &out) {
+                let known = |i: Item| reported.contains(&i);
+                prop_assert!(known(v.item) || v.other.is_some_and(known), "{:?}", v);
+            }
+            // An edge to a group whose other end stands between the ranks
+            // of the group has no route (`Dag::unranked`).
+            let to_group = |v: &Violation| match v.item {
+                Item::Edge(e) => {
+                    let e = &graph.edges[e.0];
+                    v.rule == Rule::Path
+                        && (matches!(e.from, End::Group(_)) || matches!(e.to, End::Group(_)))
+                }
+                _ => false,
+            };
+            if graph.groups.iter().all(|g| !matches!(g.flow, GroupFlow::Own(_))) {
+                prop_assert!(out.violations.iter().all(to_group), "{:?}", out.violations);
+            }
             prop_assert_eq!(&out, &layout(&graph));
         }
     }
@@ -245,7 +336,7 @@ mod tests {
         TEST.with(|t| t.set(true));
         // shortcut: phase P4 adds the flowchart and state samples when their
         // groups and notes have a layered layout.
-        const SAMPLES: &[&str] = &["03_class.mmd"];
+        const SAMPLES: &[&str] = &["03_class.mmd", "01_flowchart.mmd"];
         for name in SAMPLES {
             let text = std::fs::read_to_string(format!("{root}{name}")).unwrap();
             let before = USED.with(std::cell::Cell::get);

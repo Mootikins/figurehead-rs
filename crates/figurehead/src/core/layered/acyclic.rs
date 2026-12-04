@@ -1,7 +1,7 @@
 //! Stage 1: remove the cycles.
 
 use super::frame::Frame;
-use crate::core::graph::{turned, EdgeId, EdgeLabels, End, Graph, MarkKind, Size};
+use crate::core::graph::{turned, EdgeId, EdgeLabels, End, Graph, MarkKind, NodeId, Size};
 
 /// An edge of the graph without cycles. `from` and `to` are node indices.
 /// A reversed edge goes from the `to` end of its graph edge to the `from` end.
@@ -50,22 +50,139 @@ impl DagEdge {
     }
 }
 
+/// The groups of the graph. The rank nodes are the graph nodes, then a
+/// top unit and a bottom unit for each group: the top border and the
+/// bottom border of its frame stand in their ranks. Nesting links keep the
+/// top unit of a group before its members, and its bottom unit after them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Nest {
+    /// The number of graph nodes
+    pub nodes: usize,
+    /// The parent group of each group
+    pub parent: Vec<Option<usize>>,
+    /// The container of each rank node: a group, or `parent.len()` for the
+    /// top level. A top or bottom unit is in its own group.
+    pub home: Vec<usize>,
+    /// The title size of each group, in the drawing
+    pub title: Vec<Size>,
+    /// The (from, to) rank nodes of each nesting link
+    pub links: Vec<(usize, usize)>,
+    /// The gap between a wall and the members of its group
+    pub padding: usize,
+    /// True: the title stands on the left wall (a left-right layout), not
+    /// on the border of the top unit
+    pub title_on_wall: bool,
+    /// True: the title is at the bottom unit, not at the top unit (the
+    /// rank order goes up or left in the drawing)
+    pub title_at_bottom: bool,
+}
+
+impl Nest {
+    pub fn top(&self, g: usize) -> usize {
+        self.nodes + 2 * g
+    }
+
+    pub fn bottom(&self, g: usize) -> usize {
+        self.nodes + 2 * g + 1
+    }
+
+    /// The group of a top or bottom unit, and true for a top unit
+    pub fn border(&self, u: usize) -> Option<(usize, bool)> {
+        let k = u.checked_sub(self.nodes)?;
+        (k < 2 * self.parent.len()).then_some((k / 2, k % 2 == 0))
+    }
+
+    /// True if unit container `c` is group `g` or inside it
+    pub fn within(&self, c: usize, g: usize) -> bool {
+        self.up(c).any(|d| d == g)
+    }
+
+    /// The unit at whose border the title of group `g` stands
+    pub fn title_unit(&self, g: usize) -> usize {
+        if self.title_at_bottom {
+            self.bottom(g)
+        } else {
+            self.top(g)
+        }
+    }
+
+    /// The containers from `c` up to the top level, `c` first
+    pub fn up(&self, c: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(c), |&c| self.parent.get(c).copied().flatten())
+    }
+}
+
 /// The output of stage 1: a graph with no cycle
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Dag {
-    /// The size of each node across the ranks: its width in a top-down
-    /// layout, its height in a left-right layout
+    /// The size of each rank node across the ranks: the width of a node in
+    /// a top-down layout, its height in a left-right layout. A top or a
+    /// bottom unit has one cell for each edge that ends on it.
     pub width: Vec<usize>,
     /// The gap between two nodes in one rank
     pub gap: usize,
     pub edges: Vec<DagEdge>,
+    pub nest: Nest,
+    /// The edges to a group that cannot meet its border: they have no route.
+    pub unranked: Vec<EdgeId>,
 }
 
 /// Reverse the edges that close a cycle in a depth-first search.
-// shortcut: self loops and edges to a group take no part; phase P4 adds them.
+///
+/// The edges between nodes come first. An edge to a group ends at the top
+/// unit of the group (or starts at its bottom unit); it takes the direction
+/// that closes no cycle with the edges before it and the nesting links.
+/// The nesting links alone have no cycle, so a cycle needs such an edge.
+// shortcut: self loops, notes and an edge between a group and its own
+// member take no part; phase P4 adds the self loops and the notes.
 pub(crate) fn acyclic(graph: &Graph) -> Dag {
     let frame = Frame::of(graph.direction);
-    let across = |v: usize| frame.size(graph.nodes[v].size).0;
+    let nodes = graph.nodes.len();
+    let groups = graph.groups.len();
+    let parent: Vec<Option<usize>> = graph.groups.iter().map(|g| g.parent.map(|p| p.0)).collect();
+    let nest = {
+        let mut home: Vec<usize> = (0..nodes)
+            .map(|v| graph.group_of(NodeId(v)).map_or(groups, |g| g.0))
+            .collect();
+        home.extend((0..groups).flat_map(|g| [g, g]));
+        let mut nest = Nest {
+            nodes,
+            parent,
+            home,
+            title: graph.groups.iter().map(|g| g.title).collect(),
+            links: Vec::new(),
+            padding: graph.spacing.padding,
+            title_on_wall: frame.across_y,
+            title_at_bottom: frame.flip,
+        };
+        let mut empty = vec![true; groups];
+        for u in 0..nodes {
+            let c = nest.home[u];
+            if c < groups {
+                nest.links.push((nest.top(c), u));
+                nest.links.push((u, nest.bottom(c)));
+                empty[c] = false;
+            }
+        }
+        for g in 0..groups {
+            if let Some(p) = nest.parent[g] {
+                nest.links.push((nest.top(p), nest.top(g)));
+                nest.links.push((nest.bottom(g), nest.bottom(p)));
+                empty[p] = false;
+            }
+        }
+        for (g, _) in empty.iter().enumerate().filter(|e| *e.1) {
+            nest.links.push((nest.top(g), nest.bottom(g)));
+        }
+        nest
+    };
+    let unit = |end: End, to: bool| match end {
+        End::Node(v) => v.0,
+        End::Group(g) if to => nest.top(g.0),
+        End::Group(g) => nest.bottom(g.0),
+    };
+
+    // The edges between nodes, by a depth-first search
     let plain: Vec<(usize, usize, EdgeId)> = graph
         .edges
         .iter()
@@ -76,18 +193,69 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         })
         .collect();
     let pairs: Vec<(usize, usize)> = plain.iter().map(|&(a, b, _)| (a, b)).collect();
-    let turned = turned(graph.nodes.len(), &pairs);
-    let mut first = pairs.clone();
-    first.sort_unstable();
-    let mut seen = vec![false; first.len()];
-    let edges = plain
+    let turned = turned(nodes, &pairs);
+    let mut oriented: Vec<(EdgeId, bool)> =
+        plain.iter().zip(turned).map(|(p, t)| (p.2, t)).collect();
+
+    // The edges to a group, one at a time
+    let units = nodes + 2 * groups;
+    let mut next: Vec<Vec<usize>> = vec![Vec::new(); units];
+    for &(a, b) in pairs
+        .iter()
+        .zip(&oriented)
+        .map(|(p, o)| if o.1 { (p.1, p.0) } else { *p })
+        .collect::<Vec<_>>()
+        .iter()
+        .chain(&nest.links)
+    {
+        next[a].push(b);
+    }
+    let mut seen = vec![usize::MAX; units];
+    let mut unranked = Vec::new();
+    for (i, e) in graph.edges.iter().enumerate() {
+        let to_group = matches!(e.from, End::Group(_)) || matches!(e.to, End::Group(_));
+        if !to_group || e.from == e.to || graph_holds(graph, e.from, e.to) {
+            continue;
+        }
+        // A path from b to a would close a cycle. If both directions close
+        // one, the other end stands between the ranks of the group: the
+        // edge cannot meet the top or the bottom border.
+        let (a, b) = (unit(e.from, false), unit(e.to, true));
+        let (c, d) = (unit(e.to, false), unit(e.from, true));
+        let reversed = reaches(&next, b, a, &mut seen, 2 * i);
+        if reversed && reaches(&next, d, c, &mut seen, 2 * i + 1) {
+            unranked.push(EdgeId(i));
+            continue;
+        }
+        let (a, b) = if reversed { (c, d) } else { (a, b) };
+        next[a].push(b);
+        oriented.push((EdgeId(i), reversed));
+    }
+    oriented.sort_unstable();
+
+    let mut ends: Vec<(usize, usize)> = oriented
+        .iter()
+        .map(|&(i, _)| {
+            (
+                unit(graph.edges[i.0].from, false),
+                unit(graph.edges[i.0].to, true),
+            )
+        })
+        .collect();
+    ends.sort_unstable();
+    let mut taken = vec![false; ends.len()];
+    let edges = oriented
         .into_iter()
-        .zip(turned)
-        .map(|((a, b, edge), reversed)| {
-            let (from, to) = if reversed { (b, a) } else { (a, b) };
+        .map(|(edge, reversed)| {
             let e = &graph.edges[edge.0];
-            let k = first.partition_point(|&p| p < (a, b));
-            let parallel = std::mem::replace(&mut seen[k], true);
+            let (a, b) = (unit(e.from, false), unit(e.to, true));
+            let (from, to) = if reversed {
+                (unit(e.to, false), unit(e.from, true))
+            } else {
+                (a, b)
+            };
+            let k = ends.partition_point(|&p| p < (a, b));
+            let parallel = std::mem::replace(&mut taken[k], true);
             let share = (e.visible && e.shares() && !parallel).then_some((
                 e.style.0,
                 e.marks.start,
@@ -110,12 +278,54 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
                 labels,
             }
         })
+        .collect::<Vec<_>>();
+    let mut width: Vec<usize> = (0..nodes)
+        .map(|v| frame.size(graph.nodes[v].size).0)
         .collect();
+    width.resize(units, 0);
+    // A cell for each edge on a top or bottom unit, and the cells of its
+    // start or end label (see `ports`)
+    for e in edges.iter().filter(|e| e.visible) {
+        for (u, upper) in [(e.from, true), (e.to, false)] {
+            if u >= nodes {
+                width[u] += 1 + e.label_at(upper).map_or(0, |l| l.0);
+            }
+        }
+    }
+    width.iter_mut().skip(nodes).for_each(|w| *w = (*w).max(1));
     Dag {
-        width: (0..graph.nodes.len()).map(across).collect(),
+        width,
         gap: graph.spacing.node_gap,
         edges,
+        nest,
+        unranked,
     }
+}
+
+/// True if one end holds the other: an edge between a group and a node or
+/// group inside it
+fn graph_holds(graph: &Graph, a: End, b: End) -> bool {
+    let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
+    holds(a, b) || holds(b, a)
+}
+
+/// True if a path of `next` goes from `from` to `to`. `seen` marks the
+/// visited units with `mark`, so that one vector serves each search.
+fn reaches(next: &[Vec<usize>], from: usize, to: usize, seen: &mut [usize], mark: usize) -> bool {
+    let mut stack = vec![from];
+    seen[from] = mark;
+    while let Some(u) = stack.pop() {
+        if u == to {
+            return true;
+        }
+        for &w in &next[u] {
+            if seen[w] != mark {
+                seen[w] = mark;
+                stack.push(w);
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]

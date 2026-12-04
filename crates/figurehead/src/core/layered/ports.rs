@@ -41,9 +41,16 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
         let [below, above] = sides;
         for (lower, items) in [(true, below), (false, above)] {
             items.sort_by_key(|&(k, far)| (x[far], k));
-            let span = *graph.nodes[v]
-                .ports
-                .get(if lower { frame.lower } else { frame.upper });
+            // A top or bottom unit of a group takes edges on all its cells.
+            let span = match graph.nodes.get(v) {
+                Some(node) => *node
+                    .ports
+                    .get(if lower { frame.lower } else { frame.upper }),
+                None => Span {
+                    start: 0,
+                    end: l.width[v],
+                },
+            };
             let cells = span.end.saturating_sub(span.start);
             let widths: Vec<usize> = items
                 .iter()

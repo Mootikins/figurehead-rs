@@ -44,6 +44,12 @@ pub(crate) fn rank(dag: Dag) -> Ranked {
             weight: 1,
             minlen: e.minlen as i64,
         })
+        .chain(dag.nest.links.iter().map(|&(tail, head)| Arc {
+            tail,
+            head,
+            weight: 1,
+            minlen: 1,
+        }))
         .collect();
     arcs.sort_unstable_by_key(|a| (a.tail, a.head));
     arcs.dedup_by(|later, kept| {

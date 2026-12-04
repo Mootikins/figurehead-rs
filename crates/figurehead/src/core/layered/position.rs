@@ -7,6 +7,7 @@
 //! median neighbour, and pack the blocks as close as the gaps allow. The
 //! result is the mean of the two middle values of the four columns.
 
+use super::normalize::Layered;
 use super::order::Ordered;
 
 /// The output of stage 7
@@ -37,14 +38,22 @@ pub(crate) fn position(ordered: Ordered) -> Positioned {
             })
             .collect()
     };
-    let (up, down) = (unique(&l.up), unique(&l.down));
-    let conflicts = type1_conflicts(&ordered.layers, &up, l.nodes, &pos);
-    // The least distance between the port columns of `a` and of `b`, with
-    // `a` on the left: the right part of `a`, the gap, the left part of `b`
-    let sep = |a: usize, b: usize| {
-        let gap = if a < l.nodes && b < l.nodes { l.gap } else { 1 };
-        (l.width[a].div_ceil(2) + l.width[b] / 2 + gap) as i64
-    };
+    let (mut up, mut down) = (unique(&l.up), unique(&l.down));
+    // A wall is one block: each wall aligns with the wall above it.
+    for (k, &(g, right)) in l.wall.iter().enumerate() {
+        let u = l.walls + k;
+        if l.rank[u] > l.rank[l.nest.top(g)] {
+            let above = u - 2;
+            debug_assert_eq!(l.wall[above - l.walls], (g, right));
+            up[u].push(above);
+            down[above].push(u);
+        }
+    }
+    let mut conflicts = type1_conflicts(&ordered.layers, &up, l.nodes, &pos);
+    conflicts.extend(wall_conflicts(&ordered.layers, &up, l.walls, &pos));
+    conflicts.sort_unstable();
+    conflicts.dedup();
+    let sep = |a: usize, b: usize| (l.width[a].div_ceil(2) + l.width[b] / 2 + gap(l, a, b)) as i64;
 
     let mut xss: Vec<Vec<i64>> = Vec::with_capacity(4);
     for downward in [false, true] {
@@ -108,6 +117,64 @@ pub(crate) fn position(ordered: Ordered) -> Positioned {
     }
 }
 
+/// The free cells between unit `a` and the next unit `b` of its layer
+fn gap(l: &Layered, a: usize, b: usize) -> usize {
+    let nest = &l.nest;
+    let wall = |u: usize| (u >= l.walls).then(|| l.wall[u - l.walls]);
+    // The padding inside a wall; a title on the left wall needs its rows.
+    let inside = |g: usize| {
+        let title = if nest.title_on_wall {
+            nest.title[g].h
+        } else {
+            0
+        };
+        nest.padding.max(title)
+    };
+    match (wall(a), wall(b)) {
+        (Some((g, false)), _) if nest.within(l.home[b], g) => {
+            // The title on the border of the top or the bottom unit
+            if !nest.title_on_wall && b == nest.title_unit(g) {
+                inside(g).max(nest.title[g].w)
+            } else {
+                inside(g)
+            }
+        }
+        (_, Some((g, true))) if nest.within(l.home[a], g) => inside(g),
+        _ if a < nest.nodes && b < nest.nodes => l.gap,
+        _ => 1,
+    }
+}
+
+/// The segments that cross a wall: they do not align, so that each wall
+/// stays one straight block. Each pair is `(upper, lower)`.
+fn wall_conflicts(
+    layers: &[Vec<usize>],
+    up: &[Vec<usize>],
+    walls: usize,
+    pos: &[usize],
+) -> Vec<(usize, usize)> {
+    let mut conflicts = Vec::new();
+    for w in layers.windows(2) {
+        let segments = w[1]
+            .iter()
+            .flat_map(|&s| up[s].iter().map(move |&u| (u, s)));
+        let walled: Vec<(usize, usize)> = segments
+            .clone()
+            .filter(|&(u, s)| u >= walls && s >= walls)
+            .map(|(u, s)| (pos[u], pos[s]))
+            .collect();
+        if walled.is_empty() {
+            continue;
+        }
+        for (u, s) in segments.filter(|&(u, s)| u < walls || s < walls) {
+            if walled.iter().any(|&(a, b)| (pos[u] < a) != (pos[s] < b)) {
+                conflicts.push((u, s));
+            }
+        }
+    }
+    conflicts
+}
+
 /// The type 1 conflicts: an edge between two dummies (an inner segment)
 /// crosses another edge. The other edge then does not align, so that the
 /// long edge stays straight. Each conflict is a pair `(upper, lower)`.
@@ -140,8 +207,6 @@ fn type1_conflicts(
             (scan, k0) = (i + 1, k1);
         }
     }
-    conflicts.sort_unstable();
-    conflicts.dedup();
     conflicts
 }
 

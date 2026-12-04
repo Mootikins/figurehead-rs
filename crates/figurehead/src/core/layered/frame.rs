@@ -12,9 +12,9 @@ pub(crate) struct Frame {
     /// The side of a node toward the rank after it
     pub lower: Side,
     /// True: the rows of the frame are columns of the drawing
-    across_y: bool,
+    pub across_y: bool,
     /// True: the rows of the frame go in the reverse order
-    flip: bool,
+    pub flip: bool,
 }
 
 impl Frame {

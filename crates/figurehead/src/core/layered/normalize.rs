@@ -7,18 +7,34 @@
 //! The middle label of an edge is its dummy in the middle rank between its
 //! ends (decision R-D2), with the width of the label (stage 4 of the plan).
 //! An edge with a label never shares its dummies.
+//!
+//! Each group has a left wall and a right wall in each rank from its top
+//! unit to its bottom unit: the side borders of its frame. Each unit has
+//! a container. A dummy stands in the innermost group of an end of its
+//! edge that spans its rank, so that an edge inside a group stays inside.
 
 use std::collections::BTreeMap;
 
-use super::acyclic::DagEdge;
+use super::acyclic::{DagEdge, Nest};
 use super::rank::Ranked;
+use crate::core::graph::EdgeId;
 
-/// The output of stage 3. A unit is a node or a dummy: the units
-/// `0..nodes` are the nodes, and the units after them are the dummies.
-/// Each pair of adjacent units in a chain is one rank apart.
+/// The output of stage 3. A unit is a rank node, a dummy or a wall: the
+/// units `0..nodes` are the rank nodes (the graph nodes, then the top and
+/// bottom unit of each group), the units `nodes..walls` are the dummies,
+/// and the units after them are the walls. Each pair of adjacent units in
+/// a chain is one rank apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Layered {
     pub nodes: usize,
+    /// The first wall
+    pub walls: usize,
+    /// The group of each wall, and true for a right wall
+    pub wall: Vec<(usize, bool)>,
+    /// The container of each unit: a group, or the top level
+    /// (`nest.parent.len()`). A wall is in its own group.
+    pub home: Vec<usize>,
+    pub nest: Nest,
     /// The size of each unit across the ranks. A dummy has a size of 1.
     pub width: Vec<usize>,
     /// The gap between two nodes in one rank
@@ -34,11 +50,18 @@ pub(crate) struct Layered {
     pub chains: Vec<Vec<usize>>,
     /// The dummy of the middle label of each edge, if it has one
     pub labels: Vec<Option<usize>>,
+    /// The edges without a route (see `Dag::unranked`)
+    pub unranked: Vec<EdgeId>,
 }
 
 pub(crate) fn normalize(ranked: Ranked) -> Layered {
     let Ranked { dag, mut rank } = ranked;
     let nodes = rank.len();
+    let nest = dag.nest;
+    let groups = nest.parent.len();
+    let mut home = nest.home.clone();
+    // The ranks of the frame of each group
+    let span = |g: usize, rank: &[usize]| (rank[nest.top(g)], rank[nest.bottom(g)]);
     let mut width = dag.width;
     let mut chains = Vec::with_capacity(dag.edges.len());
     let mut labels = vec![None; dag.edges.len()];
@@ -46,16 +69,38 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     let mut trunks = BTreeMap::new();
     for (k, e) in dag.edges.iter().enumerate() {
         let middle = (rank[e.from] + rank[e.to]) / 2;
+        // The container of each end, outside the group of a top or bottom unit
+        let end_home = |u: usize| match nest.border(u) {
+            Some((g, _)) => nest.parent[g].unwrap_or(groups),
+            None => home[u],
+        };
+        let (a, b) = (end_home(e.from), end_home(e.to));
+        let common = nest
+            .up(a)
+            .find(|&c| nest.up(b).any(|d| d == c))
+            .unwrap_or(groups);
         let mut chain = vec![e.from];
         for r in rank[e.from] + 1..rank[e.to] {
+            let inside = |c: usize| {
+                nest.up(c)
+                    .take_while(|&g| g != common && g != groups)
+                    .find(|&g| {
+                        let (t, b) = span(g, &rank);
+                        (t..=b).contains(&r)
+                    })
+            };
+            let container = inside(a).or_else(|| inside(b)).unwrap_or(common);
             let new = rank.len();
             let unit = match e.share {
-                Some(look) => *trunks.entry((e.target(), look, r)).or_insert(new),
+                Some(look) => *trunks
+                    .entry((e.target(), look, r, container))
+                    .or_insert(new),
                 None => new,
             };
             if unit == new {
                 rank.push(r);
                 width.push(1);
+                home.push(container);
             }
             if let Some((across, _)) = e.labels.middle.filter(|_| r == middle) {
                 width[unit] = across.max(1);
@@ -65,6 +110,20 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         }
         chain.push(e.to);
         chains.push(chain);
+    }
+    // The walls of each group, in each rank of its frame
+    let walls = rank.len();
+    let mut wall = Vec::new();
+    for g in 0..groups {
+        let (t, b) = span(g, &rank);
+        for r in t..=b {
+            for right in [false, true] {
+                rank.push(r);
+                width.push(1);
+                home.push(g);
+                wall.push((g, right));
+            }
+        }
     }
     let mut up = vec![Vec::new(); rank.len()];
     let mut down = vec![Vec::new(); rank.len()];
@@ -80,6 +139,10 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     }
     Layered {
         nodes,
+        walls,
+        wall,
+        home,
+        nest,
         width,
         gap: dag.gap,
         ranks: rank.iter().max().map_or(0, |&r| r + 1),
@@ -87,6 +150,7 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         up,
         down,
         edges: dag.edges,
+        unranked: dag.unranked,
         chains,
         labels,
     }

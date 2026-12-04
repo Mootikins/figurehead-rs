@@ -95,12 +95,18 @@ pub(crate) fn channels(ported: Ported) -> Channeled {
     for r in 0..l.ranks {
         first[r + 1] += first[r];
     }
+    // The walls of the groups: a dogleg does not go down a wall.
+    let mut walls: Vec<Vec<usize>> = vec![Vec::new(); l.ranks];
+    for u in l.walls..l.rank.len() {
+        walls[l.rank[u]].push(ported.positioned.x[u]);
+    }
     for (r, gap) in gaps.iter_mut().enumerate() {
         let pins: Vec<(usize, usize)> = keys[first[r]..first[r + 1]]
             .iter()
             .map(|&(_, a, b)| (a, b))
             .collect();
-        *gap = route_gap(&pins);
+        let next = walls.get(r + 1).map_or(&[][..], |w| &w[..]);
+        *gap = route_gap(&pins, &[&walls[r][..], next].concat());
     }
     // The segment indices count from the first segment of each gap.
     for (k, chain) in l.chains.iter().enumerate() {
@@ -116,7 +122,7 @@ pub(crate) fn channels(ported: Ported) -> Channeled {
 }
 
 /// The tracks of one gap, for segments with these (top, bottom) columns
-fn route_gap(pins: &[(usize, usize)]) -> Gap {
+fn route_gap(pins: &[(usize, usize)], walls: &[usize]) -> Gap {
     let mut segments: Vec<Segment> = pins
         .iter()
         .map(|&(top, bottom)| Segment {
@@ -162,7 +168,11 @@ fn route_gap(pins: &[(usize, usize)]) -> Gap {
     // top part stays above all, its bottom part below all, so it closes no
     // cycle. The top part goes from its tops to a free column, the bottom
     // part from the free column to its bottom.
-    let mut used: Vec<usize> = pins.iter().flat_map(|&(a, b)| [a, b]).collect();
+    let mut used: Vec<usize> = pins
+        .iter()
+        .flat_map(|&(a, b)| [a, b])
+        .chain(walls.iter().copied())
+        .collect();
     used.sort_unstable();
     used.dedup();
     let mut runs: Vec<(usize, usize)> = Vec::new();
@@ -334,33 +344,37 @@ fn free_column(used: &[usize], top: usize, bottom: usize) -> usize {
 mod tests {
     use super::*;
 
+    fn route_gap_test(pins: &[(usize, usize)]) -> Gap {
+        route_gap(pins, &[])
+    }
+
     fn track(gap: &Gap, s: usize) -> Vec<usize> {
         gap.segments[s].runs.iter().map(|r| r.track).collect()
     }
 
     #[test]
     fn a_straight_segment_needs_no_track() {
-        let gap = route_gap(&[(4, 4)]);
+        let gap = route_gap_test(&[(4, 4)]);
         assert_eq!(gap.tracks, 0);
         assert!(gap.segments[0].runs.is_empty());
     }
 
     #[test]
     fn runs_apart_share_a_track() {
-        let gap = route_gap(&[(0, 3), (6, 9)]);
+        let gap = route_gap_test(&[(0, 3), (6, 9)]);
         assert_eq!(gap.tracks, 1);
     }
 
     /// Two segments into one port share one track: one line with two joins.
     #[test]
     fn runs_into_one_port_share_a_track() {
-        let gap = route_gap(&[(0, 5), (9, 5), (3, 5)]);
+        let gap = route_gap_test(&[(0, 5), (9, 5), (3, 5)]);
         assert_eq!(gap.tracks, 1);
     }
 
     #[test]
     fn runs_that_overlap_take_two_tracks() {
-        let gap = route_gap(&[(0, 5), (3, 9)]);
+        let gap = route_gap_test(&[(0, 5), (3, 9)]);
         assert_eq!(gap.tracks, 2);
     }
 
@@ -368,7 +382,7 @@ mod tests {
     /// bottom: 2 -> 6 must be above.
     #[test]
     fn a_vertical_constraint_orders_the_tracks() {
-        let gap = route_gap(&[(0, 2), (2, 6)]);
+        let gap = route_gap_test(&[(0, 2), (2, 6)]);
         assert!(track(&gap, 1)[0] < track(&gap, 0)[0]);
     }
 
@@ -376,7 +390,7 @@ mod tests {
     /// dogleg through a free column.
     #[test]
     fn a_cycle_gets_a_dogleg() {
-        let gap = route_gap(&[(2, 6), (6, 2)]);
+        let gap = route_gap_test(&[(2, 6), (6, 2)]);
         let runs: Vec<_> = gap.segments.iter().map(|s| s.runs.len()).collect();
         assert!(runs.contains(&2), "{gap:?}");
         for s in &gap.segments {

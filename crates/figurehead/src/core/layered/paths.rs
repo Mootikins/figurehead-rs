@@ -12,7 +12,9 @@
 
 use super::channels::Channeled;
 use super::frame::Frame;
-use crate::core::graph::{EdgeLabels, Graph, Item, Layout, Path, Route, Rule, Size, Violation};
+use crate::core::graph::{
+    EdgeId, EdgeLabels, Graph, GroupBox, Item, Layout, Path, Route, Rule, Size, Violation,
+};
 use crate::core::Rect;
 
 pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
@@ -20,27 +22,65 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     let ported = &channeled.ported;
     let l = &ported.positioned.ordered.layered;
     let x = &ported.positioned.x;
-    let along = |v: usize| frame.size(graph.nodes[v].size).1;
+    let nest = &l.nest;
+    // The size along the ranks of a rank node. The border of a group with
+    // its title: the title rows, or the title along the left wall.
+    let along = |v: usize| match nest.border(v) {
+        Some((g, _)) if v == nest.title_unit(g) => {
+            let title = nest.title[g];
+            if nest.title_on_wall {
+                1 + title.w
+            } else {
+                title.h.max(1)
+            }
+        }
+        Some(_) => 1,
+        None => frame.size(graph.nodes[v].size).1,
+    };
 
-    // The height of each rank, and true if it has a box
-    let mut height = vec![0; l.ranks];
+    // Each rank has three parts: the bottom borders of groups in its first
+    // row, then its boxes and middle labels, then the top borders of
+    // groups (and their titles). Thus a label never covers a border.
+    let mut bottoms = vec![0; l.ranks];
+    let mut middle = vec![0; l.ranks];
+    let mut tops = vec![0; l.ranks];
     let mut boxes = vec![false; l.ranks];
     for v in 0..l.nodes {
-        height[l.rank[v]] = height[l.rank[v]].max(along(v));
-        boxes[l.rank[v]] = true;
+        let r = l.rank[v];
+        match nest.border(v) {
+            Some((_, true)) => tops[r] = tops[r].max(along(v)),
+            Some((_, false)) => bottoms[r] = bottoms[r].max(along(v)),
+            None => middle[r] = middle[r].max(along(v)),
+        }
+        boxes[r] |= v < nest.nodes;
     }
     for (e, unit) in l.edges.iter().zip(&l.labels) {
         if let (Some(u), Some((_, h))) = (*unit, e.labels.middle) {
-            height[l.rank[u]] = height[l.rank[u]].max(h);
+            middle[l.rank[u]] = middle[l.rank[u]].max(h);
         }
     }
+    let height: Vec<usize> = (0..l.ranks)
+        .map(|r| bottoms[r] + middle[r] + tops[r])
+        .collect();
+    // The offset of a box or a middle label of `h` rows in its rank
+    let offset = |r: usize, h: usize| bottoms[r] + (middle[r] - h) / 2;
+    // The offset of a rank node in its rank: a top border stands at the
+    // end of its rank, next to the members, and a bottom border at its start.
+    let inset = |v: usize| {
+        let r = l.rank[v];
+        match nest.border(v) {
+            Some((_, true)) => height[r] - along(v),
+            Some((_, false)) => 0,
+            None => offset(r, along(v)),
+        }
+    };
     // The free rows at the top and at the bottom of each gap, at least 1:
     // a start or end label needs its rows below (or above) its box, less
     // the free rows of the rank there.
     let mut above = vec![1; l.ranks];
     let mut below = vec![1; l.ranks];
     for e in l.edges.iter().filter(|e| e.visible) {
-        let free = |v: usize| (height[l.rank[v]] - along(v)) / 2;
+        let free = inset;
         if let Some((_, h)) = e.label_at(true) {
             let lower_free = height[l.rank[e.from]] - along(e.from) - free(e.from);
             let r = l.rank[e.from];
@@ -74,7 +114,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         }
     }
     let rows = row;
-    let node_top = |v: usize| top[l.rank[v]] + (height[l.rank[v]] - along(v)) / 2;
+    let node_top = |v: usize| top[l.rank[v]] + inset(v);
     // A frame rectangle in the drawing: `size` is the size in the drawing
     let rect = |(left, row): (usize, usize), size: Size| {
         let (wa, ha) = frame.size(size);
@@ -133,7 +173,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             middle: sizes.middle.zip(l.labels[k]).map(|(size, u)| {
                 let (wa, ha) = frame.size(size);
                 let r = l.rank[u];
-                rect((x[u] - wa / 2, top[r] + (height[r] - ha) / 2), size)
+                rect((x[u] - wa / 2, top[r] + offset(r, ha)), size)
             }),
             end: sizes.end.map(|size| beside(e.reversed, size)),
         };
@@ -158,21 +198,60 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     for u in l.labels.iter().flatten() {
         columns = columns.max(x[*u] - l.width[*u] / 2 + l.width[*u]);
     }
-
-    // The routes obey the rules by construction, except at a crowded side.
-    let violations = ported
-        .crowded
+    // The frame of each group: its walls, the border row of its top unit
+    // and of its bottom unit. The title stands after the top left corner
+    // in the drawing.
+    let mut walls = vec![(0, 0); nest.parent.len()];
+    for (k, &(g, right)) in l.wall.iter().enumerate() {
+        let column = x[l.walls + k];
+        if right {
+            walls[g].1 = column;
+        } else {
+            walls[g].0 = column;
+        }
+    }
+    let groups: Vec<GroupBox> = walls
         .iter()
-        .map(|&k| Violation {
-            rule: Rule::SharedCell,
-            item: Item::Edge(l.edges[k].edge),
-            other: None,
+        .enumerate()
+        .map(|(g, &(left, right))| {
+            columns = columns.max(right + 1);
+            let first = node_top(nest.top(g));
+            let last = node_top(nest.bottom(g)) + along(nest.bottom(g)) - 1;
+            let rect = rect(
+                (left, first),
+                frame.extent(right + 1 - left, last + 1 - first),
+            );
+            let title = nest.title[g];
+            let title = if title.w == 0 {
+                Rect::new(rect.x, rect.y, 0, 0)
+            } else {
+                Rect::new(rect.x + 1, rect.y, title.w, title.h)
+            };
+            GroupBox {
+                rect,
+                title,
+                dividers: Vec::new(),
+            }
         })
         .collect();
+
+    // The routes obey the rules by construction, except at a crowded side
+    // and for an edge without a route.
+    let violation = |rule: Rule, edge: EdgeId| Violation {
+        rule,
+        item: Item::Edge(edge),
+        other: None,
+    };
+    let crowded = ported
+        .crowded
+        .iter()
+        .map(|&k| violation(Rule::SharedCell, l.edges[k].edge));
+    let lost = l.unranked.iter().map(|&e| violation(Rule::Path, e));
+    let violations = crowded.chain(lost).collect();
     Layout {
         size: frame.extent(columns, rows),
         nodes,
-        groups: Vec::new(),
+        groups,
         edges,
         violations,
         fallbacks: Vec::new(),
