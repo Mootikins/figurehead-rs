@@ -1,7 +1,9 @@
 //! Stage 1: remove the cycles.
 
 use super::frame::Frame;
-use crate::core::graph::{turned, EdgeId, EdgeLabels, End, Graph, MarkKind, NodeId, Side, Size};
+use crate::core::graph::{
+    turned, Edge, EdgeId, EdgeLabels, End, Graph, MarkKind, NodeId, Side, Size,
+};
 
 /// An edge of the graph without cycles. `from` and `to` are node indices.
 /// A reversed edge goes from the `to` end of its graph edge to the `from` end.
@@ -24,6 +26,9 @@ pub(crate) struct DagEdge {
     /// the same look and the same end (see `Edge::shares`). A second edge
     /// with the same two ends never shares: the reader must see both.
     pub share: Option<Look>,
+    /// True for an edge between a group and a part of it: it meets the
+    /// border of the group from inside
+    pub inner: bool,
 }
 
 /// The style, the start mark and the end mark of a line
@@ -197,6 +202,14 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         End::Group(g) if to => nest.top(g.0),
         End::Group(g) => nest.bottom(g.0),
     };
+    // The rank nodes of the ends of an edge, in its own direction. An edge
+    // from a group to a part of it starts at the top unit; an edge from a
+    // part to its group ends at the bottom unit.
+    let ends_of = |e: &Edge| match (e.from, e.to) {
+        (End::Group(g), inner) if graph.inside(inner, g) => (nest.top(g.0), unit(inner, true)),
+        (inner, End::Group(g)) if graph.inside(inner, g) => (unit(inner, false), nest.bottom(g.0)),
+        (from, to) => (unit(from, false), unit(to, true)),
+    };
 
     // The notes and their edges (see `supports`). A note on a side across
     // the ranks stands next to its target in the order; a note on a side
@@ -274,7 +287,16 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
     let mut unranked = Vec::new();
     for (i, e) in graph.edges.iter().enumerate() {
         let to_group = matches!(e.from, End::Group(_)) || matches!(e.to, End::Group(_));
-        if !to_group || e.from == e.to || graph_holds(graph, e.from, e.to) || note(e.from) {
+        if !to_group || e.from == e.to || note(e.from) {
+            continue;
+        }
+        // An edge between a group and a part of it goes from the top
+        // border down to the part, or from the part down to the bottom
+        // border, inside the frame: as the nesting links.
+        if graph_holds(graph, e.from, e.to) {
+            let (a, b) = ends_of(e);
+            next[a].push(b);
+            oriented.push((EdgeId(i), false));
             continue;
         }
         // A path from b to a would close a cycle. If both directions close
@@ -334,12 +356,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
 
     let mut ends: Vec<(usize, usize)> = oriented
         .iter()
-        .map(|&(i, _)| {
-            (
-                unit(graph.edges[i.0].from, false),
-                unit(graph.edges[i.0].to, true),
-            )
-        })
+        .map(|&(i, _)| ends_of(&graph.edges[i.0]))
         .collect();
     ends.sort_unstable();
     let mut taken = vec![false; ends.len()];
@@ -347,7 +364,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         .into_iter()
         .map(|(edge, reversed)| {
             let e = &graph.edges[edge.0];
-            let (a, b) = (unit(e.from, false), unit(e.to, true));
+            let (a, b) = ends_of(e);
             let (from, to) = if reversed {
                 (unit(e.to, false), unit(e.from, true))
             } else {
@@ -375,6 +392,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
                 visible: e.visible,
                 share,
                 labels,
+                inner: graph_holds(graph, e.from, e.to),
             }
         })
         .collect::<Vec<_>>();

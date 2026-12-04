@@ -77,8 +77,11 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     let mut trunks = BTreeMap::new();
     for (k, e) in dag.edges.iter().enumerate() {
         let middle = (rank[e.from] + rank[e.to]) / 2;
-        // The container of each end, outside the group of a top or bottom unit
+        // The container of each end: outside the group of a top or bottom
+        // unit, but inside it for an edge from its top or to its bottom
+        // from inside (`DagEdge::inner`)
         let end_home = |u: usize| match nest.border(u) {
+            Some((g, top)) if e.inner && top == (u == e.from) => g,
             Some((g, _)) => nest.parent[g].unwrap_or(groups),
             None => home[u],
         };

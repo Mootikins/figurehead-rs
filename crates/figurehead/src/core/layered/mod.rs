@@ -45,12 +45,11 @@ use crate::core::graph::{
 use frame::Frame;
 
 /// True if the layered layout can lay out `graph`: no `Row` group, no
-/// start or end label on a self loop,
-/// a middle label only on the one loop of a node, no edge between a group
-/// and a part of it, and no label on an invisible edge. A note stands
-/// beside a node, with one edge to its target and no label. A side across
-/// the ranks has one note at most, and no note stands after a node with
-/// a self loop.
+/// start or end label on a self loop or on an edge between a group and a
+/// part of it, a middle label only on the one loop of a node, and no
+/// label on an invisible edge. A note stands beside a node, with one edge
+/// to its target and no label. A side across the ranks has one note at
+/// most, and no note stands after a node with a self loop.
 // shortcut: phase P4 adds the Row groups.
 pub(crate) fn supports(graph: &Graph) -> bool {
     let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
@@ -66,6 +65,21 @@ pub(crate) fn supports(graph: &Graph) -> bool {
     let note = |end: End| match end {
         End::Node(v) => graph.note(v).map(|n| (v, n)),
         End::Group(_) => None,
+    };
+    // True if an edge from inside (`start`: from the group to a part) meets
+    // group `end` in the title rows below its top border: a line must cross
+    // these rows straight (R5)
+    let in_title = |end: End, start: bool| match end {
+        End::Group(g) => {
+            let own = flows[g.0].or_else(|| {
+                let parents =
+                    std::iter::successors(graph.groups[g.0].parent, |p| graph.groups[p.0].parent);
+                parents.take(graph.groups.len()).find_map(|p| flows[p.0])
+            });
+            let frame = Frame::of(own.unwrap_or(graph.direction));
+            graph.groups[g.0].title.h > 1 && !frame.across_y && start != frame.flip
+        }
+        End::Node(_) => false,
     };
     let good_note = |e: &Edge| match (note(e.from), note(e.to)) {
         (None, None) => true,
@@ -103,8 +117,13 @@ pub(crate) fn supports(graph: &Graph) -> bool {
             (!looped || end)
                 && (!looped || (e.labels.start.is_none() && e.labels.end.is_none()))
                 && (!looped || e.labels.middle.is_none() || loops == 1)
-                && !holds(e.from, e.to)
-                && !holds(e.to, e.from)
+                // An edge between a group and a part of it has no start or
+                // end label, and does not start or end in the title rows.
+                && (!(holds(e.from, e.to) || holds(e.to, e.from))
+                    || (e.labels.start.is_none()
+                        && e.labels.end.is_none()
+                        && !in_title(e.from, true)
+                        && !in_title(e.to, false)))
                 && (e.visible || e.labels.places().iter().all(Option::is_none))
                 && good_note(e)
         })
@@ -313,115 +332,120 @@ mod tests {
             prop::collection::vec(0u8..8, 50),
             (0usize..3, 0usize..20, any::<bool>(), any::<bool>()),
         )
-            .prop_map(|(sizes, edges, d, groups, homes, group_ends, (notes, target, after, along))| {
-                let (edges, labels): (Vec<_>, Vec<_>) = edges.into_iter().unzip();
-                let n = sizes.len();
-                let pairs: Vec<_> = edges.iter().map(|e| (e.0 % n, e.1 % n)).collect();
-                let mut g = sized(&sizes, &pairs);
-                let directions = [
-                    Direction::TopDown,
-                    Direction::BottomUp,
-                    Direction::LeftRight,
-                    Direction::RightLeft,
-                ];
-                g.direction = directions[d];
-                for node in &mut g.nodes {
-                    node.ports = Sides::rank_sides(node.size, g.direction);
-                }
-                for ((e, &(_, _, style, arrow, seen)), &(places, w, h)) in
-                    g.edges.iter_mut().zip(&edges).zip(&labels)
-                {
-                    e.style = StyleClass(style);
-                    e.marks.end = arrow.then_some(MarkKind(1));
-                    e.visible = seen > 0;
-                    // The bits 1, 2 and 4: a start, a middle and an end label
-                    let size =
-                        |bit: u8| (e.visible && places & bit != 0).then_some(Size::new(w, h));
-                    e.labels = EdgeLabels {
-                        start: size(1),
-                        middle: size(2),
-                        end: size(4),
-                    };
-                }
-                // Each group has an earlier group as its parent, or none.
-                g.groups = groups
-                    .iter()
-                    .enumerate()
-                    .map(|(k, &(parent, w, h, flow))| Group {
-                        parent: (parent < k).then_some(GroupId(parent)),
-                        title: if w == 0 {
-                            Size::default()
-                        } else {
-                            Size::new(w, h)
-                        },
-                        flow: match flow {
-                            0..=3 if flow != d => GroupFlow::Own(directions[flow]),
-                            _ => GroupFlow::Shared,
-                        },
-                    })
-                    .collect();
-                let count = g.groups.len();
-                for (node, &h) in g.nodes.iter_mut().zip(&homes) {
-                    node.group = (h < count).then_some(GroupId(h));
-                }
-                for (k, (e, &end)) in g.edges.iter_mut().zip(&group_ends).enumerate() {
-                    // 0: from a group, 1: to a group, 2: a loop of a group
-                    if count > 0 && end < 3 {
-                        let at = End::Group(GroupId(k % count));
-                        if end != 1 {
-                            e.from = at;
+            .prop_map(
+                |(sizes, edges, d, groups, homes, group_ends, (notes, target, after, along))| {
+                    let (edges, labels): (Vec<_>, Vec<_>) = edges.into_iter().unzip();
+                    let n = sizes.len();
+                    let pairs: Vec<_> = edges.iter().map(|e| (e.0 % n, e.1 % n)).collect();
+                    let mut g = sized(&sizes, &pairs);
+                    let directions = [
+                        Direction::TopDown,
+                        Direction::BottomUp,
+                        Direction::LeftRight,
+                        Direction::RightLeft,
+                    ];
+                    g.direction = directions[d];
+                    for node in &mut g.nodes {
+                        node.ports = Sides::rank_sides(node.size, g.direction);
+                    }
+                    for ((e, &(_, _, style, arrow, seen)), &(places, w, h)) in
+                        g.edges.iter_mut().zip(&edges).zip(&labels)
+                    {
+                        e.style = StyleClass(style);
+                        e.marks.end = arrow.then_some(MarkKind(1));
+                        e.visible = seen > 0;
+                        // The bits 1, 2 and 4: a start, a middle and an end label
+                        let size =
+                            |bit: u8| (e.visible && places & bit != 0).then_some(Size::new(w, h));
+                        e.labels = EdgeLabels {
+                            start: size(1),
+                            middle: size(2),
+                            end: size(4),
+                        };
+                    }
+                    // Each group has an earlier group as its parent, or none.
+                    g.groups = groups
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &(parent, w, h, flow))| Group {
+                            parent: (parent < k).then_some(GroupId(parent)),
+                            title: if w == 0 {
+                                Size::default()
+                            } else {
+                                Size::new(w, h)
+                            },
+                            flow: match flow {
+                                0..=3 if flow != d => GroupFlow::Own(directions[flow]),
+                                _ => GroupFlow::Shared,
+                            },
+                        })
+                        .collect();
+                    let count = g.groups.len();
+                    for (node, &h) in g.nodes.iter_mut().zip(&homes) {
+                        node.group = (h < count).then_some(GroupId(h));
+                    }
+                    for (k, (e, &end)) in g.edges.iter_mut().zip(&group_ends).enumerate() {
+                        // 0: from a group, 1: to a group, 2: a loop of a group
+                        if count > 0 && end < 3 {
+                            let at = End::Group(GroupId(k % count));
+                            if end != 1 {
+                                e.from = at;
+                            }
+                            if end != 0 {
+                                e.to = at;
+                            }
                         }
-                        if end != 0 {
-                            e.to = at;
+                    }
+                    // A node with a self loop has ports on each side, as in the
+                    // plugins.
+                    for e in g.edges.iter_mut().filter(|e| e.from == e.to) {
+                        // A loop keeps its middle label only.
+                        e.labels.start = None;
+                        e.labels.end = None;
+                        if let End::Node(v) = e.from {
+                            g.nodes[v.0].ports = Sides::off_corners(g.nodes[v.0].size);
                         }
                     }
-                }
-                // A node with a self loop has ports on each side, as in the
-                // plugins.
-                for e in g.edges.iter_mut().filter(|e| e.from == e.to) {
-                    // A loop keeps its middle label only.
-                    e.labels.start = None;
-                    e.labels.end = None;
-                    if let End::Node(v) = e.from {
-                        g.nodes[v.0].ports = Sides::off_corners(g.nodes[v.0].size);
+                    // An edge between a group and a part of it has no start or
+                    // end label.
+                    let holds = |o: End, i: End| matches!(o, End::Group(h) if g.inside(i, h));
+                    let inner: Vec<bool> = g
+                        .edges
+                        .iter()
+                        .map(|e| holds(e.from, e.to) || holds(e.to, e.from))
+                        .collect();
+                    for (e, _) in g.edges.iter_mut().zip(inner).filter(|x| x.1) {
+                        e.labels.start = None;
+                        e.labels.end = None;
                     }
-                }
-                let holds =
-                    |outer: End, inner: End| matches!(outer, End::Group(h) if g.inside(inner, h));
-                let kept: Vec<_> = g
-                    .edges
-                    .iter()
-                    .filter(|e| !holds(e.from, e.to) && !holds(e.to, e.from))
-                    .cloned()
-                    .collect();
-                g.edges = kept;
-                // The last nodes become notes beside a node, with one edge to it.
-                let n = g.nodes.len();
-                let base = sized(&[Size::new(3, 3); 2], &[(0, 1)]).edges[0].clone();
-                for v in n.saturating_sub(notes)..n {
-                    let t = target % n;
-                    if t >= n.saturating_sub(notes) || g.nodes[t].beside.is_some() {
-                        continue;
+                    // The last nodes become notes beside a node, with one edge to it.
+                    let n = g.nodes.len();
+                    let base = sized(&[Size::new(3, 3); 2], &[(0, 1)]).edges[0].clone();
+                    for v in n.saturating_sub(notes)..n {
+                        let t = target % n;
+                        if t >= n.saturating_sub(notes) || g.nodes[t].beside.is_some() {
+                            continue;
+                        }
+                        let note = End::Node(NodeId(v));
+                        g.edges.retain(|e| e.from != note && e.to != note);
+                        g.edges.push(Edge {
+                            from: note,
+                            to: End::Node(NodeId(t)),
+                            ..base.clone()
+                        });
+                        let frame = Frame::of(g.direction);
+                        let side = match (along, after) {
+                            (false, _) => frame.across_side(after),
+                            (true, true) => frame.lower,
+                            (true, false) => frame.upper,
+                        };
+                        g.nodes[v].beside = Some((End::Node(NodeId(t)), side));
+                        g.nodes[v].ports = Sides::inside_corners(g.nodes[v].size);
+                        g.nodes[t].ports = Sides::off_corners(g.nodes[t].size);
                     }
-                    let note = End::Node(NodeId(v));
-                    g.edges.retain(|e| e.from != note && e.to != note);
-                    g.edges.push(Edge {
-                        from: note,
-                        to: End::Node(NodeId(t)),
-                        ..base.clone()
-                    });
-                    let frame = Frame::of(g.direction);
-                    let side = match (along, after) {
-                        (false, _) => frame.across_side(after),
-                        (true, true) => frame.lower,
-                        (true, false) => frame.upper,
-                    };
-                    g.nodes[v].beside = Some((End::Node(NodeId(t)), side));
-                    g.nodes[v].ports = Sides::inside_corners(g.nodes[v].size);
-                    g.nodes[t].ports = Sides::off_corners(g.nodes[t].size);
-                }
-                g
-            })
+                    g
+                },
+            )
     }
 
     proptest! {

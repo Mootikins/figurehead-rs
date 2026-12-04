@@ -160,7 +160,12 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         }
         // From the upper end to the lower end
         cells.clear();
-        cells.push((ported.ends[k].0, node_top(e.from) + along(e.from)));
+        // An inner edge starts inside the top border, in its title rows.
+        let start = match nest.border(e.from) {
+            Some((_, true)) => node_top(e.from) + 1,
+            _ => node_top(e.from) + along(e.from),
+        };
+        cells.push((ported.ends[k].0, start));
         for (i, &s) in channeled.steps[k].iter().enumerate() {
             let r = l.rank[chain[i]];
             for run in &channeled.gaps[r].segments[s].runs {
@@ -168,7 +173,10 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
                 go(&mut cells, (run.to, first_track[r] + run.track));
             }
             let next = chain[i + 1];
-            let end = if next < l.nodes {
+            let end = if matches!(nest.border(next), Some((_, false))) {
+                // Inside the bottom border, in its title rows
+                node_top(next) + along(next) - 2
+            } else if next < l.nodes {
                 node_top(next) - 1
             } else {
                 top[r + 1] + height[r + 1] - 1
