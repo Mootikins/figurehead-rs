@@ -13,7 +13,7 @@
 use super::channels::Channeled;
 use super::frame::Frame;
 use crate::core::graph::{
-    EdgeId, EdgeLabels, Graph, GroupBox, Item, Layout, Path, Route, Rule, Size, Violation,
+    EdgeId, EdgeLabels, Graph, GroupBox, Item, Layout, Path, Route, Rule, Side, Size, Violation,
 };
 use crate::core::Rect;
 
@@ -235,6 +235,60 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         })
         .collect();
 
+    // The line of each note: across, from the note to its target, in a
+    // row where both boxes have a port. The rows of the rank where both
+    // boxes are, from the middle out
+    let mut unplaced = Vec::new();
+    for note in &l.notes {
+        let side = |v: usize, after: bool| *graph.nodes[v].ports.get(frame.across_side(after));
+        let (first, last) = if note.after {
+            (note.target, note.node)
+        } else {
+            (note.node, note.target)
+        };
+        let from = x[first] - l.width[first] / 2 + l.width[first];
+        let to = x[last] - l.width[last] / 2;
+        let rows_of = |v: usize| node_top(v)..node_top(v) + along(v);
+        let (a, b) = (rows_of(note.node), rows_of(note.target));
+        let (lo, hi) = (a.start.max(b.start), a.end.min(b.end));
+        // The offset of a frame row along the side of box `v` in the drawing
+        let offset = |v: usize, row: usize, after: bool| {
+            let cell = frame.cell((if after { from } else { to - 1 }, row), rows);
+            let r = nodes[v];
+            match frame.across_side(after) {
+                Side::Left | Side::Right => cell.1.wrapping_sub(r.y),
+                Side::Top | Side::Bottom => cell.0.wrapping_sub(r.x),
+            }
+        };
+        let fits = |row: usize| {
+            side(first, true).contains(offset(first, row, true))
+                && side(last, false).contains(offset(last, row, false))
+        };
+        let middle = (lo + hi) / 2;
+        let row = (0..hi.saturating_sub(lo))
+            .flat_map(|d| [middle.checked_sub(d), Some(middle + d)])
+            .flatten()
+            .find(|&r| (lo..hi).contains(&r) && fits(r));
+        let Some(row) = row.filter(|_| to > from) else {
+            unplaced.push(note.edge);
+            continue;
+        };
+        let mut cells: Vec<(usize, usize)> =
+            (from..to).map(|c| frame.cell((c, row), rows)).collect();
+        let mut toward = (frame.across_side(false), frame.across_side(true));
+        if note.after {
+            cells.reverse();
+            toward = (toward.1, toward.0);
+        }
+        edges[note.edge.0] = Some(Route {
+            cells: Path::from_cells(&cells),
+            labels: EdgeLabels::default(),
+            reversed: false,
+            fallback: false,
+            toward,
+        });
+    }
+
     // The routes obey the rules by construction, except at a crowded side
     // and for an edge without a route.
     let violation = |rule: Rule, edge: EdgeId| Violation {
@@ -246,7 +300,11 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         .crowded
         .iter()
         .map(|&k| violation(Rule::SharedCell, l.edges[k].edge));
-    let lost = l.unranked.iter().map(|&e| violation(Rule::Path, e));
+    let lost = l
+        .unranked
+        .iter()
+        .chain(&unplaced)
+        .map(|&e| violation(Rule::Path, e));
     let violations = crowded.chain(lost).collect();
     Layout {
         size: frame.extent(columns, rows),

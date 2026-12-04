@@ -30,6 +30,10 @@ const CALM_SWEEPS: usize = 4;
 
 pub(crate) fn order(layered: Layered) -> Ordered {
     let (mut layers, fixed) = first_order(&layered);
+    // The notes stand next to their targets at the end.
+    for layer in &mut layers {
+        layer.retain(|&u| layered.beside[u].is_none());
+    }
     let grouped = (!layered.nest.parent.is_empty()).then_some(&fixed[..]);
     let mut pos = vec![0; layered.rank.len()];
     let mut best = layers.clone();
@@ -58,6 +62,14 @@ pub(crate) fn order(layered: Layered) -> Ordered {
         sweep += 1;
     }
     transpose(&mut best, &layered, &mut pos);
+    for note in &layered.notes {
+        let layer = &mut best[layered.rank[note.target]];
+        let at = layer
+            .iter()
+            .position(|&u| u == note.target)
+            .expect("a target in its rank");
+        layer.insert(at + usize::from(note.after), note.node);
+    }
     let crossings = crossings(&best, &layered.down, &mut pos);
     Ordered {
         layered,

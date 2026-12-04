@@ -62,7 +62,11 @@ pub(crate) fn rank(dag: Dag) -> Ranked {
     });
     let mut simplex = Simplex::new(n, arcs);
     simplex.solve();
-    let rank = simplex.normalized();
+    let mut rank = simplex.normalized();
+    // A note stands in the rank of its target.
+    for note in &dag.notes {
+        rank[note.node] = rank[note.target];
+    }
     Ranked { dag, rank }
 }
 

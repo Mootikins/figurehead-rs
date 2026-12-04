@@ -140,6 +140,8 @@ fn gap(l: &Layered, a: usize, b: usize) -> usize {
             }
         }
         (_, Some((g, true))) if nest.within(l.home[a], g) => inside(g),
+        // A note and its target keep room for the line between them.
+        _ if l.beside[a] == Some(b) || l.beside[b] == Some(a) => l.gap.max(2),
         _ if a < nest.nodes && b < nest.nodes => l.gap,
         _ => 1,
     }

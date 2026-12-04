@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use super::acyclic::{DagEdge, Nest};
+use super::acyclic::{DagEdge, Nest, Note};
 use super::rank::Ranked;
 use crate::core::graph::EdgeId;
 
@@ -52,6 +52,9 @@ pub(crate) struct Layered {
     pub labels: Vec<Option<usize>>,
     /// The edges without a route (see `Dag::unranked`)
     pub unranked: Vec<EdgeId>,
+    pub notes: Vec<Note>,
+    /// The target of each note unit
+    pub beside: Vec<Option<usize>>,
 }
 
 pub(crate) fn normalize(ranked: Ranked) -> Layered {
@@ -137,6 +140,10 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
             up[w[1]].push(w[0]);
         }
     }
+    let mut beside = vec![None; rank.len()];
+    for n in &dag.notes {
+        beside[n.node] = Some(n.target);
+    }
     Layered {
         nodes,
         walls,
@@ -151,6 +158,8 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         down,
         edges: dag.edges,
         unranked: dag.unranked,
+        beside,
+        notes: dag.notes,
         chains,
         labels,
     }

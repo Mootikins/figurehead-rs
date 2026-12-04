@@ -1,7 +1,7 @@
 //! Stage 1: remove the cycles.
 
 use super::frame::Frame;
-use crate::core::graph::{turned, EdgeId, EdgeLabels, End, Graph, MarkKind, NodeId, Size};
+use crate::core::graph::{turned, EdgeId, EdgeLabels, End, Graph, MarkKind, NodeId, Side, Size};
 
 /// An edge of the graph without cycles. `from` and `to` are node indices.
 /// A reversed edge goes from the `to` end of its graph edge to the `from` end.
@@ -112,6 +112,18 @@ impl Nest {
     }
 }
 
+/// A note: a node in the rank of its target, next to it in the order,
+/// with a line across to it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Note {
+    pub node: usize,
+    pub target: usize,
+    /// True: the note stands after its target in the order
+    pub after: bool,
+    /// The edge from the note to its target
+    pub edge: EdgeId,
+}
+
 /// The output of stage 1: a graph with no cycle
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Dag {
@@ -125,6 +137,7 @@ pub(crate) struct Dag {
     pub nest: Nest,
     /// The edges to a group that cannot meet its border: they have no route.
     pub unranked: Vec<EdgeId>,
+    pub notes: Vec<Note>,
 }
 
 /// Reverse the edges that close a cycle in a depth-first search.
@@ -182,11 +195,32 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         End::Group(g) => nest.bottom(g.0),
     };
 
+    // The notes and their edges (see `supports`)
+    let note = |end: End| matches!(end, End::Node(v) if graph.note(v).is_some());
+    let notes: Vec<Note> = graph
+        .edges
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let (End::Node(v), End::Node(t)) = (e.from, e.to) else {
+                return None;
+            };
+            let (_, side) = graph.note(v)?;
+            Some(Note {
+                node: v.0,
+                target: t.0,
+                after: matches!(side, Side::Right | Side::Bottom),
+                edge: EdgeId(i),
+            })
+        })
+        .collect();
+
     // The edges between nodes, by a depth-first search
     let plain: Vec<(usize, usize, EdgeId)> = graph
         .edges
         .iter()
         .enumerate()
+        .filter(|(_, e)| !note(e.from) && !note(e.to))
         .filter_map(|(i, e)| match (e.from, e.to) {
             (End::Node(a), End::Node(b)) if a != b => Some((a.0, b.0, EdgeId(i))),
             _ => None,
@@ -214,7 +248,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
     let mut unranked = Vec::new();
     for (i, e) in graph.edges.iter().enumerate() {
         let to_group = matches!(e.from, End::Group(_)) || matches!(e.to, End::Group(_));
-        if !to_group || e.from == e.to || graph_holds(graph, e.from, e.to) {
+        if !to_group || e.from == e.to || graph_holds(graph, e.from, e.to) || note(e.from) {
             continue;
         }
         // A path from b to a would close a cycle. If both directions close
@@ -299,6 +333,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         edges,
         nest,
         unranked,
+        notes,
     }
 }
 

@@ -33,6 +33,17 @@ impl Frame {
         }
     }
 
+    /// The side of a box toward the next unit of its rank (`after`) or
+    /// toward the unit before it
+    pub fn across_side(self, after: bool) -> Side {
+        match (self.across_y, after) {
+            (false, true) => Side::Right,
+            (false, false) => Side::Left,
+            (true, true) => Side::Bottom,
+            (true, false) => Side::Top,
+        }
+    }
+
     /// The size of a box across the ranks and along the ranks
     pub fn size(self, size: Size) -> (usize, usize) {
         if self.across_y {

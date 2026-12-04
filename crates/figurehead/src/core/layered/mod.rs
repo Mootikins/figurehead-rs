@@ -39,23 +39,64 @@ use position::{position, Positioned};
 use rank::rank;
 
 use crate::core::graph::{
-    flows, own_layout, reported, End, Graph, GroupFlow, Layout, Node, NodeId, Sides, Size, Span,
+    flows, own_layout, reported, Edge, End, Graph, GroupFlow, Layout, Node, NodeId, Side, Sides,
+    Size, Span,
 };
 use frame::Frame;
 
 /// True if the layered layout can lay out `graph`: no `Row` group, no
-/// note, no self loop, no edge between a group and a part of it, and no
-/// label on an invisible edge.
-// shortcut: phase P4 adds the notes, the self loops and the Row groups.
+/// self loop, no edge between a group and a part of it, and no label on
+/// an invisible edge. A note stands beside a node, across the ranks, and
+/// has one edge: to its target. A side of a node has one note at most.
+// shortcut: phase P4 adds the self loops and the Row groups.
 pub(crate) fn supports(graph: &Graph) -> bool {
     let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
+    let flows = flows(graph);
+    // The direction of the part of node `v`: its innermost group with its own direction
+    let direction = |v: NodeId| {
+        let groups = std::iter::successors(graph.group_of(v), |g| graph.groups[g.0].parent);
+        groups
+            .take(graph.groups.len())
+            .find_map(|g| flows[g.0])
+            .unwrap_or(graph.direction)
+    };
+    let note = |end: End| match end {
+        End::Node(v) => graph.note(v).map(|n| (v, n)),
+        End::Group(_) => None,
+    };
+    let good_note = |e: &Edge| match (note(e.from), note(e.to)) {
+        (None, None) => true,
+        (Some((v, (target, side))), None) => {
+            let across = Frame::of(direction(v)).across_y;
+            target == e.to
+                && matches!(target, End::Node(_))
+                && across == matches!(side, Side::Top | Side::Bottom)
+                && e.labels.places().iter().all(Option::is_none)
+                && graph
+                    .edges
+                    .iter()
+                    .filter(|f| f.from == e.from || f.to == e.from)
+                    .count()
+                    == 1
+        }
+        _ => false,
+    };
     graph.groups.iter().all(|g| g.flow != GroupFlow::Row)
-        && graph.nodes.iter().all(|n| n.beside.is_none())
         && graph.edges.iter().all(|e| {
             e.from != e.to
                 && !holds(e.from, e.to)
                 && !holds(e.to, e.from)
                 && (e.visible || e.labels.places().iter().all(Option::is_none))
+                && good_note(e)
+        })
+        // A note without its edge has no place, and two notes on one side
+        // of a target would cross.
+        && (0..graph.nodes.len()).all(|v| match graph.note(NodeId(v)) {
+            None => true,
+            Some(place) => {
+                graph.edges.iter().any(|e| e.from == End::Node(NodeId(v)))
+                    && (0..v).all(|w| graph.note(NodeId(w)) != Some(place))
+            }
         })
 }
 
@@ -217,8 +258,9 @@ mod tests {
             prop::collection::vec(group, 0..4),
             prop::collection::vec(0usize..6, 20),
             prop::collection::vec(0u8..8, 50),
+            (0usize..3, 0usize..20, any::<bool>()),
         )
-            .prop_map(|(sizes, edges, d, groups, homes, group_ends)| {
+            .prop_map(|(sizes, edges, d, groups, homes, group_ends, (notes, target, after))| {
                 let (edges, labels): (Vec<_>, Vec<_>) = edges.into_iter().unzip();
                 let n = sizes.len();
                 let pairs: Vec<_> = edges.iter().map(|e| (e.0 % n, e.1 % n)).collect();
@@ -289,6 +331,26 @@ mod tests {
                     .cloned()
                     .collect();
                 g.edges = kept;
+                // The last nodes become notes beside a node, with one edge to it.
+                let n = g.nodes.len();
+                let base = sized(&[Size::new(3, 3); 2], &[(0, 1)]).edges[0].clone();
+                for v in n.saturating_sub(notes)..n {
+                    let t = target % n;
+                    if t >= n.saturating_sub(notes) || g.nodes[t].beside.is_some() {
+                        continue;
+                    }
+                    let note = End::Node(NodeId(v));
+                    g.edges.retain(|e| e.from != note && e.to != note);
+                    g.edges.push(Edge {
+                        from: note,
+                        to: End::Node(NodeId(t)),
+                        ..base.clone()
+                    });
+                    let side = Frame::of(g.direction).across_side(after);
+                    g.nodes[v].beside = Some((End::Node(NodeId(t)), side));
+                    g.nodes[v].ports = Sides::inside_corners(g.nodes[v].size);
+                    g.nodes[t].ports = Sides::off_corners(g.nodes[t].size);
+                }
                 g
             })
     }
@@ -301,7 +363,16 @@ mod tests {
             prop_assume!(supports(&graph));
             let mut graph = graph;
             let direction = graph.direction;
-            widen(&mut graph, |_, size| Sides::rank_sides(size, direction));
+            // A note target has ports on each side, as in the state plugin.
+            let targets: Vec<bool> = (0..graph.nodes.len())
+                .map(|v| graph.nodes.iter().any(|n| n.beside.is_some_and(|b| b.0 == End::Node(NodeId(v)))))
+                .collect();
+            let notes: Vec<bool> = graph.nodes.iter().map(|n| n.beside.is_some()).collect();
+            widen(&mut graph, |v, size| match (notes[v], targets[v]) {
+                (true, _) => Sides::inside_corners(size),
+                (_, true) => Sides::off_corners(size),
+                _ => Sides::rank_sides(size, direction),
+            });
             let out = layout(&graph);
             // Each broken rule is reported. A box of a group with its own
             // direction cannot grow for its lines, so only such a box can
@@ -336,7 +407,7 @@ mod tests {
         TEST.with(|t| t.set(true));
         // shortcut: phase P4 adds the flowchart and state samples when their
         // groups and notes have a layered layout.
-        const SAMPLES: &[&str] = &["03_class.mmd", "01_flowchart.mmd"];
+        const SAMPLES: &[&str] = &["03_class.mmd", "01_flowchart.mmd", "04_state.mmd"];
         for name in SAMPLES {
             let text = std::fs::read_to_string(format!("{root}{name}")).unwrap();
             let before = USED.with(std::cell::Cell::get);
