@@ -28,7 +28,7 @@ mod texts;
 mod tree;
 mod widen;
 
-pub(crate) use check::{check, Rule};
+pub(crate) use check::{check, foreign_frames, Rule};
 pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
 pub(crate) use labels::{place_labels, Place, Unplaced};
 pub(crate) use order::{crossings, sort_layer};

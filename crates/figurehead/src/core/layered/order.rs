@@ -62,6 +62,9 @@ pub(crate) fn order(layered: Layered) -> Ordered {
         sweep += 1;
     }
     transpose(&mut best, &layered, &mut pos);
+    if grouped.is_some() {
+        keep_sides(&mut best, &layered, &mut pos);
+    }
     for note in &layered.notes {
         let layer = &mut best[layered.rank[note.target]];
         let at = layer
@@ -221,6 +224,110 @@ fn sort_block(
         out.append(&mut parts[i].0);
     }
     total
+}
+
+/// Keep each dummy (and each unit with one unit above it) on the side of
+/// a group where the unit above it is,
+/// rank after rank from the top: a line between two parts outside a group
+/// goes around it, never across its walls. A dummy moves next to the
+/// block of the group on that side; the other items keep their order.
+fn keep_sides(layers: &mut [Vec<usize>], l: &Layered, pos: &mut [usize]) {
+    for r in 1..layers.len() {
+        place(&layers[r - 1], pos);
+        let above: Vec<bool> = {
+            let mut a = vec![false; l.rank.len()];
+            layers[r - 1].iter().for_each(|&u| a[u] = true);
+            a
+        };
+        let len = layers[r].len();
+        sort_sides(&mut layers[r][..], 0..len, l, pos, &above);
+    }
+}
+
+/// `keep_sides` for the items of one container: `range` of `layer`
+fn sort_sides(
+    layer: &mut [usize],
+    range: std::ops::Range<usize>,
+    l: &Layered,
+    pos: &[usize],
+    above: &[bool],
+) {
+    // The items: (first, end) of each unit or block, and the group of a block
+    let mut items: Vec<(usize, usize, Option<usize>)> = Vec::new();
+    let mut i = range.start;
+    while i < range.end {
+        let u = layer[i];
+        match (u >= l.walls).then(|| l.wall[u - l.walls]) {
+            Some((g, false)) => {
+                let end = (i + 1..range.end)
+                    .find(|&j| layer[j] >= l.walls && l.wall[layer[j] - l.walls] == (g, true))
+                    .expect("a block ends with its right wall")
+                    + 1;
+                items.push((i, end, Some(g)));
+                i = end;
+            }
+            _ => {
+                items.push((i, i + 1, None));
+                i += 1;
+            }
+        }
+    }
+    // The blocks of the groups that are also in the rank above: their left
+    // wall above
+    let left_above = |start: usize| {
+        let wall = layer[start];
+        // The same wall one rank above is the unit before it in `wall`
+        let k = wall - l.walls;
+        (k >= 2 && l.wall[k - 2] == l.wall[k] && above[wall - 2]).then(|| pos[wall - 2])
+    };
+    let blocks: Vec<(usize, usize)> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.2.is_some())
+        .filter_map(|(k, item)| left_above(item.0).map(|p| (k, p)))
+        .collect();
+    if !blocks.is_empty() {
+        // The key of each item: 2 * b + 1 for the b-th block; for a dummy
+        // under a unit on the left of b blocks (and on the right of the
+        // others), 2 * b; for another item, its place among the blocks.
+        // A unit with one unit above it (all its edges up from one unit)
+        let single = |u: usize| !l.up[u].is_empty() && l.up[u].iter().all(|&w| w == l.up[u][0]);
+        let mut keys = Vec::with_capacity(items.len());
+        let mut before = 0;
+        for (k, item) in items.iter().enumerate() {
+            let u = layer[item.0];
+            let key = if blocks.iter().any(|b| b.0 == k) {
+                before += 1;
+                2 * before - 1
+            } else if u < l.walls && l.nest.border(u).is_none() && single(u) {
+                let w = l.up[u][0];
+                2 * blocks.iter().filter(|b| pos[w] > b.1).count()
+            } else {
+                2 * before
+            };
+            keys.push(key);
+        }
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        order.sort_by_key(|&k| keys[k]);
+        let old: Vec<usize> = layer[range.clone()].to_vec();
+        let mut at = range.start;
+        for k in order {
+            let (a, b, _) = items[k];
+            let part = &old[a - range.start..b - range.start];
+            layer[at..at + part.len()].copy_from_slice(part);
+            items[k].0 = at;
+            items[k].1 = at + part.len();
+            at += part.len();
+        }
+    }
+    // The contents of each block
+    for &(a, b, group) in &items {
+        if group.is_some() {
+            // The left wall, a top or bottom unit, the items, the right wall
+            let first = a + 1 + usize::from(l.nest.border(layer[a + 1]).is_some());
+            sort_sides(layer, first..b - 1, l, pos, above);
+        }
+    }
 }
 
 fn place(layer: &[usize], pos: &mut [usize]) {

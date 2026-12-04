@@ -39,8 +39,8 @@ use position::{position, Positioned};
 use rank::rank;
 
 use crate::core::graph::{
-    flows, own_layout, reported, Edge, End, Graph, GroupFlow, Layout, Node, NodeId, Side, Sides,
-    Size, Span,
+    flows, foreign_frames, own_layout, reported, Edge, End, Graph, GroupFlow, Layout, Node, NodeId,
+    Side, Sides, Size, Span,
 };
 use frame::Frame;
 
@@ -145,7 +145,13 @@ pub(crate) fn supports(graph: &Graph) -> bool {
 /// gets its own layout first (`own_layout`), as in the current core.
 pub(crate) fn layout(graph: &Graph) -> Layout {
     let flat = |g: &Graph, _notes: usize| paths(channels(ports(positioned(g), g)), g);
-    reported(own_layout(graph, &flat).unwrap_or_else(|| flat(graph, 0)))
+    let mut out = own_layout(graph, &flat).unwrap_or_else(|| flat(graph, 0));
+    // A line across a group of neither end: the order could not keep the
+    // line on one side (see `order::keep_sides`).
+    if !graph.groups.is_empty() {
+        out.violations.extend(foreign_frames(graph, &out));
+    }
+    reported(out)
 }
 
 /// The layout of a plugin graph with the layered layout, if the plugins
@@ -486,9 +492,13 @@ mod tests {
                 let known = |i: Item| reported.contains(&i);
                 prop_assert!(known(v.item) || v.other.is_some_and(known), "{:?}", v);
             }
+            // A line across a group of neither end is reported: the order
+            // keeps a line beside a group only where one unit leads it.
+            let foreign = foreign_frames(&graph, &out);
+            prop_assert!(foreign.iter().all(|f| out.violations.contains(f)));
             // An edge to a group whose other end stands between the ranks
             // of the group has no route (`Dag::unranked`).
-            let to_group = |v: &Violation| match v.item {
+            let to_group = |v: &Violation| foreign.contains(v) || match v.item {
                 Item::Edge(e) => {
                     let e = &graph.edges[e.0];
                     v.rule == Rule::Path

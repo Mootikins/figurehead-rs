@@ -142,6 +142,33 @@ pub(crate) fn check(graph: &Graph, layout: &Layout) -> Vec<Violation> {
     found
 }
 
+/// The routes that cross the frame of a group with no end of their edge
+/// inside it (R5 for the layered layout): such a route goes around the
+/// group. The current core does not obey this rule, so it is not a part
+/// of `check`.
+pub(crate) fn foreign_frames(graph: &Graph, layout: &Layout) -> Vec<Violation> {
+    let mut found = Vec::new();
+    for (i, (edge, route)) in graph.edges.iter().zip(&layout.edges).enumerate() {
+        let Some(route) = route else { continue };
+        for (g, b) in layout.groups.iter().enumerate() {
+            let (group, r) = (GroupId(g), b.rect);
+            let ends_inside = graph.inside(edge.from, group) || graph.inside(edge.to, group);
+            if r.w == 0 || r.h == 0 || ends_inside {
+                continue;
+            }
+            let on_frame = |(x, y): (usize, usize)| {
+                r.contains_point(x, y)
+                    && (x == r.x || x + 1 == r.right() || y == r.y || y + 1 == r.bottom())
+            };
+            if route.cells.iter().any(on_frame) {
+                let item = Item::Edge(EdgeId(i));
+                add(&mut found, Rule::GroupFrame, item, Some(Item::Group(group)));
+            }
+        }
+    }
+    found
+}
+
 /// The innermost group that holds both ends of `edge`, if any. An edge
 /// between a group and a member ends inside its border, so that group
 /// holds it; a self loop of a group goes around it, in its parent.
@@ -1568,5 +1595,29 @@ mod tests {
         let route = layout.edges[0].as_mut().unwrap();
         route.toward = (route.toward.1, route.toward.0);
         assert!(check(&graph, &layout).iter().any(|v| v.rule == Rule::Path));
+    }
+
+    /// A route between two nodes outside a group goes around it, not
+    /// across its frame.
+    #[test]
+    fn r5_a_route_across_a_group_of_neither_end() {
+        let (mut graph, layout) = columns();
+        let mut layout = aimed(&graph, &layout);
+        // A group around the middle of the route of edge 0, with no member
+        let cells = layout.edges[0].as_ref().unwrap().cells.to_vec();
+        // A flat group across the middle cell of the route (2, 4)
+        let (x, y) = cells[1];
+        graph.groups.push(Group {
+            parent: None,
+            title: Size::default(),
+            flow: GroupFlow::Shared,
+        });
+        layout.groups.push(GroupBox {
+            rect: Rect::new(x - 1, y, 3, 1),
+            title: Rect::new(x - 1, y, 0, 0),
+            dividers: Vec::new(),
+        });
+        assert_eq!(check(&graph, &layout), []);
+        assert!(!foreign_frames(&graph, &layout).is_empty());
     }
 }

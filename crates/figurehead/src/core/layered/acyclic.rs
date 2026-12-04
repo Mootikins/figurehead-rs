@@ -313,10 +313,11 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         next[a].push(b);
         oriented.push((EdgeId(i), reversed));
     }
-    // Stack two sibling groups when the edges between them go one way:
-    // the bottom of the upper group before the top of the lower group.
-    // Then a line between them crosses two borders, not the walls, and the
-    // groups do not stand side by side in the same ranks.
+    // Stack two sibling parts (groups, or a group and a node) when the
+    // edges between them go one way: the bottom of the upper part before
+    // the top of the lower part. Then a line between them crosses borders,
+    // not the walls, and a node does not stand beside a group that its
+    // line must reach around.
     let mut stacks: Vec<(usize, usize)> = Vec::new();
     for (&(a, b, _), &(_, turned)) in plain.iter().zip(&oriented) {
         let (a, b) = if turned { (b, a) } else { (a, b) };
@@ -330,14 +331,17 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
             .find(|c| downs.contains(c))
             .copied()
             .unwrap_or(groups);
-        let below = |chain: &[usize]| {
+        // The part below the common container: a group, or the node
+        // itself (as `groups + node`)
+        let below = |chain: &[usize], node: usize| {
             let at = chain
                 .iter()
                 .position(|&c| c == common)
                 .unwrap_or(chain.len());
-            at.checked_sub(1).map(|i| chain[i]).filter(|&g| g < groups)
+            at.checked_sub(1).map_or(groups + node, |i| chain[i])
         };
-        if let (Some(x), Some(y)) = (below(&ups), below(&downs)) {
+        let (x, y) = (below(&ups, a), below(&downs, b));
+        if x < groups || y < groups {
             stacks.push((x, y));
         }
     }
@@ -345,7 +349,12 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
     stacks.dedup();
     let mut links = Vec::new();
     for (k, &(x, y)) in stacks.iter().enumerate() {
-        let (b, t) = (nest.bottom(x), nest.top(y));
+        let part = |p: usize, top: bool| match p.checked_sub(groups) {
+            Some(node) => node,
+            None if top => nest.top(p),
+            None => nest.bottom(p),
+        };
+        let (b, t) = (part(x, false), part(y, true));
         let mark = 2 * graph.edges.len() + k;
         if stacks.binary_search(&(y, x)).is_err() && !reaches(&next, t, b, &mut seen, mark) {
             next[b].push(t);
