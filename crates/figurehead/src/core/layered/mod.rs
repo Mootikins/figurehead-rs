@@ -320,11 +320,11 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .sum();
         [cells + loops, cells]
     };
-    // The nodes with a note beside them
-    let mut noted = vec![false; graph.nodes.len()];
+    // The sides of each node with a note beside it
+    let mut noted: Vec<Vec<Side>> = vec![Vec::new(); graph.nodes.len()];
     for w in 0..graph.nodes.len() {
-        if let Some((End::Node(t), _)) = graph.note(NodeId(w)) {
-            noted[t.0] = true;
+        if let Some((End::Node(t), side)) = graph.note(NodeId(w)) {
+            noted[t.0].push(side);
         }
     }
     let mut fits = true;
@@ -386,7 +386,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             true => looped().count() - ends,
             false => looped().count(),
         };
-        let noted = noted[v];
+        let noted = &noted[v];
         let node = &mut graph.nodes[v];
         let back = |node: &Node| {
             let span = node.ports.get(frame.across_side(true));
@@ -413,11 +413,19 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .zip(need)
             .map(|(side, n)| n.saturating_sub(cells(side)))
             .sum();
-        let across = cells(frame.across_side(false)) + cells(frame.across_side(true));
-        // A note or a self loop takes a side across the ranks: no room
-        // for more lines there.
-        let free = over == 0 || (loops == 0 && !noted);
-        fits &= over <= across && !back(node) && free;
+        // A note takes its side across the ranks, and the self loops take
+        // the side without a note after the box (see `ports`).
+        let taken = |after: bool| {
+            let side = frame.across_side(after);
+            let looped = loops > 0 && after != noted.contains(&frame.across_side(true));
+            noted.contains(&side) || looped
+        };
+        let across: usize = [false, true]
+            .into_iter()
+            .filter(|&after| !taken(after))
+            .map(|after| cells(frame.across_side(after)))
+            .sum();
+        fits &= over <= across && !back(node);
     }
     fits
 }
@@ -917,6 +925,47 @@ mod tests {
             let out = layout(&g);
             assert_eq!(out.violations, Vec::new(), "{direction:?}");
             assert_eq!(check(&g, &out), Vec::new(), "{direction:?}");
+        }
+    }
+
+    // A choice glyph with a self loop or a note (rv-p5/gen/1385, 2532):
+    // the loop or the note takes one side across the ranks, and the other
+    // side takes the lines that the lower side has no cell for.
+    #[test]
+    fn a_box_with_fixed_ports_and_a_loop_or_a_note_uses_its_free_side() {
+        for direction in [Direction::TopDown, Direction::LeftRight] {
+            for (looped, note) in [(true, None), (false, Some(false)), (false, Some(true))] {
+                let sizes = [
+                    Size::new(1, 1),
+                    Size::new(5, 3),
+                    Size::new(5, 3),
+                    Size::new(4, 3),
+                ];
+                let mut g = sized(&sizes, &[(0, 1), (0, 2), (3, 0)]);
+                g.direction = direction;
+                let one = Span { start: 0, end: 1 };
+                g.nodes[0].ports = Sides::splat(one);
+                if looped {
+                    g.edges[2].from = End::Node(NodeId(0));
+                    g.edges[2].labels.middle = Some(Size::new(3, 1));
+                    g.nodes.pop();
+                }
+                if let Some(after) = note {
+                    let side = Frame::of(direction).across_side(after);
+                    g.nodes[3].beside = Some((End::Node(NodeId(0)), side));
+                    g.nodes[3].ports = Sides::inside_corners(g.nodes[3].size);
+                }
+                let fixed = g.nodes[0].ports;
+                let ports = |v: usize, size: Size| match v {
+                    0 => Some(fixed),
+                    _ => Some(Sides::off_corners(size)),
+                };
+                let case = format!("{direction:?} loop: {looped} note: {note:?}");
+                assert!(widen(&mut g, ports), "{case}");
+                let out = layout(&g);
+                assert_eq!(out.violations, Vec::new(), "{case}");
+                assert_eq!(check(&g, &out), Vec::new(), "{case}");
+            }
         }
     }
 

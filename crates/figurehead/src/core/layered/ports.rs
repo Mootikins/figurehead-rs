@@ -42,11 +42,27 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
     let mut ends: Vec<(usize, usize)> = l.edges.iter().map(|e| (x[e.from], x[e.to])).collect();
     let mut crowded = Vec::new();
     let mut aside = vec![[None; 2]; l.edges.len()];
+    // A note takes its side of its target, and the self loops take the
+    // side after the box, or before it (`loop_before`).
+    let mut taken = vec![[false; 2]; l.nodes];
+    for note in l.notes.iter().filter(|n| n.group.is_none()) {
+        taken[note.target][usize::from(note.after)] = true;
+    }
+    for (v, t) in taken.iter_mut().enumerate() {
+        if l.looped[v] > 0 {
+            t[usize::from(!l.loop_before[v])] = true;
+        }
+    }
     for (v, sides) in at_sides(l).iter_mut().enumerate() {
         let left = x[v] - l.width[v] / 2;
         let [below, above] = sides;
         // The free cells of the sides before and after a graph node
         let mut room = l.cells.get(v).map_or([0, 0], |c| [c[2], c[3]]);
+        for (r, &t) in room.iter_mut().zip(&taken[v]) {
+            if t {
+                *r = 0;
+            }
+        }
         for (lower, items) in [(true, below), (false, above)] {
             items.sort_by_key(|&(k, far)| (x[far], k));
             // A top or bottom unit of a group takes edges on all its cells.
