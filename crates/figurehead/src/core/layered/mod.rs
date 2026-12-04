@@ -350,11 +350,8 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             let end = End::Node(NodeId(v));
             (e.from == end && in_part(e.to)) || (e.to == end && in_part(e.from))
         });
-        let need = if parts[v].is_some() || boxed {
-            own_need(v, frame)
-        } else {
-            need
-        };
+        let estimate = parts[v].is_some() || boxed;
+        let need = if estimate { own_need(v, frame) } else { need };
         let node = &mut graph.nodes[v];
         let short = |node: &Node| {
             [frame.lower, frame.upper]
@@ -436,7 +433,12 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .filter(|&after| !taken(after))
             .map(|after| cells(frame.across_side(after)))
             .sum();
-        fits &= over <= across && !back(node);
+        // The need of a node of a part is a bound: the part grows its
+        // boxes again for its own ranks (see `layout_grown`).
+        if (over > across || back(node)) && !estimate {
+            tracing::debug!(node = v, over, across, "widen: a box is too small");
+            fits = false;
+        }
     }
     fits
 }
@@ -1271,6 +1273,23 @@ mod tests {
         for input in INPUTS {
             crate::render(input).unwrap();
         }
+    }
+
+    /// rv-p5/gen/1493: a start glyph in a group with its own direction.
+    /// `widen` takes all its lines on each rank side, a bound that the
+    /// glyph cannot meet, but the part has fewer lines on a side: the
+    /// layered layout lays it out.
+    #[test]
+    fn a_glyph_in_a_part_uses_the_layered_layout() {
+        let input = "stateDiagram-v2\n  direction LR\n  state C0 {\n    direction TB\n    [*] --> [*] : EvPressed\n    state C1 {\n      C0 --> C0 : go\n      s2 --> s0\n      [*] --> s0\n      C1 --> C1 : a longer label\n    }\n    [*] --> s1 : go\n    C1 --> [*]\n  }\n  C0 --> s1 : x\\ny\n  s1 --> C0 : EvPressed\n  C1 --> [*] : EvPressed\n";
+        let before = USED.with(std::cell::Cell::get);
+        let mut diagnostics = crate::core::Diagnostics::default();
+        let config = crate::core::RenderConfig::default();
+        crate::plugins::orchestrator::Orchestrator::all_plugins(config)
+            .process_with(input, &mut diagnostics)
+            .unwrap();
+        assert!(USED.with(std::cell::Cell::get) > before);
+        assert!(diagnostics.items().is_empty(), "{diagnostics:?}");
     }
 
     /// The inputs of the P4 review: each edge gets a legal route, through
