@@ -210,9 +210,18 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     let mut reach = vec![[0, 0]; rank.len()];
     let mut seen = vec![[false, false]; rank.len()];
     let mut far = Vec::with_capacity(dag.notes.len());
-    for n in &dag.notes {
+    // A note beside a group stands next to the wall of the group in its
+    // rank.
+    let mut notes = dag.notes;
+    for n in notes.iter_mut() {
+        let Some(g) = n.group else { continue };
+        let found = (walls..rank.len())
+            .find(|&u| wall[u - walls] == (g, n.after) && rank[u] == rank[n.node]);
+        n.target = found.unwrap_or(n.target);
+    }
+    for n in &notes {
         beside[n.node] = Some(n.target);
-        loop_before[n.target] |= n.after;
+        loop_before[n.target] |= n.after && n.group.is_none();
         let side = usize::from(n.after);
         if seen[n.target][side] {
             far.push(Some(reach[n.target][side]));
@@ -240,7 +249,7 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         beside,
         far,
         reach,
-        notes: dag.notes,
+        notes,
         loops: dag.loops,
         looped,
         loop_label,

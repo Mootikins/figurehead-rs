@@ -238,10 +238,15 @@ pub(crate) fn layout(graph: &Graph, flat: &Flat) -> Option<Layout> {
                     let b = inner.and_then(|l| l.groups.first());
                     let rect = b.map_or(Rect::new(0, 0, size.w, size.h), |b| b.rect);
                     // A line to the group meets its border on the sides that
-                    // face the ranks (all sides for a self loop), but not on
-                    // the title or the space before it.
+                    // face the ranks (all sides for a self loop or a note),
+                    // but not on the title or the space before it.
                     let inside = Size::new(rect.w, rect.h);
-                    let mut on = if looped[g] {
+                    let noted = (0..graph.nodes.len()).any(|v| {
+                        graph
+                            .note(NodeId(v))
+                            .is_some_and(|n| n.0 == End::Group(GroupId(g)))
+                    });
+                    let mut on = if looped[g] || noted {
                         Sides::off_corners(inside)
                     } else {
                         Sides::rank_sides(inside, direction)

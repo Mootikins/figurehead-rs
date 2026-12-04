@@ -133,6 +133,10 @@ pub(crate) struct Note {
     pub after: bool,
     /// The edge from the note to its target
     pub edge: EdgeId,
+    /// The group of a note beside a group. Its target is the bottom unit
+    /// of the group here, and a wall unit of the group after `normalize`:
+    /// the note stands in the last rank inside the group.
+    pub group: Option<usize>,
 }
 
 /// The output of stage 1: a graph with no cycle
@@ -252,15 +256,20 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         .iter()
         .enumerate()
         .filter_map(|(i, e)| {
-            let (End::Node(v), End::Node(t)) = (e.from, e.to) else {
+            let End::Node(v) = e.from else {
                 return None;
             };
             let (_, side) = graph.note(v).filter(|n| across(n.1))?;
+            let (target, group) = match e.to {
+                End::Node(t) => (t.0, None),
+                End::Group(g) => (nest.bottom(g.0), Some(g.0)),
+            };
             Some(Note {
                 node: v.0,
-                target: t.0,
+                target,
                 after: matches!(side, Side::Right | Side::Bottom),
                 edge: EdgeId(i),
+                group,
             })
         })
         .collect();

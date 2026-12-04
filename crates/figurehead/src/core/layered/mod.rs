@@ -39,8 +39,8 @@ use position::{position, Positioned};
 use rank::rank;
 
 use crate::core::graph::{
-    flows, foreign_frames, own_layout, reported, Edge, End, Graph, Layout, Node, NodeId, Side,
-    Sides, Size, Span, NEAR_END,
+    flows, foreign_frames, own_layout, reported, Edge, End, Graph, GroupId, Layout, Node, NodeId,
+    Side, Sides, Size, Span, NEAR_END,
 };
 use crate::core::Direction;
 use frame::Frame;
@@ -84,9 +84,24 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
             let other = (0..graph.nodes.len())
                 .filter_map(|w| graph.note(NodeId(w)))
                 .any(|(t, s)| t == target && s != side);
+            // A note beside a group stands in the last rank inside it: the
+            // group has a member. The loops of the group go around its
+            // side after it, and a second note there has no place.
+            let beside_group = |g: GroupId| {
+                let member = (0..graph.nodes.len()).any(|v| graph.inside(End::Node(NodeId(v)), g))
+                    || graph.groups.iter().any(|h| h.parent == Some(g));
+                let after = side == Frame::of(graph.direction).across_side(true);
+                let notes = (0..graph.nodes.len())
+                    .filter(|&w| graph.note(NodeId(w)) == Some((target, side)))
+                    .count();
+                member && !(looped && after) && notes == 1
+            };
             target == e.to
                 && !(looped && other)
-                && matches!(target, End::Node(_))
+                && match target {
+                    End::Node(_) => true,
+                    End::Group(g) => beside_group(g),
+                }
                 && e.labels.places().iter().all(Option::is_none)
                 && graph
                     .edges
@@ -412,8 +427,8 @@ mod tests {
     use super::testing::{graph, sized};
     use super::*;
     use crate::core::graph::{
-        check, order_crossings, EdgeLabels, Group, GroupFlow, GroupId, Item, MarkKind, Rule,
-        StyleClass, Violation,
+        check, order_crossings, EdgeLabels, Group, GroupFlow, Item, MarkKind, Rule, StyleClass,
+        Violation,
     };
     use crate::core::Direction;
     use proptest::prelude::*;
@@ -699,6 +714,40 @@ mod tests {
             match direction {
                 Direction::TopDown => assert!(label.right() <= node.x),
                 _ => assert!(label.bottom() <= node.y),
+            }
+        }
+    }
+
+    // A note beside a group stands in the last rank inside the group, next
+    // to its wall, for a group in the graph and for a group with its own
+    // direction (a box in its parent part).
+    #[test]
+    fn a_note_beside_a_group_meets_its_wall() {
+        for own in [false, true] {
+            for after in [false, true] {
+                let mut g = grouped(3, &[(0, 1)], &[(None, 4)], &[Some(0), Some(0), None]);
+                g.edges.push(Edge {
+                    from: End::Node(NodeId(2)),
+                    to: End::Group(GroupId(0)),
+                    ..g.edges[0].clone()
+                });
+                let side = Frame::of(g.direction).across_side(after);
+                g.nodes[2].beside = Some((End::Group(GroupId(0)), side));
+                g.nodes[2].ports = Sides::inside_corners(g.nodes[2].size);
+                if own {
+                    g.groups[0].flow = GroupFlow::Own(Direction::LeftRight);
+                }
+                assert!(supports(&g));
+                let out = layout(&g);
+                let case = format!("own: {own}, after: {after}");
+                assert_eq!(out.violations, Vec::new(), "{case}");
+                assert_eq!(check(&g, &out), Vec::new(), "{case}");
+                // The note stands beside the frame.
+                let (frame, note) = (out.groups[0].rect, out.nodes[2]);
+                assert!(
+                    note.y >= frame.y && note.bottom() <= frame.bottom(),
+                    "{case}"
+                );
             }
         }
     }

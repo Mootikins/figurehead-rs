@@ -70,10 +70,6 @@ pub(crate) fn rank(dag: Dag) -> Ranked {
     simplex.solve();
     simplex.pull_up();
     let mut rank = simplex.normalized();
-    // A note stands in the rank of its target.
-    for note in &dag.notes {
-        rank[note.node] = rank[note.target];
-    }
     // The regions of a `Row` group get the least first rank and the
     // greatest last rank of them. A nesting link holds each region between
     // the borders of the group, and no other line ends at a region.
@@ -90,6 +86,12 @@ pub(crate) fn rank(dag: Dag) -> Ranked {
                 rank[nest.bottom(h)] = last;
             }
         }
+    }
+    // A note stands in the rank of its target; a note beside a group, in
+    // the last rank inside the group.
+    for note in &dag.notes {
+        let inside = usize::from(note.group.is_some());
+        rank[note.node] = rank[note.target] - inside;
     }
     Ranked { dag, rank }
 }

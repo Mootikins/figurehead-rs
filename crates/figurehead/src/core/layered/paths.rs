@@ -459,7 +459,13 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         };
         let from = x[first] - l.width[first] / 2 + l.width[first];
         let to = x[last] - l.width[last] / 2;
-        let rows_of = |v: usize| node_top(v)..node_top(v) + along(v);
+        // A wall of a group (the target of a note beside the group) takes
+        // the rows of its rank, with a port in each.
+        let wall = |v: usize| v >= l.walls;
+        let rows_of = |v: usize| match wall(v) {
+            true => top_row(l.rank[v])..top_row(l.rank[v]) + height[l.rank[v]],
+            false => node_top(v)..node_top(v) + along(v),
+        };
         let (a, b) = (rows_of(note.node), rows_of(note.target));
         let (lo, hi) = (a.start.max(b.start), a.end.min(b.end));
         // The offset of a frame row along the side of box `v` in the drawing
@@ -474,7 +480,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         // The rows of box `v` with a port on its side toward the other box
         let ports_of = |v: usize, after: bool| -> Vec<usize> {
             rows_of(v)
-                .filter(|&r| side(v, after).contains(offset(v, r, after)))
+                .filter(|&r| wall(v) || side(v, after).contains(offset(v, r, after)))
                 .collect()
         };
         let (firsts, lasts) = (ports_of(first, true), ports_of(last, false));
