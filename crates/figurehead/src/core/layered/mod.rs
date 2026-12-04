@@ -38,7 +38,7 @@ use ports::ports;
 use position::{position, Positioned};
 use rank::rank;
 
-use crate::core::graph::{reported, End, Graph, Layout, Node, Sides, Size, Span};
+use crate::core::graph::{own_layout, reported, End, Graph, Layout, Node, Sides, Size, Span};
 use frame::Frame;
 
 /// True if the layered layout can lay out `graph`: no group, no note, no
@@ -54,9 +54,47 @@ pub(crate) fn supports(graph: &Graph) -> bool {
 }
 
 /// Lay out a graph that the layered layout `supports`. Each broken rule
-/// of the result is in its violations.
+/// of the result is in its violations. A group with its own direction
+/// gets its own layout first (`own_layout`), as in the current core.
 pub(crate) fn layout(graph: &Graph) -> Layout {
-    reported(paths(channels(ports(positioned(graph), graph)), graph))
+    let flat = |g: &Graph, _notes: usize| paths(channels(ports(positioned(g), g)), g);
+    reported(own_layout(graph, &flat).unwrap_or_else(|| flat(graph, 0)))
+}
+
+/// The layout of a plugin graph with the layered layout, if the plugins
+/// use it (`wanted`) and it `supports` the graph. It grows the boxes first
+/// (`widen`); `ports` gives the ports of a node with a new size.
+// shortcut: the layered layout is a test switch until phase P5 of the
+// layout redesign.
+pub(crate) fn try_layout(
+    graph: &mut Graph,
+    ports: impl Fn(usize, Size) -> Sides<Span>,
+) -> Option<Layout> {
+    if !wanted() || !supports(graph) {
+        return None;
+    }
+    widen(graph, ports);
+    #[cfg(test)]
+    USED.with(|used| used.set(used.get() + 1));
+    Some(layout(graph))
+}
+
+/// True if the plugins use the layered layout: the environment variable
+/// `FIGUREHEAD_LAYERED` is set, or a test asks for it (`TEST`)
+fn wanted() -> bool {
+    #[cfg(test)]
+    if TEST.with(std::cell::Cell::get) {
+        return true;
+    }
+    std::env::var_os("FIGUREHEAD_LAYERED").is_some()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// True: the plugins of this test thread use the layered layout.
+    static TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The number of layered layouts in this test thread
+    static USED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Grow each box whose rank side has fewer port cells than its edges
@@ -196,6 +234,24 @@ mod tests {
             prop_assert_eq!(&out.violations, &Vec::new());
             prop_assert_eq!(check(&graph, &out), Vec::new());
             prop_assert_eq!(&out, &layout(&graph));
+        }
+    }
+
+    /// The samples of the graph plugins through the layered layout.
+    /// A debug build checks each layout (`debug_assert_sound`).
+    #[test]
+    fn the_samples_obey_the_rules() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/");
+        TEST.with(|t| t.set(true));
+        // shortcut: phase P4 adds the flowchart and state samples when their
+        // groups and notes have a layered layout.
+        const SAMPLES: &[&str] = &["03_class.mmd"];
+        for name in SAMPLES {
+            let text = std::fs::read_to_string(format!("{root}{name}")).unwrap();
+            let before = USED.with(std::cell::Cell::get);
+            crate::render(&text).unwrap();
+            let used = USED.with(std::cell::Cell::get) > before;
+            assert!(used, "{name} does not use the layered layout");
         }
     }
 

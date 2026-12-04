@@ -393,7 +393,8 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
             padding: 1,
         },
     };
-    let out = graph::layout_widened(&mut graph, 1, true, ports);
+    let out = crate::core::layered::try_layout(&mut graph, ports)
+        .unwrap_or_else(|| graph::layout_widened(&mut graph, 1, true, ports));
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,

@@ -395,13 +395,15 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
         spacing: SPACING,
     };
     let mut graph = graph;
-    let out = graph::layout_widened(&mut graph, 3, false, |v, size| {
+    let ports = |v: usize, size: Size| {
         if v < classes.len() {
             class_ports(v, size)
         } else {
             Sides::inside_corners(size)
         }
-    });
+    };
+    let out = crate::core::layered::try_layout(&mut graph, ports)
+        .unwrap_or_else(|| graph::layout_widened(&mut graph, 3, false, ports));
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,

@@ -32,7 +32,7 @@ pub(crate) use check::{check, Rule};
 pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
 pub(crate) use labels::{place_labels, Place, Unplaced};
 pub(crate) use order::{crossings, sort_layer};
-pub(crate) use own::flows;
+pub(crate) use own::{flows, layout as own_layout};
 pub(crate) use place::{place, place_with, Placement, Ranks};
 pub(crate) use rank::turned;
 pub(crate) use route::{route, route_with, Boxes, Occupied, Routed, Stuck};

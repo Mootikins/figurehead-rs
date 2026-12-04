@@ -359,15 +359,8 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         for (v, node) in graph.nodes.iter_mut().enumerate() {
             node.ports = ports(v, node.size);
         }
-        // shortcut: the layered layout is a test switch until phase P5 of the
-        // layout redesign; it lays out only graphs without groups and labels.
-        let layered = std::env::var_os("FIGUREHEAD_LAYERED").is_some() && layered::supports(&graph);
-        let out = if layered {
-            layered::widen(&mut graph, ports);
-            layered::layout(&graph)
-        } else {
-            graph::layout_widened(&mut graph, 1, true, ports)
-        };
+        let out = layered::try_layout(&mut graph, ports)
+            .unwrap_or_else(|| graph::layout_widened(&mut graph, 1, true, ports));
         graph::debug_assert_sound(&graph, &out);
         debug!(
             width = out.size.w,

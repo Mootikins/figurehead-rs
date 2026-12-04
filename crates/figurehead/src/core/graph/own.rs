@@ -83,7 +83,7 @@ struct Part {
 /// The layout of a graph with `Own` groups (see the module text); `None`
 /// if no group keeps its own layout. `flat` lays out one part, with the
 /// number of footnotes before it.
-pub(super) fn layout(graph: &Graph, flat: &dyn Fn(&Graph, usize) -> Layout) -> Option<Layout> {
+pub(crate) fn layout(graph: &Graph, flat: &dyn Fn(&Graph, usize) -> Layout) -> Option<Layout> {
     let tree = Tree::new(graph);
     let top = tree.top();
     let flows = flows_in(graph, &tree);
