@@ -59,6 +59,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Graph core: flowchart, class, ER, requirement and state diagrams use a
+  new layered layout (the method of Sugiyama, as dagre does it, in whole
+  cells): network simplex ranks, a crossing sort, ports, channels and
+  routes, with the labels, groups, notes and self loops in the same
+  stages. It replaces the placement, the retry and the trim of the old
+  core, which are gone. C4 keeps its own placement and the route search.
+  The layout uses 6 to 7 bytes for each cell of the drawing on the large
+  corpus graphs.
+- Graph core: a self loop with an end label (a class self-association
+  with multiplicities) goes under its box, with its labels between its
+  two ports. The loops of a box with a note on each side also go under
+  it.
+- Graph core: a part of a graph that the layered layout has no place for
+  keeps its text: a start or end label at the frame of a group (and a
+  label on an invisible line) is a footnote, a note without a place
+  beside its target is an ordinary box, and a group deeper than 200
+  levels stands in the group at level 199, with a warning.
 - Graph core: a box with no line into it stands one rank before its
   nearest target, not in the first rank. Its lines are short and cross
   fewer lines (flowchart demo 6 and 7: 17 crossings to 8).
@@ -87,17 +104,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by side. Before, it was not drawn, with no warning. A
   state or a transition that the layout cannot place gives a layout
   warning.
-- Graph core: the trim of unused growth also takes back the rank gaps
-  that the retry grew and that the final layout does not use, if no label
-  is without room. A trim is rejected if it gives more problems, more
-  footnotes or more crossings. Some diagrams get shorter, for example the
-  concurrent states example of the state diagram docs (39 to 27 rows).
 - State diagrams: a `<br>` or the text `\n` in a transition label starts
   a new line of the label, as in Mermaid. Before, the label showed them as
   text on one long row.
 - State diagrams: each line of a choice state meets its glyph, on any
   side, and no arrow lands on the start of another line. The choice is as
-  wide as its glyph and does not grow for its lines.
+  wide as its glyph. A choice with more lines on a side than its glyph has
+  cells (or a note on each side) is a box with the glyph as its text.
 - State diagrams: a transition between a state inside a composite state
   and a state outside it reaches the inner state (as in Mermaid); before,
   it ended at the composite. `StateDatabase::transitions` keeps the inner
@@ -116,7 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   link to the subgraph itself keeps its direction. Before, the core placed
   each subgraph in the direction of the chart.
 
-- The graph layout (flowchart, ER, class, requirement, C4) has a work budget
+- The C4 layout has a work budget
   as a guard: the route searches of one layout visit at most 16 search
   states for each cell of the first layout plus 1000 for each edge. A normal
   input does not spend it. When it is spent, each failed line keeps its
@@ -290,6 +303,10 @@ of each kind was tested.
 
 ### Known limits
 
+- Graph layout: when three groups each join the other two in one gap, a
+  line can cross the third group straight through its walls. The layout
+  gives a warning for it (rule GroupFrame). Of 6014 generated test inputs,
+  4 have it.
 - In a dense graph, a label without room covers other lines, or it is a
   footnote below the drawing. Each such label gives a layout warning.
 - Large flowcharts are slow (release build): 500 nodes take 1.2 s, 500

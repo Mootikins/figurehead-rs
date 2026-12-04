@@ -108,8 +108,9 @@ Input → Detector → Parser → Database → Layout → Renderer → Output
 
 ### Graph Diagrams
 Flowchart, class, ER, state, C4 and requirement diagrams are graph diagrams.
-They use the graph core in `src/core/graph/`. Use it for a new diagram of
-boxes and lines too.
+They use the graph types in `src/core/graph/` and the layered layout in
+`src/core/layered/`. Use them for a new diagram of boxes and lines too.
+C4 places its boxes itself and calls `graph::layout_placed`.
 
 1. **Build a `Graph`**: a `Node` for each box (its `Size` and its ports), a
    `Group` for each frame, and an `Edge` for each line (its ends, its label
@@ -123,8 +124,11 @@ boxes and lines too.
    across the border of an `Own` group makes the group `Shared`.
 4. **A note** is a node with `beside: Some((target, side))`, and an edge to
    its target.
-5. **Lay out**: call `layout(&graph)`, or `layout_widened` if a box must
-   grow for its lines. Then call `debug_assert_sound(&graph, &layout)`.
+5. **Lay out**: call `layered::try_layout(&mut graph, ports, small)`.
+   `ports` gives the ports of a node for a new size: the layout grows each
+   box for its lines. `small` changes the boxes that cannot grow enough
+   (the state plugin makes a crowded choice a box); most plugins pass
+   `|_, _| {}`. Then call `debug_assert_sound(&graph, &layout)`.
 6. **Draw**: draw the boxes and the frames, then `draw_routes` with the
    `EdgeGlyphs` of each line. `label_texts` gives the place of each label
    text, and `with_footnotes` adds the footnotes of the labels without room.
@@ -135,9 +139,8 @@ boxes and lines too.
    place must give a problem. It must never go missing in silence.
 
 `check()` tests each layout against the rules R1 to R8 (see `check::Rule`).
-The trim of unused growth rejects a change that gives more problems, more
-footnotes or more crossings. Do not draw a route or a corner glyph in a
-plugin: `draw_routes` does that.
+Do not draw a route or a corner glyph in a plugin: `draw_routes` does
+that.
 
 ### Rendering
 - Start with basic ASCII output

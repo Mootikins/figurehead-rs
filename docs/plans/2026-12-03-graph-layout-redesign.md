@@ -166,9 +166,9 @@ correctness review looks only for these defects:
 | P2 | Stage 6 (ports), stage 8 (channels), stages 9-11. Decision R-D1. | 0 failed edges on each corpus file. The check rules pass on the corpus and in the property tests. |
 | P3 | Labels: middle labels as dummies, and start and end labels in the port spacing. | No label is a footnote on the corpus and on cmp.py. |
 | P4 | Groups: Shared walls, Own, Row, notes, edges to a group, self loops. | The flowchart, state and class samples pass the check rules. |
-| P5 | Move the plugins: flowchart, then class, ER, requirement, state. C4 keeps `layout_placed`. | All tests pass. The snapshots are read and accepted. |
+| P5 | Move the plugins: flowchart, then class, ER, requirement, state. C4 keeps `layout_placed`. | All tests pass. The snapshots are read and accepted. Done on 2026-12-04. |
 | P7 | Target width, and the P5 layout regressions (see below). | `--width N` and `--width auto` work on the corpus. A drawing that cannot fit gives one warning with the width it needs. The 3 tests that P5 ignored pass. |
-| P6 | Delete the old stages. Update `AGENTS.md`, the plan and the CHANGELOG. | No plugin uses the old code. The memory target is met. |
+| P6 | Delete the old stages. Update `AGENTS.md`, the plan and the CHANGELOG. | No plugin uses the old code. The memory target is met. Done on 2026-12-04 (see 6c). |
 
 ## 6b. Cases that use the current core after P4
 
@@ -189,6 +189,37 @@ docs/stateDiagram.md#11 (a choice glyph). The corpus has none.
 | A start or end label on an edge to a group whose other end stands between the ranks of the group | The edge goes to a member of the group, and its route stops at the frame: the label has no place there yet. Rare: none in cmp.py. | P5. The label stands beside the last straight run before the frame. |
 | A label on an invisible edge | Such a label has no line to stand on. | Keep the current behaviour of the plugins: they give no label to an invisible edge. |
 | A box whose ports do not grow (the choice glyph of a state diagram) | `widen` cannot give it enough cells for its lines (docs/stateDiagram.md#11). | P5. The layered layout uses the sides across the ranks of such a box, as the current core does. |
+
+## 6c. The state after P6
+
+Each graph plugin but C4 uses the layered layout, with no fallback. P6 deleted the old rank, order and
+placement stages, the retry, the trim, `align.rs`, `notes.rs` and `layout_widened`: 5 531 lines with
+their tests. C4 keeps `layout_placed`, the route search, the label stage and `Best`.
+
+The memory target is met: the large corpus graphs use 6 to 7 bytes for each cell of the drawing
+(yocto-task-full-core-image-minimal: 65852 x 5836 cells, 2 359 MB, 5.0 s).
+
+The cases of 6b are done in P5, but for these. The layered layout changes them, and keeps each text
+(`layered::supported`):
+- A start or end label at a cut, on a group loop or on an edge between a group and a part of it, and a
+  label on an invisible edge, is a footnote. The footnote has no marker in the drawing.
+- A note without a place beside its target (a loop of a note, a note with more edges or without its
+  edge, a note on a crowded group) is an ordinary box.
+- A group deeper than `MAX_DEPTH` (200) stands in the group at depth 199, with a warning.
+- A choice glyph with more lines on a side than its glyph has cells, or with a note on each side, is a
+  box with the glyph as its text (rv-p5/gen 2400, 2476, 470, 1686, 2543, 2743, 720).
+
+None of the 6 014 inputs of the rv-p4 and rv-p5 fuzz sets uses the first three changes.
+
+Known limit, a GroupFrame warning (`foreign_frames`): a line between two groups of one parent crosses a
+third group of that parent straight through its walls. The order stage cannot keep the line on one
+side of each group when three groups each join the other two in one gap (the shortcut in
+`order::keep_sides`). The inputs: rv-p4/fz/1927 (s4 to s1), rv-p5/gen/2332 (s4 to C5), rv-p5/gen/2772
+(Group 2 to Group 5) and rv-p5/gen/513 (C3 to [*]). The cause of fz/1927 is confirmed; the other three
+show the same group pattern. The fix: route such a line around the group, in a gap outside its ranks.
+
+The route stage still has the lane runs and the rank gaps of the old placement. C4 gives no lanes,
+so this code does not run. Delete it when the route stage changes next.
 
 ## 6a. Target width (P7)
 
