@@ -56,8 +56,23 @@ pub(crate) fn supports(graph: &Graph) -> bool {
     unsupported(graph).is_ok()
 }
 
+/// The most groups around a node or a group that the layered layout
+/// takes. Each group has walls in each rank of its frame: the units grow
+/// with the square of the depth (1000 groups: 6 s, 840 MB).
+const MAX_DEPTH: usize = 200;
+
 /// `supports`, with the case that the layered layout cannot lay out
 fn unsupported(graph: &Graph) -> Result<(), &'static str> {
+    // shortcut: deep groups fall back to the current core; give the walls
+    // of a group fewer units if a real diagram nests deeper.
+    let depth = |g: GroupId| {
+        std::iter::successors(Some(g), |g| graph.groups[g.0].parent)
+            .take(MAX_DEPTH + 1)
+            .count()
+    };
+    if (0..graph.groups.len()).any(|g| depth(GroupId(g)) > MAX_DEPTH) {
+        return Err("deep groups");
+    }
     let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
     let flows = flows(graph);
     // The direction of the part of node `v`: its innermost group with its own direction
@@ -899,6 +914,20 @@ mod tests {
 
     // Input from a fuzz run (fz/143): the loop of an empty group had no
     // row inside the frame to come back in.
+    /// Each group has walls in each rank of its frame, so deep groups
+    /// give a number of units near the square of the depth. Deep groups
+    /// fall back.
+    #[test]
+    fn deep_groups_fall_back() {
+        let nest = |depth: usize| {
+            let groups: Vec<(Option<usize>, usize)> =
+                (0..depth).map(|g| (g.checked_sub(1), 0)).collect();
+            grouped(2, &[(0, 1)], &groups, &[Some(depth - 1), Some(depth - 1)])
+        };
+        assert!(supports(&nest(MAX_DEPTH)));
+        assert_eq!(unsupported(&nest(MAX_DEPTH + 1)), Err("deep groups"));
+    }
+
     #[test]
     fn an_empty_group_has_room_for_its_loops() {
         for labels in [false, true] {

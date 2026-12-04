@@ -158,80 +158,109 @@ fn arrange(
             c = p;
         }
     }
-    let mut out = Vec::with_capacity(layer.len());
-    sort_block(groups, &mut items, &ends, &key, fixed, &mut out);
-    *layer = out;
+    sort_block(groups, &mut items, &ends, &key, fixed, layer);
 }
 
-/// Sort the items of container `c`, write its units to `out`, and return
-/// the sum and the count of its keys
+/// Sort the items of container `root` and of each group in it, and write
+/// the units to `out`. A work list, not a recursion: the stack does not
+/// grow with the depth of the groups.
 fn sort_block(
-    c: usize,
+    root: usize,
     items: &mut [Vec<Item>],
     ends: &[[Option<usize>; 3]],
-    key: &impl Fn(usize) -> Option<(usize, usize)>,
+    key: &impl Fn(usize) -> Option<Key>,
     fixed: &[usize],
     out: &mut Vec<usize>,
-) -> (usize, usize) {
-    let list = std::mem::take(&mut items[c]);
-    let list_kind = list.clone();
-    // The units of each item, written to a scratch list, and their keys
-    let mut parts: Vec<(Vec<usize>, Option<Key>)> = Vec::with_capacity(list.len());
-    let mut total = (0, 0);
-    for item in list {
-        let mut units = Vec::new();
-        let k = match item {
-            Item::Unit(u) => {
-                units.push(u);
-                key(u)
-            }
-            Item::Group(g) => {
-                units.extend(ends[g][0]);
-                units.extend(ends[g][1]);
-                let k = sort_block(g, items, ends, key, fixed, &mut units);
-                units.extend(ends[g][2]);
-                (k.1 > 0).then_some(k)
-            }
-        };
-        if let Some((sum, n)) = k {
-            total = (total.0 + sum, total.1 + n);
-        }
-        parts.push((units, k));
-    }
-    // The items with a key sort into the places of the items with a key.
-    let slots: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].1.is_some()).collect();
-    let mut keyed: Vec<usize> = slots.clone();
-    // u128: the products cannot overflow on a 32-bit target.
-    keyed.sort_by(|&a, &b| {
-        let ((sa, na), (sb, nb)) = (
-            parts[a].1.unwrap_or_default(),
-            parts[b].1.unwrap_or_default(),
-        );
-        (sa as u128 * nb as u128)
-            .cmp(&(sb as u128 * na as u128))
-            .then(a.cmp(&b))
-    });
-    let mut order: Vec<usize> = (0..parts.len()).collect();
-    for (slot, k) in slots.into_iter().zip(keyed) {
-        order[slot] = k;
-    }
-    // The groups take the places of the groups, in their fixed order.
-    let group = |i: usize| match list_kind[i] {
-        Item::Group(g) => Some(g),
-        Item::Unit(_) => None,
+) {
+    let open = |c: usize, items: &mut [Vec<Item>], units: Vec<usize>| Block {
+        c,
+        list: std::mem::take(&mut items[c]),
+        next: 0,
+        parts: Vec::new(),
+        units,
     };
-    let places: Vec<usize> = (0..order.len())
-        .filter(|&p| group(order[p]).is_some())
-        .collect();
-    let mut blocks: Vec<usize> = places.iter().map(|&p| order[p]).collect();
-    blocks.sort_by_key(|&i| group(i).map(|g| fixed[g]));
-    for (p, i) in places.into_iter().zip(blocks) {
-        order[p] = i;
+    let mut stack = vec![open(root, items, Vec::new())];
+    while let Some(top) = stack.last_mut() {
+        if let Some(&item) = top.list.get(top.next) {
+            top.next += 1;
+            match item {
+                Item::Unit(u) => top.parts.push((vec![u], key(u))),
+                Item::Group(g) => {
+                    // The left wall and the border unit come first.
+                    let units = ends[g][..2].iter().flatten().copied().collect();
+                    stack.push(open(g, items, units));
+                }
+            }
+            continue;
+        }
+        let block = stack.pop().expect("a block");
+        let c = block.c;
+        let (mut units, total) = block.close(fixed);
+        match stack.last_mut() {
+            Some(parent) => {
+                units.extend(ends[c][2]);
+                parent.parts.push((units, (total.1 > 0).then_some(total)));
+            }
+            None => *out = units,
+        }
     }
-    for i in order {
-        out.append(&mut parts[i].0);
+}
+
+/// A container in `sort_block`: its items, the next item to read, the
+/// units and the key of each item read, and the units before its items
+struct Block {
+    c: usize,
+    list: Vec<Item>,
+    next: usize,
+    parts: Vec<(Vec<usize>, Option<Key>)>,
+    units: Vec<usize>,
+}
+
+impl Block {
+    /// The units of the block with its items in order, and the sum of
+    /// the keys of its items
+    fn close(mut self, fixed: &[usize]) -> (Vec<usize>, Key) {
+        let parts = &mut self.parts;
+        let total = parts
+            .iter()
+            .filter_map(|p| p.1)
+            .fold((0, 0), |t, k| (t.0 + k.0, t.1 + k.1));
+        // The items with a key sort into the places of the items with a key.
+        let slots: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].1.is_some()).collect();
+        let mut keyed: Vec<usize> = slots.clone();
+        // u128: the products cannot overflow on a 32-bit target.
+        keyed.sort_by(|&a, &b| {
+            let ((sa, na), (sb, nb)) = (
+                parts[a].1.unwrap_or_default(),
+                parts[b].1.unwrap_or_default(),
+            );
+            (sa as u128 * nb as u128)
+                .cmp(&(sb as u128 * na as u128))
+                .then(a.cmp(&b))
+        });
+        let mut order: Vec<usize> = (0..parts.len()).collect();
+        for (slot, k) in slots.into_iter().zip(keyed) {
+            order[slot] = k;
+        }
+        // The groups take the places of the groups, in their fixed order.
+        let list = &self.list;
+        let group = |i: usize| match list[i] {
+            Item::Group(g) => Some(g),
+            Item::Unit(_) => None,
+        };
+        let places: Vec<usize> = (0..order.len())
+            .filter(|&p| group(order[p]).is_some())
+            .collect();
+        let mut blocks: Vec<usize> = places.iter().map(|&p| order[p]).collect();
+        blocks.sort_by_key(|&i| group(i).map(|g| fixed[g]));
+        for (p, i) in places.into_iter().zip(blocks) {
+            order[p] = i;
+        }
+        for i in order {
+            self.units.append(&mut parts[i].0);
+        }
+        (self.units, total)
     }
-    total
 }
 
 /// The most sweeps of `keep_sides`
@@ -621,7 +650,24 @@ impl<'a> Sides<'a> {
 
     /// Put each unit of the container in `range` of `layer` on the side of
     /// each group that `joined` gives, then the units inside each group
+    /// A work list, not a recursion: the stack does not grow with the
+    /// depth of the groups.
     fn place_units(&self, layer: &mut [usize], range: std::ops::Range<usize>, joined: &mut Joined) {
+        let mut ranges = vec![range];
+        while let Some(range) = ranges.pop() {
+            self.place_in(layer, range, joined, &mut ranges);
+        }
+    }
+
+    /// Put the units of the container in `range` on their sides, and add
+    /// the range of each group in it to `ranges`, the first group last
+    fn place_in(
+        &self,
+        layer: &mut [usize],
+        range: std::ops::Range<usize>,
+        joined: &mut Joined,
+        ranges: &mut Vec<std::ops::Range<usize>>,
+    ) {
         let l = self.l;
         let mut items = self.items(layer, range.clone());
         let blocks: Vec<usize> = items.iter().filter_map(|i| i.2).collect();
@@ -652,10 +698,10 @@ impl<'a> Sides<'a> {
             Self::reorder(layer, range.clone(), &items, &keys);
             items = self.items(layer, range);
         }
-        for &(a, b, group) in &items {
+        for &(a, b, group) in items.iter().rev() {
             if group.is_some() {
                 let first = a + 1 + usize::from(l.nest.border(layer[a + 1]).is_some());
-                self.place_units(layer, first..b - 1, joined);
+                ranges.push(first..b - 1);
             }
         }
     }
@@ -787,6 +833,8 @@ impl<'a> Sides<'a> {
     /// sides, then sort the inside of each group of the container.
     /// `down`: the sweep goes down (the neighbours above come first), or
     /// up; `None`: only put the groups in the order `seq`.
+    /// A work list, not a recursion: the stack does not grow with the
+    /// depth of the groups.
     fn sort(
         &self,
         layer: &mut [usize],
@@ -795,6 +843,25 @@ impl<'a> Sides<'a> {
         down: Option<bool>,
         seq: &mut Vec<usize>,
         pos: &[usize],
+    ) {
+        let mut work = vec![(range, c)];
+        while let Some((range, c)) = work.pop() {
+            self.sort_in(layer, range, c, down, seq, pos, &mut work);
+        }
+    }
+
+    /// Sort the container `c` in `range`, and add the range of each group
+    /// in it to `work`, the first group last
+    #[allow(clippy::too_many_arguments)]
+    fn sort_in(
+        &self,
+        layer: &mut [usize],
+        range: std::ops::Range<usize>,
+        c: usize,
+        down: Option<bool>,
+        seq: &mut Vec<usize>,
+        pos: &[usize],
+        work: &mut Vec<(std::ops::Range<usize>, usize)>,
     ) {
         let l = self.l;
         let mut items = self.items(layer, range.clone());
@@ -896,10 +963,10 @@ impl<'a> Sides<'a> {
         }
         // The inside of each block: the left wall, a top or bottom unit,
         // the items, the right wall
-        for &(a, b, group) in &items {
+        for &(a, b, group) in items.iter().rev() {
             if let Some(g) = group {
                 let first = a + 1 + usize::from(l.nest.border(layer[a + 1]).is_some());
-                self.sort(layer, first..b - 1, g, down, seq, pos);
+                work.push((first..b - 1, g));
             }
         }
     }
