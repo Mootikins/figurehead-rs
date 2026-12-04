@@ -155,6 +155,10 @@ pub(crate) fn problems(
                 "the relationship has no free route inside its group, so its line leaves the group"
                     .to_string()
             }
+            // No route at all: the drawing has no line for it.
+            Rule::Path if matches!(v.item, Item::Edge(e) if layout.edges[e.0].is_none()) => {
+                "the relationship has no route, so its line is missing".to_string()
+            }
             Rule::Path => {
                 "the relationship has no free route, so its line can cross other parts".to_string()
             }

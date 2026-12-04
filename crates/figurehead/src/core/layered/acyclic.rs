@@ -2,7 +2,7 @@
 
 use super::frame::Frame;
 use crate::core::graph::{
-    turned, Edge, EdgeId, EdgeLabels, End, Graph, MarkKind, NodeId, Side, Size,
+    turned, Edge, EdgeId, EdgeLabels, End, Graph, GroupId, MarkKind, NodeId, Side, Size,
 };
 
 /// An edge of the graph without cycles. `from` and `to` are node indices.
@@ -29,6 +29,9 @@ pub(crate) struct DagEdge {
     /// True for an edge between a group and a part of it: it meets the
     /// border of the group from inside
     pub inner: bool,
+    /// The group of an edge to a group that goes to a member of the group
+    /// in the ranks: its route stops where it meets the frame
+    pub cut: Option<usize>,
 }
 
 /// The style, the start mark and the end mark of a line
@@ -285,6 +288,8 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
     }
     let mut seen = vec![usize::MAX; units];
     let mut unranked = Vec::new();
+    // The edges to a group that go to a member: (edge, dag ends, group)
+    let mut cuts: Vec<(EdgeId, (usize, usize), usize)> = Vec::new();
     for (i, e) in graph.edges.iter().enumerate() {
         let to_group = matches!(e.from, End::Group(_)) || matches!(e.to, End::Group(_));
         if !to_group || e.from == e.to || note(e.from) {
@@ -301,12 +306,32 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         }
         // A path from b to a would close a cycle. If both directions close
         // one, the other end stands between the ranks of the group: the
-        // edge cannot meet the top or the bottom border.
+        // edge cannot meet the top or the bottom border. It goes to a member
+        // of the group instead, and its route stops at the frame (`cut`).
         let (a, b) = (unit(e.from, false), unit(e.to, true));
         let (c, d) = (unit(e.to, false), unit(e.from, true));
-        let reversed = reaches(&next, b, a, &mut seen, 2 * i);
-        if reversed && reaches(&next, d, c, &mut seen, 2 * i + 1) {
-            unranked.push(EdgeId(i));
+        let reversed = reaches(&next, b, a, &mut seen, 3 * i);
+        if reversed && reaches(&next, d, c, &mut seen, 3 * i + 1) {
+            let member = |g: GroupId| {
+                (0..nodes).find(|&v| {
+                    graph.note(NodeId(v)).is_none() && graph.inside(End::Node(NodeId(v)), g)
+                })
+            };
+            let ends = match (e.from, e.to) {
+                (End::Group(g), End::Node(v)) => member(g).map(|m| ((m, v.0), g.0)),
+                (End::Node(v), End::Group(g)) => member(g).map(|m| ((v.0, m), g.0)),
+                _ => None,
+            };
+            let Some(((a, b), g)) = ends else {
+                unranked.push(EdgeId(i));
+                continue;
+            };
+            // One of the two directions closes no cycle: else a cycle exists.
+            let reversed = reaches(&next, b, a, &mut seen, 3 * i + 2);
+            let (a, b) = if reversed { (b, a) } else { (a, b) };
+            next[a].push(b);
+            cuts.push((EdgeId(i), (a, b), g));
+            oriented.push((EdgeId(i), reversed));
             continue;
         }
         let (a, b) = if reversed { (c, d) } else { (a, b) };
@@ -355,7 +380,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
             None => nest.bottom(p),
         };
         let (b, t) = (part(x, false), part(y, true));
-        let mark = 2 * graph.edges.len() + k;
+        let mark = 3 * graph.edges.len() + k;
         if stacks.binary_search(&(y, x)).is_err() && !reaches(&next, t, b, &mut seen, mark) {
             next[b].push(t);
             links.push((b, t));
@@ -363,6 +388,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
     }
     oriented.sort_unstable();
 
+    let cut_of = |edge: EdgeId| cuts.iter().find(|c| c.0 == edge);
     let mut ends: Vec<(usize, usize)> = oriented
         .iter()
         .map(|&(i, _)| ends_of(&graph.edges[i.0]))
@@ -374,10 +400,10 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         .map(|(edge, reversed)| {
             let e = &graph.edges[edge.0];
             let (a, b) = ends_of(e);
-            let (from, to) = if reversed {
-                (unit(e.to, false), unit(e.from, true))
-            } else {
-                (a, b)
+            let (from, to) = match cut_of(edge) {
+                Some(&(_, ends, _)) => ends,
+                None if reversed => (unit(e.to, false), unit(e.from, true)),
+                None => (a, b),
             };
             let k = ends.partition_point(|&p| p < (a, b));
             let parallel = std::mem::replace(&mut taken[k], true);
@@ -402,6 +428,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
                 share,
                 labels,
                 inner: graph_holds(graph, e.from, e.to),
+                cut: cut_of(edge).map(|c| c.2),
             }
         })
         .collect::<Vec<_>>();

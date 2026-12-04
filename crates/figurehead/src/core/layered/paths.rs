@@ -13,7 +13,8 @@
 use super::channels::Channeled;
 use super::frame::Frame;
 use crate::core::graph::{
-    EdgeId, EdgeLabels, Graph, GroupBox, Item, Layout, Path, Route, Rule, Side, Size, Violation,
+    EdgeId, EdgeLabels, End, Graph, GroupBox, Item, Layout, Path, Route, Rule, Side, Size,
+    Violation,
 };
 use crate::core::Rect;
 
@@ -149,6 +150,27 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         Rect::new(a.0.min(b.0), a.1.min(b.1), size.w, size.h)
     };
 
+    // The walls of each group
+    let mut walls = vec![(0, 0); nest.parent.len()];
+    for (k, &(g, right)) in l.wall.iter().enumerate() {
+        let column = x[l.walls + k];
+        if right {
+            walls[g].1 = column;
+        } else {
+            walls[g].0 = column;
+        }
+    }
+    // The frame of group `g`: (left, right, top row, bottom row)
+    let frame_of = |g: usize| {
+        let (b, t) = (nest.bottom(g), nest.top(g));
+        (
+            walls[g].0,
+            walls[g].1,
+            node_top(t),
+            node_top(b) + along(b) - 1,
+        )
+    };
+
     // The route of each dag edge. The cells of one route at a time exist:
     // the routes keep only their corners.
     let mut edges = vec![None; graph.edges.len()];
@@ -183,12 +205,54 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             };
             go(&mut cells, (ported.column(k, i + 1), end));
         }
+        // A route to a member in place of its group stops at the frame: at
+        // the last cell outside it, from the end outside the group.
+        let mut ends_cut = None;
+        if let Some(g) = e.cut {
+            let (left, right, first, last) = frame_of(g);
+            let on_frame = |&(c, r): &(usize, usize)| {
+                ((c == left || c == right) && (first..=last).contains(&r))
+                    || ((r == first || r == last) && (left..=right).contains(&c))
+            };
+            // The member is the lower end of the dag edge unless the edge
+            // turned: then the route leaves the group first.
+            let member_below = !e.reversed == matches!(graph.edges[e.edge.0].to, End::Group(_));
+            if member_below {
+                let at = cells.iter().position(on_frame).unwrap_or(cells.len());
+                ends_cut = Some((cells[at.saturating_sub(1)], cells.get(at).copied(), false));
+                cells.truncate(at);
+            } else {
+                let at = cells.iter().rposition(on_frame).map_or(0, |a| a + 1);
+                ends_cut = Some((
+                    cells[at.min(cells.len() - 1)],
+                    at.checked_sub(1).map(|a| cells[a]),
+                    true,
+                ));
+                cells.drain(..at);
+            }
+        }
         columns = cells.iter().fold(columns, |c, &(x, _)| c.max(x + 1));
         cells.iter_mut().for_each(|c| *c = frame.cell(*c, rows));
         let mut toward = (frame.upper, frame.lower);
+        // At a cut end, the frame is on the side of the cell that the route
+        // left out.
+        if let Some((end, Some(out), start)) = ends_cut {
+            let side = if out.1 > end.1 {
+                frame.lower
+            } else if out.1 < end.1 {
+                frame.upper
+            } else {
+                frame.across_side(out.0 > end.0)
+            };
+            if start {
+                toward.0 = side;
+            } else {
+                toward.1 = side;
+            }
+        }
         if e.reversed {
             cells.reverse();
-            toward = (frame.lower, frame.upper);
+            toward = (toward.1, toward.0);
         }
         // The labels: beside the port, under the upper box or over the
         // lower box; the middle label on its dummy
@@ -235,15 +299,6 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     // The frame of each group: its walls, the border row of its top unit
     // and of its bottom unit. The title stands after the top left corner
     // in the drawing.
-    let mut walls = vec![(0, 0); nest.parent.len()];
-    for (k, &(g, right)) in l.wall.iter().enumerate() {
-        let column = x[l.walls + k];
-        if right {
-            walls[g].1 = column;
-        } else {
-            walls[g].0 = column;
-        }
-    }
     let groups: Vec<GroupBox> = walls
         .iter()
         .enumerate()

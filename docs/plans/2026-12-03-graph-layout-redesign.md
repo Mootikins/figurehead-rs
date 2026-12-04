@@ -186,6 +186,7 @@ docs/stateDiagram.md#11 (a choice glyph). The corpus has none.
 | A note after a node with a self loop | The line of the note and the loop meet the same side. | P5. The loop comes back on the side before the box instead. |
 | A note beside a group | State notes on a composite state only. None in cmp.py. | P5. The note stands in the rank of the last member row, next to the wall, and its line ends on the wall. |
 | An edge from a group to a part of it, with a title band at that border | R5 lets a line cross the title rows only straight, and the end cell must touch the border. | P5. The edge meets the other border (the bottom border for an edge from the group), or a side wall. |
+| A start or end label on an edge to a group whose other end stands between the ranks of the group | The edge goes to a member of the group, and its route stops at the frame: the label has no place there yet. Rare: none in cmp.py. | P5. The label stands beside the last straight run before the frame. |
 | A label on an invisible edge | Such a label has no line to stand on. | Keep the current behaviour of the plugins: they give no label to an invisible edge. |
 | A box whose ports do not grow (the choice glyph of a state diagram) | `widen` cannot give it enough cells for its lines (docs/stateDiagram.md#11). | P5. The layered layout uses the sides across the ranks of such a box, as the current core does. |
 
