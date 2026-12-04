@@ -142,6 +142,9 @@ pub(crate) struct Dag {
     /// a top-down layout, its height in a left-right layout. A top or a
     /// bottom unit has one cell for each edge that ends on it.
     pub width: Vec<usize>,
+    /// The port cells of each graph node on its lower side and on its
+    /// upper side, and on its side before and after it across the ranks
+    pub cells: Vec<[usize; 4]>,
     /// The gap between two nodes in one rank
     pub gap: usize,
     pub edges: Vec<DagEdge>,
@@ -535,8 +538,25 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         }
     }
     width.iter_mut().skip(nodes).for_each(|w| *w = (*w).max(1));
+    let cells = graph
+        .nodes
+        .iter()
+        .map(|n| {
+            let len = |side: Side| {
+                let span = n.ports.get(side);
+                span.end.saturating_sub(span.start)
+            };
+            [
+                len(frame.lower),
+                len(frame.upper),
+                len(frame.across_side(false)),
+                len(frame.across_side(true)),
+            ]
+        })
+        .collect();
     Dag {
         width,
+        cells,
         gap: graph.spacing.node_gap,
         edges,
         nest,

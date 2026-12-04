@@ -9,6 +9,7 @@
 
 use super::normalize::Layered;
 use super::order::Ordered;
+use super::ports::overflow;
 
 /// The output of stage 7
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +54,18 @@ pub(crate) fn position(ordered: Ordered) -> Positioned {
     conflicts.extend(wall_conflicts(&ordered.layers, &up, l.walls, &pos));
     conflicts.sort_unstable();
     conflicts.dedup();
-    let sep = |a: usize, b: usize| (l.width[a].div_ceil(2) + l.width[b] / 2 + gap(l, a, b)) as i64;
+    // The columns beside each node for its edges on its sides across the
+    // ranks (see `ports::overflow`), on each side of it
+    let aside: Vec<usize> = overflow(l)
+        .iter()
+        .map(|o| match o[0].max(o[1]) {
+            0 => 0,
+            o => o + 1,
+        })
+        .collect();
+    let sep = |a: usize, b: usize| {
+        (l.width[a].div_ceil(2) + l.width[b] / 2 + gap(l, &aside, a, b)) as i64
+    };
 
     let mut xss: Vec<Vec<i64>> = Vec::with_capacity(4);
     for downward in [false, true] {
@@ -110,9 +122,9 @@ pub(crate) fn position(ordered: Ordered) -> Positioned {
         })
         .collect();
     // The loops before a node take cells before it.
-    let before = |u: usize| match l.loop_before[u] {
-        true => loop_room(l, u) as i64,
-        false => 0,
+    let before = |u: usize| {
+        let aside = aside.get(u).copied().unwrap_or(0);
+        (if l.loop_before[u] { loop_room(l, u) } else { 0 } + aside) as i64
     };
     let left = (0..n)
         .map(|u| x[u] - half(u) - before(u))
@@ -128,11 +140,12 @@ pub(crate) fn position(ordered: Ordered) -> Positioned {
 /// The free cells between unit `a` and the next unit `b` of its layer.
 /// The self loops of `a` go around its side after it: one column for
 /// each loop, and one more, and the label of a loop after them.
-fn gap(l: &Layered, a: usize, b: usize) -> usize {
+fn gap(l: &Layered, aside: &[usize], a: usize, b: usize) -> usize {
     let base = base_gap(l, a, b);
     let after = if l.loop_before[a] { 0 } else { loop_room(l, a) };
     let before = if l.loop_before[b] { loop_room(l, b) } else { 0 };
-    match after + before {
+    let room = |u: usize| aside.get(u).copied().unwrap_or(0);
+    match after + before + room(a) + room(b) {
         0 => base,
         room => base.max(1) + room,
     }

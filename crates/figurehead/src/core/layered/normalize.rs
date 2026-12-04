@@ -37,6 +37,8 @@ pub(crate) struct Layered {
     pub nest: Nest,
     /// The size of each unit across the ranks. A dummy has a size of 1.
     pub width: Vec<usize>,
+    /// The port cells of each graph node (see `Dag::cells`)
+    pub cells: Vec<[usize; 4]>,
     /// The gap between two nodes in one rank
     pub gap: usize,
     pub rank: Vec<usize>,
@@ -202,6 +204,7 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         home,
         nest,
         width,
+        cells: dag.cells,
         gap: dag.gap,
         ranks: rank.iter().max().map_or(0, |&r| r + 1),
         rank,

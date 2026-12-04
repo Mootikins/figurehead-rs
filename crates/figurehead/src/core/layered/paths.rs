@@ -193,6 +193,29 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         )
     };
 
+    // The rows (along the ranks) of the port cells of node `v` on its side
+    // before or after it, from the upper side to the lower side, and the
+    // column next to that side
+    let across = |v: usize, after: bool| {
+        let size = graph.nodes[v].size;
+        let wa = frame.size(size).0;
+        let left = x[v] - wa / 2;
+        let r = rect((left, node_top(v)), size);
+        let side = frame.across_side(after);
+        let span = *graph.nodes[v].ports.get(side);
+        let mut rows: Vec<usize> = (span.start..span.end)
+            .map(|o| {
+                // Only the row along the ranks counts here.
+                let cell = match side {
+                    Side::Right | Side::Left => (r.x, r.y + o),
+                    Side::Top | Side::Bottom => (r.x + o, r.y),
+                };
+                frame.uncell(cell, rows).1
+            })
+            .collect();
+        rows.sort_unstable();
+        (rows, if after { left + wa } else { left - 1 })
+    };
     // The route of each dag edge. The cells of one route at a time exist:
     // the routes keep only their corners.
     let mut edges = vec![None; graph.edges.len()];
@@ -209,7 +232,20 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             Some((_, true)) => node_top(e.from) + 1,
             _ => node_top(e.from) + along(e.from),
         };
-        cells.push((ported.ends[k].0, start));
+        let mut toward = (frame.upper, frame.lower);
+        // An end on a side across the ranks: from the cell next to the box,
+        // across to the column of the end, then along it (see `ports`)
+        match ported.aside[k][0] {
+            Some((after, place)) => {
+                let (rows, next_to) = across(e.from, after);
+                let row = rows[rows.len() - 1 - place];
+                cells.push((next_to, row));
+                go(&mut cells, (ported.ends[k].0, row));
+                go(&mut cells, (ported.ends[k].0, start));
+                toward.0 = frame.across_side(!after);
+            }
+            None => cells.push((ported.ends[k].0, start)),
+        }
         for (i, &s) in channeled.steps[k].iter().enumerate() {
             let r = l.rank[chain[i]];
             for run in &channeled.gaps[r].segments[s].runs {
@@ -226,6 +262,12 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
                 top[r + 1] + height[r + 1] - 1
             };
             go(&mut cells, (ported.column(k, i + 1), end));
+        }
+        if let Some((after, place)) = ported.aside[k][1] {
+            let (rows, next_to) = across(e.to, after);
+            go(&mut cells, (ported.ends[k].1, rows[place]));
+            go(&mut cells, (next_to, rows[place]));
+            toward.1 = frame.across_side(!after);
         }
         // A route to a member in place of its group stops at the frame: at
         // the last cell outside it, from the end outside the group.
@@ -255,7 +297,6 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         }
         columns = cells.iter().fold(columns, |c, &(x, _)| c.max(x + 1));
         cells.iter_mut().for_each(|c| *c = frame.cell(*c, rows));
-        let mut toward = (frame.upper, frame.lower);
         // At a cut end, the frame is on the side of the cell that the route
         // left out.
         if let Some((end, Some(out), start)) = ends_cut {

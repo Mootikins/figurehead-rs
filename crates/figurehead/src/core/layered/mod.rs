@@ -271,7 +271,8 @@ thread_local! {
 /// A node in a group with its own direction grows for all its edges on
 /// each rank side of its part (see `own_need`). A node without `ports`
 /// (`None`) does not grow. The result is false if a box is still too small
-/// (its ports do not grow with it).
+/// (its ports do not grow with it), and its sides across the ranks have
+/// too few cells for the other edges.
 pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sides<Span>>) -> bool {
     let need = ports::need(&normalize(rank(acyclic(graph))));
     let flows = flows(graph);
@@ -333,6 +334,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
         // A side gains at least one cell for each cell of growth, after the
         // corner cells: so many steps are enough.
         let mut steps = need.iter().sum::<usize>() + 4;
+        let before = (node.size, node.ports);
         while short(node) && steps > 0 {
             if frame.across_y {
                 node.size.h += 1;
@@ -341,6 +343,10 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             }
             node.ports = ports(v, node.size).unwrap_or(node.ports);
             steps -= 1;
+        }
+        // A box with fixed ports (a choice glyph) keeps its size.
+        if node.ports == before.1 {
+            (node.size, node.ports) = before;
         }
         // The self loops come back in on the side after the box: it grows
         // along the ranks.
@@ -364,7 +370,19 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             node.ports = ports(v, node.size).unwrap_or(node.ports);
             steps -= 1;
         }
-        fits &= !short(node) && !back(node);
+        // The edges without a cell on a rank side meet the box on its
+        // sides across the ranks (see `ports::overflow`).
+        let cells = |side: Side| {
+            let span = node.ports.get(side);
+            span.end.saturating_sub(span.start)
+        };
+        let over: usize = [frame.lower, frame.upper]
+            .into_iter()
+            .zip(need)
+            .map(|(side, n)| n.saturating_sub(cells(side)))
+            .sum();
+        let across = cells(frame.across_side(false)) + cells(frame.across_side(true));
+        fits &= over <= across && !back(node);
     }
     fits
 }
@@ -665,6 +683,43 @@ mod tests {
                 Direction::TopDown => assert!(label.right() <= node.x),
                 _ => assert!(label.bottom() <= node.y),
             }
+        }
+    }
+
+    // A choice glyph (stateDiagram.md#11) has one port cell on each side
+    // and does not grow: the lines that its lower side has no cell for
+    // meet it on its sides across the ranks.
+    #[test]
+    fn a_box_with_fixed_ports_takes_lines_on_its_other_sides() {
+        for direction in [Direction::TopDown, Direction::LeftRight] {
+            let sizes = [
+                Size::new(1, 1),
+                Size::new(5, 3),
+                Size::new(5, 3),
+                Size::new(5, 3),
+            ];
+            let mut g = sized(&sizes, &[(0, 1), (0, 2), (0, 3)]);
+            g.direction = direction;
+            let one = Span { start: 0, end: 1 };
+            g.nodes[0].ports = Sides {
+                top: one,
+                right: one,
+                bottom: one,
+                left: one,
+            };
+            for e in &mut g.edges {
+                e.labels.middle = Some(Size::new(3, 1));
+            }
+            let fixed = g.nodes[0].ports;
+            let ports = |v: usize, size: Size| match v {
+                0 => Some(fixed),
+                _ => Some(Sides::off_corners(size)),
+            };
+            assert!(widen(&mut g, ports));
+            assert_eq!(g.nodes[0].size, Size::new(1, 1));
+            let out = layout(&g);
+            assert_eq!(out.violations, Vec::new(), "{direction:?}");
+            assert_eq!(check(&g, &out), Vec::new(), "{direction:?}");
         }
     }
 

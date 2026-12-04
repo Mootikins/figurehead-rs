@@ -28,6 +28,11 @@ pub(crate) struct Ported {
     /// The dag edges that share a port cell, but may not share it: their
     /// side has too few cells (see `need`)
     pub crowded: Vec<usize>,
+    /// The ends of each dag edge (upper, lower) on a side of its node
+    /// across the ranks (see `overflow`): (true: the side after the node,
+    /// the place from the inside). Place 0 has the column after the one
+    /// next to the node, and the row nearest the rank side of the end.
+    pub aside: Vec<[Option<(bool, usize)>; 2]>,
 }
 
 pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
@@ -36,9 +41,12 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
     let x = &positioned.x;
     let mut ends: Vec<(usize, usize)> = l.edges.iter().map(|e| (x[e.from], x[e.to])).collect();
     let mut crowded = Vec::new();
+    let mut aside = vec![[None; 2]; l.edges.len()];
     for (v, sides) in at_sides(l).iter_mut().enumerate() {
         let left = x[v] - l.width[v] / 2;
         let [below, above] = sides;
+        // The free cells of the sides before and after a graph node
+        let mut room = l.cells.get(v).map_or([0, 0], |c| [c[2], c[3]]);
         for (lower, items) in [(true, below), (false, above)] {
             items.sort_by_key(|&(k, far)| (x[far], k));
             // A top or bottom unit of a group takes edges on all its cells.
@@ -87,11 +95,55 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
                 continue;
             }
             // Each group of items takes one cell.
-            let groups: Vec<Vec<usize>> = if items.len() <= cells {
+            let mut groups: Vec<Vec<usize>> = if items.len() <= cells {
                 items.iter().map(|&(k, _)| vec![k]).collect()
             } else {
                 merged(l, items, lower)
             };
+            // The groups without a cell go to the sides across the ranks, from
+            // the ends of the row: the group with the farthest far unit first.
+            let far = |group: &[usize]| {
+                let k = group[0];
+                items.iter().find(|i| i.0 == k).map_or(x[v], |i| x[i.1])
+            };
+            let mut taken: Vec<(bool, Vec<usize>)> = Vec::new();
+            while groups.len() > cells && room != [0, 0] {
+                let first = x[v].saturating_sub(far(&groups[0]));
+                let last = far(&groups[groups.len() - 1]).saturating_sub(x[v]);
+                let after = (last > first && room[1] > 0) || room[0] == 0;
+                room[usize::from(after)] -= 1;
+                let group = if after {
+                    groups.pop()
+                } else {
+                    Some(groups.remove(0))
+                };
+                taken.extend(group.map(|g| (after, g)));
+            }
+            for after in [false, true] {
+                let side: Vec<&Vec<usize>> = taken
+                    .iter()
+                    .filter(|t| t.0 == after)
+                    .map(|t| &t.1)
+                    .collect();
+                // The first group taken goes farthest out.
+                for (t, group) in side.iter().enumerate() {
+                    let place = side.len() - 1 - t;
+                    // A line leaves the side straight: one cell across first.
+                    let column = if after {
+                        left + l.width[v] + 1 + place
+                    } else {
+                        left - 2 - place
+                    };
+                    for &k in group.iter() {
+                        aside[k][usize::from(!lower)] = Some((after, place));
+                        if lower {
+                            ends[k].0 = column;
+                        } else {
+                            ends[k].1 = column;
+                        }
+                    }
+                }
+            }
             if groups.len() > cells {
                 crowded.extend(items.iter().map(|&(k, _)| k));
             }
@@ -113,6 +165,7 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
         positioned,
         ends,
         crowded,
+        aside,
     }
 }
 
@@ -133,6 +186,22 @@ pub(crate) fn need(l: &Layered) -> Vec<[usize; 2]> {
         .iter()
         .enumerate()
         .map(|(v, [below, above])| [side(below, true) + l.looped[v], side(above, false)])
+        .collect()
+}
+
+/// The edges of each graph node that its lower side and its upper side
+/// have no cell for. They meet the node on its sides across the ranks
+/// (see `ports`), in columns beside the node.
+pub(crate) fn overflow(l: &Layered) -> Vec<[usize; 2]> {
+    need(l)
+        .iter()
+        .zip(&l.cells)
+        .map(|(need, cells)| {
+            [
+                need[0].saturating_sub(cells[0]),
+                need[1].saturating_sub(cells[1]),
+            ]
+        })
         .collect()
 }
 
