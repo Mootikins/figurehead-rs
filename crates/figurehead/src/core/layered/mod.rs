@@ -1079,8 +1079,6 @@ mod tests {
         assert_eq!(foreign_frames(&g, &out), Vec::new());
     }
 
-    // Input from a fuzz run (fz/143): the loop of an empty group had no
-    // row inside the frame to come back in.
     // Input from the proptest: lines to the box of a group with its own
     // direction met the node on the side of its self loop. `widen` took
     // the sides of the whole graph, not the sides of the part.
@@ -1159,6 +1157,8 @@ mod tests {
         assert_eq!(unsupported(&nest(MAX_DEPTH + 1)), Err("deep groups"));
     }
 
+    // Input from a fuzz run (fz/143): the loop of an empty group had no
+    // row inside the frame to come back in.
     #[test]
     fn an_empty_group_has_room_for_its_loops() {
         for labels in [false, true] {
