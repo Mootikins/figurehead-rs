@@ -499,7 +499,7 @@ mod tests {
             .stack_size(256 * 1024)
             .spawn(move || {
                 let ports = |_: usize, size: Size| super::super::Sides::off_corners(size);
-                let out = crate::core::layered::try_layout(&mut graph, ports, |_, _| {});
+                let out = crate::core::layered::try_layout(&mut graph, ports, |_| None);
                 let _ = done.send(out.nodes.len());
             })
             .expect("a thread");

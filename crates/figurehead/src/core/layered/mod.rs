@@ -285,16 +285,50 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
     layout_grown(graph, None)
 }
 
+/// The ports of graph node `v` with a new size
+type Regrow<'a> = &'a dyn Fn(usize, Size) -> Sides<Span>;
+/// The new size of graph node `v`, a box that cannot grow enough, if the
+/// plugin can change it (see `try_layout`)
+type Small<'a> = &'a dyn Fn(usize) -> Option<Size>;
+
+/// Give each node `(k, v)` of `nodes` (node `k` of `graph`, node `v` of the
+/// plugin graph) the size that `small` gives, and its ports.
+fn unfix(
+    graph: &mut Graph,
+    nodes: impl Iterator<Item = (usize, usize)>,
+    regrow: Regrow,
+    small: Small,
+) {
+    for (k, v) in nodes {
+        if let Some(size) = small(v) {
+            graph.nodes[k].size = size;
+            graph.nodes[k].ports = regrow(v, size);
+        }
+    }
+}
+
 /// `layout`. With `regrow` (the ports of graph node `v` with a new size),
 /// the boxes of each part of a graph with `Own` groups grow for the lines
 /// of that part (`widen`): the ranks of a part are not those of the whole
 /// graph. The box of an `Own` group does not grow.
-fn layout_grown(graph: &Graph, regrow: Option<&dyn Fn(usize, Size) -> Sides<Span>>) -> Layout {
+fn layout_grown(graph: &Graph, regrow: Option<(Regrow, Small)>) -> Layout {
     let flat = |g: &Graph| paths(channels(ports(positioned(g), g)), g);
     let part = |g: &Graph, _notes: usize, map: &[Option<usize>]| match regrow {
-        Some(regrow) => {
+        Some((regrow, small)) => {
             let mut grown = g.clone();
-            widen(&mut grown, |k, size| map[k].map(|v| regrow(v, size)));
+            let ports = |k: usize, size: Size| map[k].map(|v| regrow(v, size));
+            let too_small = widen(&mut grown, ports);
+            if !too_small.is_empty() {
+                grown = g.clone();
+                let graph_node = |k: usize| map[k].map(|v| (k, v));
+                unfix(
+                    &mut grown,
+                    too_small.into_iter().filter_map(graph_node),
+                    regrow,
+                    small,
+                );
+                widen(&mut grown, ports);
+            }
             flat(&grown)
         }
         None => flat(g),
@@ -312,21 +346,27 @@ fn layout_grown(graph: &Graph, regrow: Option<&dyn Fn(usize, Size) -> Sides<Span
 /// The layout of a plugin graph. The layered layout changes the parts of
 /// the graph that it cannot lay out (see `supported`): a label without a
 /// place is a footnote. It grows the boxes first (`widen`); `ports` gives
-/// the ports of a node with a new size. `small` changes the boxes that
-/// cannot grow enough (their ports do not grow) before `widen` runs
-/// again: a box that stays too small gets the layout that it can. The
-/// boxes of `graph` get the sizes of the layout.
+/// the ports of a node with a new size. `small` gives a new size to a box
+/// that cannot grow enough (its ports do not grow), also in a part with
+/// its own direction; then `widen` runs again. A box that stays too small
+/// gets the layout that it can. The boxes of `graph` get the sizes of the
+/// layout.
 pub(crate) fn try_layout(
     graph: &mut Graph,
     ports: impl Fn(usize, Size) -> Sides<Span>,
-    small: impl FnOnce(&mut Graph, &[usize]),
+    small: impl Fn(usize) -> Option<Size>,
 ) -> Layout {
     let (mut grown, dropped) = supported(graph);
     let before = grown.clone();
     let mut too_small = widen(&mut grown, |v, size| Some(ports(v, size)));
     if !too_small.is_empty() {
         grown = before;
-        small(&mut grown, &too_small);
+        unfix(
+            &mut grown,
+            too_small.into_iter().map(|v| (v, v)),
+            &ports,
+            &small,
+        );
         too_small = widen(&mut grown, |v, size| Some(ports(v, size)));
     }
     if !too_small.is_empty() {
@@ -335,7 +375,7 @@ pub(crate) fn try_layout(
     *graph = grown;
     #[cfg(test)]
     USED.with(|used| used.set(used.get() + 1));
-    let mut out = layout_grown(graph, Some(&ports));
+    let mut out = layout_grown(graph, Some((&ports, &small)));
     // A box of a part can grow more (see `layout_grown`).
     for (v, (node, rect)) in graph.nodes.iter_mut().zip(&out.nodes).enumerate() {
         let size = Size::new(rect.w, rect.h);
@@ -1287,7 +1327,7 @@ mod tests {
         g.nodes[2].beside = Some((End::Node(NodeId(0)), Side::Right));
         assert!(!supports(&g));
         let mut laid = g.clone();
-        let out = try_layout(&mut laid, |_, size| Sides::off_corners(size), |_, _| {});
+        let out = try_layout(&mut laid, |_, size| Sides::off_corners(size), |_| None);
         assert_eq!(out.violations, Vec::new());
         assert_eq!(laid.nodes[2].beside, None);
         let footnotes: Vec<_> = out
@@ -1474,6 +1514,29 @@ mod tests {
             assert!(USED.with(std::cell::Cell::get) > before, "{input}");
             assert!(diagnostics.items().is_empty(), "{diagnostics:?}\n{output}");
             assert!(output.contains(glyph), "{output}");
+        }
+    }
+
+    /// rv-p6/c1, c3: a crowded choice in a part with its own direction is
+    /// a box too, with each loop and its label.
+    #[test]
+    fn a_crowded_choice_in_a_part_is_a_box() {
+        let head = "stateDiagram-v2\n  state C {\n    direction LR\n    state k <<choice>>\n    a --> k\n    k --> b\n";
+        for labels in [&["one", "two"][..], &["one", "two", "three"]] {
+            let loops: String = labels
+                .iter()
+                .map(|l| format!("    k --> k : {l}\n"))
+                .collect();
+            let input = format!("{head}{loops}  }}\n");
+            let mut diagnostics = crate::core::Diagnostics::default();
+            let config = crate::core::RenderConfig::default();
+            let output = crate::plugins::orchestrator::Orchestrator::all_plugins(config)
+                .process_with(&input, &mut diagnostics)
+                .unwrap();
+            assert!(diagnostics.items().is_empty(), "{diagnostics:?}\n{output}");
+            for label in labels {
+                assert!(output.contains(label), "{label}\n{output}");
+            }
         }
     }
 

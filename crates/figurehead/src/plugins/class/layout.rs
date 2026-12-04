@@ -409,7 +409,7 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
             Sides::inside_corners(size)
         }
     };
-    let out = crate::core::layered::try_layout(&mut graph, ports, |_, _| {});
+    let out = crate::core::layered::try_layout(&mut graph, ports, |_| None);
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,

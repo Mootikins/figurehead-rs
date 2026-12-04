@@ -403,13 +403,11 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
     };
     // A choice with more lines on a side than its glyph has cells is a box
     // with ports that grow.
-    let out = crate::core::layered::try_layout(&mut graph, ports, |graph, small| {
-        for &v in small.iter().filter(|&&v| shapes[v] == Shape::Choice) {
+    let out = crate::core::layered::try_layout(&mut graph, ports, |v| {
+        (shapes[v] == Shape::Choice).then(|| {
             boxed[v].set(true);
-            let size = Size::new(choice_width + 4, 3);
-            graph.nodes[v].size = size;
-            graph.nodes[v].ports = ports(v, size);
-        }
+            Size::new(choice_width + 4, 3)
+        })
     });
     graph::debug_assert_sound(&graph, &out);
     debug!(
