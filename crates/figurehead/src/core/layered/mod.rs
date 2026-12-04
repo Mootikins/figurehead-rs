@@ -50,8 +50,7 @@ use frame::Frame;
 /// to the current core (`unsupported` names each): more than `MAX_DEPTH`
 /// nested groups; a start or end label at a cut edge, on a loop of a
 /// group, or on an edge between a group and a part of it; a label on an invisible edge;
-/// a loop of a note; a note with more edges or without its edge; two
-/// notes on one side of a looped node. `try_layout` also falls back for
+/// a loop of a note; a note with more edges or without its edge. `try_layout` also falls back for
 /// a box that `widen` cannot grow enough.
 #[cfg(test)]
 pub(crate) fn supports(graph: &Graph) -> bool {
@@ -77,14 +76,6 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
     }
     let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
     let flows = flows(graph);
-    // The direction of the part of node `v`: its innermost group with its own direction
-    let direction = |v: NodeId| {
-        let groups = std::iter::successors(graph.group_of(v), |g| graph.groups[g.0].parent);
-        groups
-            .take(graph.groups.len())
-            .find_map(|g| flows[g.0])
-            .unwrap_or(graph.direction)
-    };
     let note = |end: End| match end {
         End::Node(v) => graph.note(v).map(|n| (v, n)),
         End::Group(_) => None,
@@ -173,25 +164,13 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
             return Err("note edge");
         }
     }
-    // A note without its edge has no place, and two notes on one side
-    // of a target across the ranks would cross.
+    // A note without its edge has no place.
     for v in 0..graph.nodes.len() {
-        let Some(place) = graph.note(NodeId(v)) else {
+        if graph.note(NodeId(v)).is_none() {
             continue;
-        };
-        let across = (place.1 == Side::Top || place.1 == Side::Bottom)
-            == Frame::of(direction(NodeId(v))).across_y;
+        }
         if !graph.edges.iter().any(|e| e.from == End::Node(NodeId(v))) {
             return Err("note without an edge");
-        }
-        // The far notes of a side go below the rank, where the self loops
-        // of the target also go.
-        let looped = graph
-            .edges
-            .iter()
-            .any(|e| e.from == place.0 && e.to == place.0);
-        if across && looped && (0..v).any(|w| graph.note(NodeId(w)) == Some(place)) {
-            return Err("two notes on one side of a looped node");
         }
     }
     Ok(())
@@ -865,28 +844,39 @@ mod tests {
 
     // Two notes on one side of a node (classchart.html#12): the first
     // stands next to the node, and the line of the second goes below the
-    // rank, as in the current core.
+    // rank, as in the current core. The loops of the node go around the
+    // other side.
     #[test]
     fn a_second_note_on_one_side_has_a_line_below_the_rank() {
         for direction in [Direction::TopDown, Direction::LeftRight] {
-            for after in [false, true] {
+            for (after, loops) in [(false, 0), (true, 0), (false, 2), (true, 3)] {
                 let sizes = [
                     Size::new(8, 3),
                     Size::new(8, 3),
                     Size::new(6, 3),
                     Size::new(6, 3),
                 ];
-                let mut g = sized(&sizes, &[(0, 1), (2, 0), (3, 0)]);
+                let mut edges = vec![(0, 1), (2, 0), (3, 0)];
+                edges.extend(std::iter::repeat_n((0, 0), loops));
+                let mut g = sized(&sizes, &edges);
                 g.direction = direction;
+                // The loops go around the other side, or under the node.
+                for (k, e) in g.edges.iter_mut().skip(3).enumerate() {
+                    e.labels.start = Some(Size::new(2, 1));
+                    e.labels.middle = Some(Size::new(5, 1));
+                    e.labels.end = (k > 0).then(|| Size::new(3, 1));
+                }
                 let side = Frame::of(direction).across_side(after);
                 for v in [2, 3] {
                     g.nodes[v].beside = Some((End::Node(NodeId(0)), side));
                     g.nodes[v].ports = Sides::inside_corners(g.nodes[v].size);
                 }
                 g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
+                let ports = |_: usize, size: Size| Some(Sides::off_corners(size));
+                assert!(widen(&mut g, ports));
                 assert!(supports(&g));
                 let out = layout(&g);
-                let case = format!("{direction:?} after: {after}");
+                let case = format!("{direction:?} after: {after} loops: {loops}");
                 assert_eq!(out.violations, Vec::new(), "{case}");
                 assert_eq!(check(&g, &out), Vec::new(), "{case}");
             }
