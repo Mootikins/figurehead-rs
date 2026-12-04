@@ -195,6 +195,9 @@ pub(crate) fn draw_routes(
         let g = glyphs(e);
         let kind = kinds.iter().position(|&k| k == g.lines).unwrap_or_else(|| {
             kinds.push(g.lines);
+            // A cell keeps a line index in 3 bits, and `DOWN` keeps the
+            // index plus one: 7 kinds of lines at most.
+            assert!(kinds.len() <= 7, "more than 7 kinds of lines in one drawing");
             kinds.len() - 1
         });
         path.clear();
