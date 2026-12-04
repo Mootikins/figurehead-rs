@@ -438,8 +438,9 @@ pub(crate) fn layout(graph: &Graph, flat: &Flat) -> Option<Layout> {
 #[cfg(test)]
 mod tests {
     use super::super::testing::*;
-    use super::super::{Direction, End, GroupFlow, GroupId, Size};
+    use super::super::{check, Direction, End, GroupFlow, GroupId, Size};
     use super::*;
+    use crate::core::layered::layout;
 
     fn own(parent: Option<usize>, d: Direction) -> super::super::Group {
         super::super::Group {
@@ -466,6 +467,151 @@ mod tests {
             vec![edge(n(1), End::Group(GroupId(0)))],
         );
         assert_eq!(flows(&g), [Some(Direction::LeftRight)]);
+    }
+
+    #[test]
+    fn a_row_group_keeps_its_divider_with_own_groups() {
+        let g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, Some(3)), node(5, 3, Some(2))],
+            vec![
+                super::super::Group {
+                    flow: GroupFlow::Row,
+                    ..group(None, Size::new(3, 1))
+                },
+                group(Some(0), Size::default()),
+                group(Some(0), Size::default()),
+                own(Some(1), Direction::TopDown),
+            ],
+            vec![],
+        );
+        let out = layout(&g);
+        assert_eq!(out.groups[0].dividers.len(), 1, "{:?}", out.groups);
+    }
+
+    #[test]
+    fn an_own_group_has_its_direction() {
+        // A chain of three nodes in an LR group, in a TB graph: the nodes
+        // stand in one row, left to right.
+        let g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, Some(0)); 3],
+            vec![own(None, Direction::LeftRight)],
+            vec![edge(n(0), n(1)), edge(n(1), n(2))],
+        );
+        let out = layout(&g);
+        assert_eq!(check(&g, &out), []);
+        let [a, b, c] = [out.nodes[0], out.nodes[1], out.nodes[2]];
+        assert_eq!((a.y, b.y), (b.y, c.y), "{:?}", out.nodes);
+        assert!(a.right() <= b.x && b.right() <= c.x, "{:?}", out.nodes);
+        let r = out.groups[0].rect;
+        assert!(out.nodes.iter().all(|n| r.contains_point(n.x, n.y)));
+    }
+
+    #[test]
+    fn an_edge_to_an_own_group_ends_at_its_border() {
+        // Node 3 above the LR group points to the group.
+        let g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, Some(0)), node(5, 3, Some(0)), node(5, 3, None)],
+            vec![own(None, Direction::LeftRight)],
+            vec![edge(n(0), n(1)), edge(n(2), End::Group(GroupId(0)))],
+        );
+        let out = layout(&g);
+        assert_eq!(check(&g, &out), []);
+        assert_eq!(out.nodes[0].y, out.nodes[1].y);
+        assert!(out.violations.is_empty(), "{:?}", out.violations);
+    }
+
+    /// Review b4, item I3 (b12-border.mmd): X above a Shared group S with
+    /// a title; the edge X -> a enters a from the top, straight, not
+    /// beside the title and around a.
+    #[test]
+    fn a_line_into_a_member_under_the_title_enters_from_the_top() {
+        // The ports face the ranks, as in a flowchart.
+        let ranked = |group| super::super::Node {
+            ports: super::super::Sides::rank_sides(Size::new(5, 3), Direction::TopDown),
+            ..node(5, 3, group)
+        };
+        let g = graph(
+            Direction::TopDown,
+            vec![ranked(Some(0)), ranked(Some(0)), ranked(None)],
+            vec![group(None, Size::new(4, 1))],
+            vec![edge(n(0), n(1)), edge(n(2), n(0))],
+        );
+        let out = layout(&g);
+        assert_eq!(check(&g, &out), []);
+        let route = out.edges[1].as_ref().expect("a route");
+        let last = route.cells.last().unwrap();
+        assert_eq!(
+            last.1 + 1,
+            out.nodes[0].y,
+            "{:?} {:?}",
+            route.cells.to_vec(),
+            out.nodes
+        );
+    }
+
+    /// Review b4, item I3 (b12-owntitle.mmd): a line to an Own group with
+    /// a long title meets its top border, beside the title.
+    #[test]
+    fn a_line_to_an_own_group_with_a_long_title_meets_the_top() {
+        let mut s = own(None, Direction::LeftRight);
+        s.title = Size::new(26, 1);
+        let g = graph(
+            Direction::TopDown,
+            vec![node(5, 3, Some(0)), node(5, 3, Some(0)), node(5, 3, None)],
+            vec![s],
+            vec![edge(n(0), n(1)), edge(n(2), End::Group(GroupId(0)))],
+        );
+        let out = layout(&g);
+        assert_eq!(check(&g, &out), []);
+        let route = out.edges[1].as_ref().expect("a route");
+        let last = route.cells.last().unwrap();
+        assert_eq!(
+            last.1 + 1,
+            out.groups[0].rect.y,
+            "{:?} {:?}",
+            route.cells.to_vec(),
+            out.groups
+        );
+    }
+
+    /// Review b4, item I3 (docs/flowchart.md#96): in a TB group, a line
+    /// from the Own group B1 to the Own group B2 below it meets B2 on its
+    /// top border, not on its left side.
+    #[test]
+    fn a_line_between_own_groups_meets_the_rank_side() {
+        let g = graph(
+            Direction::LeftRight,
+            vec![
+                node(4, 3, Some(1)),
+                node(4, 3, Some(1)),
+                node(4, 3, Some(2)),
+                node(4, 3, Some(2)),
+            ],
+            vec![
+                own(None, Direction::TopDown),
+                own(Some(0), Direction::RightLeft),
+                own(Some(0), Direction::BottomUp),
+            ],
+            vec![
+                edge(n(0), n(1)),
+                edge(n(2), n(3)),
+                edge(End::Group(GroupId(1)), End::Group(GroupId(2))),
+            ],
+        );
+        let out = layout(&g);
+        assert_eq!(check(&g, &out), []);
+        let route = out.edges[2].as_ref().expect("a route");
+        let last = route.cells.last().unwrap();
+        assert_eq!(
+            last.1 + 1,
+            out.groups[2].rect.y,
+            "{:?} {:?}",
+            route.cells.to_vec(),
+            out.groups
+        );
     }
 
     /// `depth` groups, each in the one before, each with one node. The
