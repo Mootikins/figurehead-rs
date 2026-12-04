@@ -47,8 +47,8 @@ use frame::Frame;
 
 /// True if the layered layout can lay out `graph`. These cases fall back
 /// (`unsupported` names each): a start or end label on a loop of a group
-/// or on an edge between a group and a part of it, a middle label on one
-/// of more loops of a group, an end label on two loops of a node, a label
+/// or on an edge between a group and a part of it, an end label on two
+/// loops of a node, a label
 /// on an invisible edge, a note beside a group or with more lines, and
 /// two notes on one side of a node with a self loop.
 // shortcut: phase P5 adds each case (plan 6b).
@@ -118,9 +118,8 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
     }
     for e in &graph.edges {
         // A self loop of a node, or of a group (around its frame). The
-        // label of a group loop is a middle label, on the only loop of its
-        // group. Of the loops of a node, one has an end label at most: the
-        // outermost loop has room for it.
+        // label of a group loop is a middle label. Of the loops of a node,
+        // one has an end label at most: the outermost loop has room for it.
         let looped = e.from == e.to;
         let loops = || {
             graph
@@ -135,9 +134,6 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
         }
         if looped && group && ends {
             return Err("end label on a group loop");
-        }
-        if looped && group && e.labels.middle.is_some() && loops().count() != 1 {
-            return Err("label on one of more group loops");
         }
         if looped && loops().filter(|f| f.labels.end.is_some()).count() > 1 {
             return Err("end labels on two loops");
@@ -863,8 +859,19 @@ mod tests {
             let mut e = graph(2, &[(0, 1)]).edges[0].clone();
             (e.from, e.to) = (End::Group(GroupId(0)), End::Group(GroupId(0)));
             e.labels.middle = labels.then(|| Size::new(4, 2));
-            // A middle label stands on the only loop of its end.
-            g.edges = if labels { vec![e] } else { vec![e.clone(), e] };
+            // The labels of two loops stand one over the other.
+            g.edges = vec![e.clone(), e];
+            for direction in [Direction::TopDown, Direction::LeftRight] {
+                g.direction = direction;
+                // An empty group, then a group with a member
+                for member in [None, Some(0)] {
+                    g.nodes[0].group = member.map(GroupId);
+                    let out = layout(&g);
+                    assert_eq!(out.violations, Vec::new(), "labels: {labels}");
+                    assert!(out.edges.iter().all(Option::is_some));
+                    assert_eq!(check(&g, &out), Vec::new());
+                }
+            }
             let out = layout(&g);
             assert_eq!(out.violations, Vec::new(), "labels: {labels}");
             assert!(out.edges.iter().all(Option::is_some));
