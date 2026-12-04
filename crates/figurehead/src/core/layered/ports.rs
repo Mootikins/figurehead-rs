@@ -59,9 +59,14 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
                     end: l.width[v],
                 },
             };
-            // The self loops take the last cells of the lower side, or its
-            // first cells if they go around the side before the box.
-            let loops = if lower { l.looped[v] } else { 0 };
+            // The self loops and their start labels take the last cells of
+            // the lower side, or its first cells if they go around the side
+            // before the box.
+            let loops = if lower {
+                l.looped[v] + l.loop_start[v]
+            } else {
+                0
+            };
             let span = match l.loop_before[v] {
                 true => Span {
                     start: (span.start + loops).min(span.end),
@@ -195,7 +200,8 @@ pub(crate) fn need(l: &Layered) -> Vec<[usize; 2]> {
         .enumerate()
         .map(|(v, [below, above])| {
             let far = l.reach[v][0] + l.reach[v][1];
-            [side(below, true) + l.looped[v] + far, side(above, false)]
+            let loops = l.looped[v] + l.loop_start[v];
+            [side(below, true) + loops + far, side(above, false)]
         })
         .collect()
 }

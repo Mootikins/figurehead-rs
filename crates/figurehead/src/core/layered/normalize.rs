@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use super::acyclic::{DagEdge, Nest, Note};
+use super::acyclic::{DagEdge, Loop, Nest, Note};
 use super::rank::Ranked;
 use crate::core::graph::EdgeId;
 
@@ -64,10 +64,13 @@ pub(crate) struct Layered {
     /// The number of such notes before and after each unit
     pub reach: Vec<[usize; 2]>,
     /// The self loops (see `Dag::loops`)
-    pub loops: Vec<(usize, EdgeId, (usize, usize))>,
+    pub loops: Vec<Loop>,
     /// The number of self loops of each unit, and the widest label of them
     pub looped: Vec<usize>,
     pub loop_label: Vec<usize>,
+    /// The cells of the start labels of the self loops of each unit on
+    /// its lower side: each label and a free cell
+    pub loop_start: Vec<usize>,
     /// True for a node with a note after it: its self loops go around its
     /// side before it, as in the current core
     pub loop_before: Vec<bool>,
@@ -185,9 +188,14 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     }
     let mut looped = vec![0; rank.len()];
     let mut loop_label = vec![0; rank.len()];
-    for &(v, _, (across, _)) in &dag.loops {
-        looped[v] += 1;
-        loop_label[v] = loop_label[v].max(across);
+    let mut loop_start = vec![0; rank.len()];
+    for (v, _, labels) in &dag.loops {
+        let across = |l: Option<(usize, usize)>| l.map_or(0, |l| l.0);
+        looped[*v] += 1;
+        loop_label[*v] = loop_label[*v]
+            .max(across(labels.middle))
+            .max(across(labels.end));
+        loop_start[*v] += labels.start.map_or(0, |l| l.0 + 1);
     }
     // The right wall of a group with a loop keeps the columns of the loop
     // after it in each rank.
@@ -236,6 +244,7 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         loops: dag.loops,
         looped,
         loop_label,
+        loop_start,
         loop_before,
         chains,
         labels,

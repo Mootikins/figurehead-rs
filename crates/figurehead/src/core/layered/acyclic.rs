@@ -152,10 +152,15 @@ pub(crate) struct Dag {
     /// The edges to a group that cannot meet its border: they have no route.
     pub unranked: Vec<EdgeId>,
     pub notes: Vec<Note>,
-    /// The self loops, as (node, edge, the size of its middle label
-    /// across and along the ranks, or (0, 0))
-    pub loops: Vec<(usize, EdgeId, (usize, usize))>,
+    /// The self loops (see `Loop`). The loops of a node with an end label
+    /// come last: the last loop goes outermost, where its end label has
+    /// room next to its end.
+    pub loops: Vec<Loop>,
 }
+
+/// A self loop: (unit, edge, the sizes of its labels across and along the
+/// ranks)
+pub(crate) type Loop = (usize, EdgeId, EdgeLabels<(usize, usize)>);
 
 /// Reverse the edges that close a cycle in a depth-first search.
 ///
@@ -514,23 +519,25 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
     }
     let mut nest = nest;
     nest.links.extend(links);
-    let loops: Vec<(usize, EdgeId, (usize, usize))> = graph
+    let sizes = |e: &Edge| EdgeLabels {
+        start: e.labels.start.map(|s| frame.size(s)),
+        middle: e.labels.middle.map(|s| frame.size(s)),
+        end: e.labels.end.map(|s| frame.size(s)),
+    };
+    let mut loops: Vec<Loop> = graph
         .edges
         .iter()
         .enumerate()
         .filter_map(|(i, e)| match (e.from, e.to) {
-            (End::Node(a), End::Node(b)) if a == b => {
-                let label = e.labels.middle.map_or((0, 0), |s| frame.size(s));
-                Some((a.0, EdgeId(i), label))
-            }
+            (End::Node(a), End::Node(b)) if a == b => Some((a.0, EdgeId(i), sizes(e))),
             // A loop of a group goes around its frame, from its bottom unit.
             (End::Group(g), End::Group(h)) if g == h => {
-                let label = e.labels.middle.map_or((0, 0), |s| frame.size(s));
-                Some((nest.bottom(g.0), EdgeId(i), label))
+                Some((nest.bottom(g.0), EdgeId(i), sizes(e)))
             }
             _ => None,
         })
         .collect();
+    loops.sort_by_key(|l| l.2.end.is_some());
     // The loops of a group start on the last cells of its bottom unit.
     for &(u, _, _) in &loops {
         if u >= nodes {

@@ -10,7 +10,7 @@
 //! its segments and the columns of its dummies, to the port at its lower
 //! end. A middle label covers its own line, in the middle of its rank.
 
-use super::acyclic::Nest;
+use super::acyclic::{Loop, Nest};
 use super::channels::Channeled;
 use super::frame::Frame;
 use crate::core::graph::{
@@ -63,7 +63,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     // The loops of a group come back in the last rank inside its frame,
     // and their label stands there (an empty group: in the gap, see
     // `below`).
-    for &(v, _, (_, h)) in &l.loops {
+    for (v, h) in l.loops.iter().map(|l| (l.0, l.2.middle.map_or(0, |m| m.1))) {
         if let Some((g, _)) = nest.border(v) {
             let r = l.rank[v] - 1;
             // A row for each loop to come back in, and the label
@@ -104,18 +104,24 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             below[r] = below[r].max(h.saturating_sub(free(e.to)));
         }
     }
-    // The self loops of a node go down below it, one row for each loop,
-    // and one more. After the last rank, these rows end the layout.
+    // The self loops of a node go down below it, under the start labels
+    // of the loops (at least one row), one row for each loop. After the
+    // last rank, these rows end the layout.
     let mut tail = 0;
-    // A loop label of a node stands after the loop, from the row where it
-    // comes back.
+    let mut drop = vec![1; l.nodes];
+    // The end and middle labels of the loops of a node stand one under
+    // the other after the loops, from the row where the outermost comes
+    // back. Two labels in one row keep a free cell between them (LR, RL).
+    let space = usize::from(frame.across_y);
     let mut label_rows = vec![0; l.nodes];
-    for &(v, _, (_, h)) in l.loops.iter().filter(|l| l.0 < nest.nodes) {
-        label_rows[v] = label_rows[v].max(h);
+    for (v, _, labels) in l.loops.iter().filter(|l| l.0 < nest.nodes) {
+        let rows = |l: Option<(usize, usize)>| l.map_or(0, |l| l.1 + space);
+        label_rows[*v] += rows(labels.middle) + rows(labels.end);
+        drop[*v] = drop[*v].max(labels.start.map_or(0, |l| l.1));
     }
     // The loops of an empty group come back in the gap inside its frame:
     // a row for each loop, and the rows of the label.
-    for &(v, _, (_, h)) in l.loops.iter() {
+    for (v, h) in l.loops.iter().map(|l| (l.0, l.2.middle.map_or(0, |m| m.1))) {
         if let Some((g, _)) = nest.border(v) {
             let t = l.rank[nest.top(g)];
             if l.rank[v] == t + 1 {
@@ -132,7 +138,9 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
                 Some(_) => 0,
                 None => height[r] - along(v) - inset(v),
             };
-            let rows = (1 + l.looped[v]).max(labels).saturating_sub(lower_free);
+            let rows = (drop[v] + l.looped[v])
+                .max(labels)
+                .saturating_sub(lower_free);
             above[r] = above[r].max(rows);
             if r + 1 == l.ranks {
                 tail = tail.max(rows);
@@ -512,15 +520,17 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     // The right column, the bottom row, the port and the row back in of
     // loop `i` of node `v`. The row back in: the ports of the side after
     // the box, from the lower side up.
-    let node_loop = |v: usize, i: usize| {
+    let node_loop = |v: usize, i: usize, used: usize| {
         let (wa, ha) = frame.size(graph.nodes[v].size);
         let (left, top) = (x[v] - wa / 2, node_top(v));
         let (right, bottom) = (left + wa - 1, top + ha - 1);
         let lower = graph.nodes[v].ports.get(frame.lower);
         let before = l.loop_before[v];
+        // The loops before this one take `used` cells: a port, and the
+        // cells of its start label.
         let port = match before {
-            true => Some(lower.start + i).filter(|&p| p < lower.end),
-            false => (lower.end.checked_sub(1 + i)).filter(|&p| p >= lower.start),
+            true => Some(lower.start + used).filter(|&p| p < lower.end),
+            false => (lower.end.checked_sub(1 + used)).filter(|&p| p >= lower.start),
         }
         .map(|p| left + p)?;
         let side = frame.across_side(!before);
@@ -542,10 +552,28 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         let beside = if before { left - 1 } else { right + 1 };
         Some((beside, bottom, port, back))
     };
+    let visible: Vec<&Loop> = l
+        .loops
+        .iter()
+        .filter(|e| graph.edges[e.1 .0].visible)
+        .collect();
+    // The visible loops of each unit, the rows of the end label of its
+    // outermost loop, and the rows under a node that its start labels take
+    let mut count = vec![0; l.nodes];
+    let mut end_rows = vec![0; l.nodes];
+    for (v, _, labels) in &visible {
+        count[*v] += 1;
+        end_rows[*v] = labels.end.map_or(0, |s| s.1 + space);
+    }
     let mut nth = vec![0; l.nodes];
-    for &(v, edge, _) in l.loops.iter().filter(|e| graph.edges[e.1 .0].visible) {
+    let mut used = vec![0; l.nodes];
+    // The next row of the middle labels after the loops of each node
+    let mut cursor: Vec<Option<usize>> = vec![None; l.nodes];
+    for &&(v, edge, ref sizes) in &visible {
         let i = nth[v];
         nth[v] += 1;
+        let at = used[v];
+        used[v] += 1 + sizes.start.map_or(0, |s| s.0 + 1);
         // The right column, the bottom row, the port and the row back in
         let place = match nest.border(v) {
             // A group: the frame, with ports off its corners
@@ -573,7 +601,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
                 let below = (top_row(l.rank[v]) + height[l.rank[v]]).max(bottom + 2);
                 port.zip(back).map(|(p, b)| (right, bottom, p, b, below))
             }
-            None => node_loop(v, i).map(|(r, b, p, back)| (r, b, p, back, b + 2)),
+            None => node_loop(v, i, at).map(|(r, b, p, back)| (r, b, p, back, b + 1 + drop[v])),
         };
         let Some((right, bottom, port, back, first)) = place else {
             unplaced.push(edge);
@@ -591,11 +619,51 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         go(&mut cells, (right, back));
         columns = columns.max(column + 1);
         let cells: Vec<(usize, usize)> = cells.into_iter().map(|c| frame.cell(c, rows)).collect();
-        // The label stands after the loop, from the row where it comes
-        // back; for a group, in the rows of that rank, with its last row
-        // at the end of the rank (the rows of a gap can hold a track).
-        let mut label = None;
-        if let Some(size) = graph.edges[edge.0].labels.middle {
+        // The labels of a node. A start label stands under the box, beside
+        // the port. The end label of the outermost loop stands after it,
+        // from the row where it comes back; the middle labels stand under
+        // it, one under the other.
+        let labels = &graph.edges[edge.0].labels;
+        let mut placed = EdgeLabels::default();
+        if nest.border(v).is_none() {
+            let outer = if before {
+                right - count[v]
+            } else {
+                right + count[v]
+            };
+            let top = node_loop(v, count[v] - 1, 0).map_or(back, |p| p.3);
+            let row = cursor[v].get_or_insert(top + end_rows[v]);
+            let mut lost = false;
+            if let Some(size) = labels.start {
+                let w = frame.size(size).0;
+                let x = if before { port + 1 } else { port - w };
+                placed.start = Some(rect((x, bottom + 1), size));
+            }
+            if let Some(size) = labels.end {
+                // Only the outermost loop has room next to its end.
+                lost |= i + 1 != count[v];
+                let w = frame.size(size).0;
+                let x = if before { outer - w } else { outer + 1 };
+                columns = columns.max(x + w);
+                placed.end = Some(rect((x, top), size));
+            }
+            if let Some(size) = labels.middle {
+                let (w, h) = frame.size(size);
+                let x = if before { outer - 1 - w } else { outer + 2 };
+                columns = columns.max(x + w);
+                placed.middle = Some(rect((x, *row), size));
+                *row += h + space;
+            }
+            if lost {
+                unplaced.push(edge);
+                continue;
+            }
+        }
+        // The label of a group loop stands after the loop, in the rows of
+        // its last rank, with its last row at the end of the rank (the rows
+        // of a gap can hold a track).
+        let mut label = placed.middle;
+        if let Some(size) = labels.middle.filter(|_| nest.border(v).is_some()) {
             let h = frame.size(size).1;
             let row = match nest.border(v) {
                 // An empty group: in the gap inside its frame
@@ -622,7 +690,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             cells: Path::from_cells(&cells),
             labels: EdgeLabels {
                 middle: label,
-                ..EdgeLabels::default()
+                ..placed
             },
             reversed: false,
             fallback: false,

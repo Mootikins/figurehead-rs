@@ -40,17 +40,17 @@ use rank::rank;
 
 use crate::core::graph::{
     flows, foreign_frames, own_layout, reported, Edge, End, Graph, Layout, Node, NodeId, Side,
-    Sides, Size, Span,
+    Sides, Size, Span, NEAR_END,
 };
 use crate::core::Direction;
 use frame::Frame;
 
-/// True if the layered layout can lay out `graph`: no
-/// start or end label on a self loop or on an edge between a group and a
-/// part of it, a middle label only on the one loop of a node, and no
-/// label on an invisible edge. A note stands beside a node, with one edge
-/// to its target and no label. A side across the ranks has one note at
-/// most, and a node with a self loop has notes on one side only.
+/// True if the layered layout can lay out `graph`. These cases fall back
+/// (`unsupported` names each): a start or end label on a loop of a group
+/// or on an edge between a group and a part of it, a middle label on one
+/// of more loops of a group, an end label on two loops of a node, a label
+/// on an invisible edge, a note beside a group or with more lines, and
+/// two notes on one side of a node with a self loop.
 // shortcut: phase P5 adds each case (plan 6b).
 pub(crate) fn supports(graph: &Graph) -> bool {
     unsupported(graph).is_ok()
@@ -117,24 +117,35 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
         return Err("label at a cut");
     }
     for e in &graph.edges {
-        // A self loop of a node, or of a group with its own direction
-        // (a box in its parent part). Its label is a middle label, on
-        // the only loop of its end.
+        // A self loop of a node, or of a group (around its frame). The
+        // label of a group loop is a middle label, on the only loop of its
+        // group. Of the loops of a node, one has an end label at most: the
+        // outermost loop has room for it.
         let looped = e.from == e.to;
-        let loops = graph
-            .edges
-            .iter()
-            .filter(|f| f.from == e.from && f.to == f.from)
-            .count();
+        let loops = || {
+            graph
+                .edges
+                .iter()
+                .filter(|f| f.from == e.from && f.to == f.from)
+        };
         let ends = e.labels.start.is_some() || e.labels.end.is_some();
+        let group = matches!(e.from, End::Group(_));
         if looped && matches!(e.from, End::Node(v) if graph.note(v).is_some()) {
             return Err("loop of a note");
         }
-        if looped && ends {
-            return Err("end label on a loop");
+        if looped && group && ends {
+            return Err("end label on a group loop");
         }
-        if looped && e.labels.middle.is_some() && loops != 1 {
-            return Err("label on one of more loops");
+        if looped && group && e.labels.middle.is_some() && loops().count() != 1 {
+            return Err("label on one of more group loops");
+        }
+        if looped && loops().filter(|f| f.labels.end.is_some()).count() > 1 {
+            return Err("end labels on two loops");
+        }
+        // The end label stands after the outermost loop: the loops must
+        // keep it near the end (see `NEAR_END`).
+        if looped && e.labels.end.is_some() && loops().count() > NEAR_END {
+            return Err("end label on a loop of many");
         }
         // An edge between a group and a part of it has no start or end label.
         if (holds(e.from, e.to) || holds(e.to, e.from)) && ends {
@@ -308,12 +319,14 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
                 1 + label.map_or(0, |l| frame.size(l).0)
             })
             .sum();
-        // The self loops take the last cells of the lower side.
-        let loops = graph
+        // The self loops take the last cells of the lower side, with their
+        // start labels and a free cell before each.
+        let loops: usize = graph
             .edges
             .iter()
             .filter(|e| e.from == end && e.to == end)
-            .count();
+            .map(|e| 1 + e.labels.start.map_or(0, |l| frame.size(l).0 + 1))
+            .sum();
         [cells + loops, cells]
     };
     let mut fits = true;
@@ -531,9 +544,11 @@ mod tests {
                     // A node with a self loop has ports on each side, as in the
                     // plugins.
                     for e in g.edges.iter_mut().filter(|e| e.from == e.to) {
-                        // A loop keeps its middle label only.
-                        e.labels.start = None;
-                        e.labels.end = None;
+                        // A loop of a group keeps its middle label only.
+                        if matches!(e.from, End::Group(_)) {
+                            e.labels.start = None;
+                            e.labels.end = None;
+                        }
                         if let End::Node(v) = e.from {
                             g.nodes[v.0].ports = Sides::off_corners(g.nodes[v.0].size);
                         }
@@ -688,6 +703,43 @@ mod tests {
             match direction {
                 Direction::TopDown => assert!(label.right() <= node.x),
                 _ => assert!(label.bottom() <= node.y),
+            }
+        }
+    }
+
+    // Input from a fuzz run (fz/0, fz/1004): labels on more loops of a
+    // node, and start and end labels on a loop. The start labels stand
+    // under the box, the other labels after the outermost loop.
+    #[test]
+    fn the_loops_of_a_node_have_room_for_their_labels() {
+        for direction in [Direction::TopDown, Direction::LeftRight] {
+            for note in [false, true] {
+                let sizes = [Size::new(5, 3), Size::new(5, 3), Size::new(4, 3)];
+                let mut g = sized(&sizes, &[(0, 0), (0, 0), (0, 1), (2, 0)]);
+                g.direction = direction;
+                g.edges[0].labels = EdgeLabels {
+                    start: Some(Size::new(1, 1)),
+                    middle: Some(Size::new(4, 1)),
+                    end: Some(Size::new(4, 1)),
+                };
+                g.edges[1].labels.start = Some(Size::new(2, 1));
+                g.edges[1].labels.middle = Some(Size::new(6, 2));
+                // A note after the node sends its loops before it.
+                let frame = Frame::of(direction);
+                g.nodes[2].beside = Some((End::Node(NodeId(0)), frame.across_side(true)));
+                g.nodes[2].ports = Sides::inside_corners(g.nodes[2].size);
+                if !note {
+                    g.nodes.pop();
+                    g.edges.pop();
+                }
+                let ports = |_: usize, size: Size| Some(Sides::off_corners(size));
+                g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
+                assert!(widen(&mut g, ports));
+                assert!(supports(&g));
+                let out = layout(&g);
+                let case = format!("{direction:?} note: {note}");
+                assert_eq!(out.violations, Vec::new(), "{case}");
+                assert_eq!(check(&g, &out), Vec::new(), "{case}");
             }
         }
     }
