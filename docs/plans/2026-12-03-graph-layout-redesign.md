@@ -170,6 +170,25 @@ correctness review looks only for these defects:
 | P7 | Target width (see below). | `--width N` and `--width auto` work on the corpus. A drawing that cannot fit gives one warning with the width it needs. |
 | P6 | Delete the old stages. Update `AGENTS.md`, the plan and the CHANGELOG. | No plugin uses the old code. The memory target is met. |
 
+## 6b. Cases that use the current core after P4
+
+`layered::supports` sends these graphs to the current core. Only C4 may use the current core
+after P6, so each case must work before P6. On cmp.py, three inputs use this fallback after
+P4: docs/stateDiagram.md#14 (a Row group), demo/classchart.html#12 (two notes on one side) and
+docs/stateDiagram.md#11 (a choice glyph). The corpus has none.
+
+| Case | Why the fallback is acceptable now | Plan |
+|---|---|---|
+| A `Row` group (state regions) | Only state diagrams with concurrent regions have it. The current core draws them. | P5, with the state plugin. The regions of a Row get the same top and bottom ranks (after network simplex, the least top rank and the greatest bottom rank of the regions). The divider is the free column between the right wall of a region and the left wall of the next region. The Row has no top or bottom units of its own between its border and the regions, so no line runs on a divider. |
+| A start or end label on a self loop | Class self-associations with multiplicities only. None in cmp.py. | P5, with the class plugin. The start label stands below the box, before the loop port. The end label stands after the box, below the row where the loop comes back. |
+| A middle label on a node with two self loops or more | Rare. None in cmp.py. | P5. The labels stand after the outermost loop, one under the other. |
+| Two notes on one side of a node, across the ranks | Rare: one cmp.py input. A note along the ranks has no such limit. | P5, with the state plugin. The second note stands next to the first one, and its line goes around the first note in the gap. |
+| A note after a node with a self loop | The line of the note and the loop meet the same side. | P5. The loop comes back on the side before the box instead. |
+| A note beside a group | State notes on a composite state only. None in cmp.py. | P5. The note stands in the rank of the last member row, next to the wall, and its line ends on the wall. |
+| An edge from a group to a part of it, with a title band at that border | R5 lets a line cross the title rows only straight, and the end cell must touch the border. | P5. The edge meets the other border (the bottom border for an edge from the group), or a side wall. |
+| A label on an invisible edge | Such a label has no line to stand on. | Keep the current behaviour of the plugins: they give no label to an invisible edge. |
+| A box whose ports do not grow (the choice glyph of a state diagram) | `widen` cannot give it enough cells for its lines (docs/stateDiagram.md#11). | P5. The layered layout uses the sides across the ranks of such a box, as the current core does. |
+
 ## 6a. Target width (P7)
 
 The output is for terminals. Thus the terminal width is a layout input.
