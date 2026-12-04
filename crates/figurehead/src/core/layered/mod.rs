@@ -140,7 +140,8 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
     let flat = |g: &Graph, _notes: usize| paths(channels(ports(positioned(g), g)), g);
     let mut out = own_layout(graph, &flat).unwrap_or_else(|| flat(graph, 0));
     // A line across a group of neither end: the order could not keep the
-    // line on one side (see `order::keep_sides`).
+    // line on one side (see `order::keep_sides`): rare, as three groups
+    // that each pair of them joins in one gap.
     if !graph.groups.is_empty() {
         out.violations.extend(foreign_frames(graph, &out));
     }
@@ -549,6 +550,56 @@ mod tests {
             }
             prop_assert_eq!(&out, &layout(&graph));
         }
+    }
+
+    /// A graph with these groups (parent, title width) and node groups
+    fn grouped(
+        sizes: usize,
+        edges: &[(usize, usize)],
+        groups: &[(Option<usize>, usize)],
+        homes: &[Option<usize>],
+    ) -> Graph {
+        let mut g = graph(sizes, edges);
+        g.groups = groups
+            .iter()
+            .map(|&(parent, w)| Group {
+                parent: parent.map(GroupId),
+                title: if w == 0 {
+                    Size::default()
+                } else {
+                    Size::new(w, 1)
+                },
+                flow: GroupFlow::Shared,
+            })
+            .collect();
+        for (node, &h) in g.nodes.iter_mut().zip(homes) {
+            node.group = h.map(GroupId);
+        }
+        g
+    }
+
+    // Input from a fuzz run (fz/10): the node before an empty group had
+    // its line across the group to a node in the group after it.
+    #[test]
+    fn a_line_goes_around_a_group_beside_its_end() {
+        let mut g = grouped(2, &[(1, 0)], &[(None, 30), (None, 0)], &[Some(1), None]);
+        g.direction = Direction::BottomUp;
+        let out = layout(&g);
+        assert_eq!(foreign_frames(&g, &out), Vec::new());
+        assert_eq!(out.violations, Vec::new());
+    }
+
+    // Input from a fuzz run (fz/10): the group G1 after G2 in the order
+    // of the groups put G2 between G0 and the edge G0 -> G1.
+    #[test]
+    fn a_group_does_not_stand_between_two_groups_of_one_edge() {
+        let mut g = grouped(1, &[], &[(None, 30), (None, 0), (None, 0)], &[Some(2)]);
+        g.direction = Direction::BottomUp;
+        let mut e = graph(2, &[(0, 1)]).edges[0].clone();
+        (e.from, e.to) = (End::Group(GroupId(0)), End::Group(GroupId(1)));
+        g.edges = vec![e];
+        let out = layout(&g);
+        assert_eq!(foreign_frames(&g, &out), Vec::new());
     }
 
     /// The samples of the graph plugins through the layered layout.

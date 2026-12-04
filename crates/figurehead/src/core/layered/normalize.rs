@@ -62,6 +62,30 @@ pub(crate) struct Layered {
     pub loop_label: Vec<usize>,
 }
 
+impl Layered {
+    /// A short name of unit `u` for a trace: `n3` a node, `G2^` and `G2v`
+    /// the top and bottom unit of a group, `[G2` and `G2]` its walls, `d7`
+    /// a dummy of dag edge 7
+    pub fn describe(&self, u: usize) -> String {
+        if u >= self.walls {
+            let (g, right) = self.wall[u - self.walls];
+            return if right {
+                format!("G{g}]")
+            } else {
+                format!("[G{g}")
+            };
+        }
+        if let Some((g, top)) = self.nest.border(u) {
+            return format!("G{g}{}", if top { '^' } else { 'v' });
+        }
+        if u < self.nest.nodes {
+            return format!("n{u}");
+        }
+        let k = self.chains.iter().position(|c| c.contains(&u));
+        format!("d{}", k.unwrap_or(usize::MAX))
+    }
+}
+
 pub(crate) fn normalize(ranked: Ranked) -> Layered {
     let Ranked { dag, mut rank } = ranked;
     let nodes = rank.len();

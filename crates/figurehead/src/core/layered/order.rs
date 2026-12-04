@@ -63,7 +63,7 @@ pub(crate) fn order(layered: Layered) -> Ordered {
     }
     transpose(&mut best, &layered, &mut pos);
     if grouped.is_some() {
-        keep_sides(&mut best, &layered, &mut pos);
+        keep_sides(&mut best, &layered, &fixed, &mut pos);
     }
     for note in &layered.notes {
         let layer = &mut best[layered.rank[note.target]];
@@ -74,6 +74,12 @@ pub(crate) fn order(layered: Layered) -> Ordered {
         layer.insert(at + usize::from(note.after), note.node);
     }
     let crossings = crossings(&best, &layered.down, &mut pos);
+    if tracing::enabled!(tracing::Level::TRACE) {
+        for (r, layer) in best.iter().enumerate() {
+            let units: Vec<String> = layer.iter().map(|&u| layered.describe(u)).collect();
+            tracing::trace!(rank = r, units = %units.join(" "), "order");
+        }
+    }
     Ordered {
         layered,
         layers: best,
@@ -226,87 +232,512 @@ fn sort_block(
     total
 }
 
-/// Keep each dummy (and each unit with one unit above it) on the side of
-/// a group where the unit above it is,
-/// rank after rank from the top: a line between two parts outside a group
-/// goes around it, never across its walls. A dummy moves next to the
-/// block of the group on that side; the other items keep their order.
-fn keep_sides(layers: &mut [Vec<usize>], l: &Layered, pos: &mut [usize]) {
-    for r in 1..layers.len() {
-        place(&layers[r - 1], pos);
-        let above: Vec<bool> = {
-            let mut a = vec![false; l.rank.len()];
-            layers[r - 1].iter().for_each(|&u| a[u] = true);
-            a
-        };
-        let len = layers[r].len();
-        sort_sides(&mut layers[r][..], 0..len, l, pos, &above);
+/// The most sweeps of `keep_sides`
+const SIDE_SWEEPS: usize = 8;
+
+/// Keep each line off the walls of the groups that hold neither end. In
+/// a gap where a group has walls on both sides (the gap is inside its
+/// frame), the two ends of each segment must stand on one side of the
+/// group. Each sweep goes down the ranks and up again. In each rank, a
+/// group that starts there (or ends there, up the ranks) moves to the
+/// side of each other group that its lines give, and so in each rank
+/// after it: two groups keep one order (`seq`). Then each unit moves to
+/// the side of each group that its neighbours give, the neighbours of
+/// the sweep direction first. A segment that leaves a group through its
+/// wall goes to the end of its container nearest its other end.
+///
+/// After the sweeps, a group that stands between the two blocks of a
+/// segment moves (`order_blocks`), and the units that segments join take
+/// one side of each group together (`settle`).
+// shortcut: three groups that each pair of them joins in one gap cannot
+// all stand next to each other; one line crosses a group, and
+// `foreign_frames` reports it. Route such a line around the group (in a
+// gap outside its ranks) if inputs need it.
+fn keep_sides(layers: &mut [Vec<usize>], l: &Layered, fixed: &[usize], pos: &mut [usize]) {
+    let sides = Sides::new(l);
+    let mut seq: Vec<usize> = (0..fixed.len()).collect();
+    seq.sort_by_key(|&g| fixed[g]);
+    let top = l.nest.parent.len();
+    layers.iter().for_each(|layer| place(layer, pos));
+    for sweep in 0..=SIDE_SWEEPS {
+        let mut moved = false;
+        for down in [true, false] {
+            for k in 0..layers.len() {
+                let r = if down { k } else { layers.len() - 1 - k };
+                let old = layers[r].clone();
+                let len = old.len();
+                // The last pass only puts the groups in their order.
+                let mode = (sweep < SIDE_SWEEPS).then_some(down);
+                sides.sort(&mut layers[r], 0..len, top, mode, &mut seq, pos);
+                if layers[r] != old {
+                    moved = true;
+                    place(&layers[r], pos);
+                }
+            }
+            if sweep == SIDE_SWEEPS {
+                break;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    if sides.order_blocks(&mut seq, pos) {
+        for layer in layers.iter_mut() {
+            let len = layer.len();
+            sides.sort(layer, 0..len, top, None, &mut seq, pos);
+            place(layer, pos);
+        }
+    }
+    sides.settle(layers, &seq, pos);
+}
+
+/// A union-find of (group, unit) pairs: the units of one set take one
+/// side of the group. Each set counts the votes for each side: of the
+/// groups and walls that fix it, and of the places that its units have.
+#[derive(Default)]
+struct Joined {
+    index: std::collections::HashMap<(usize, usize), usize>,
+    parent: Vec<usize>,
+    /// [fixed left, fixed right, now left, now right]
+    votes: Vec<[usize; 4]>,
+}
+
+impl Joined {
+    fn entry(&mut self, key: (usize, usize), right_now: bool) -> usize {
+        let next = self.parent.len();
+        let k = *self.index.entry(key).or_insert(next);
+        if k == next {
+            self.parent.push(k);
+            let mut v = [0; 4];
+            v[2 + usize::from(right_now)] = 1;
+            self.votes.push(v);
+        }
+        k
+    }
+
+    fn find(&mut self, mut k: usize) -> usize {
+        while self.parent[k] != k {
+            self.parent[k] = self.parent[self.parent[k]];
+            k = self.parent[k];
+        }
+        k
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let (a, b) = (self.find(a), self.find(b));
+        if a != b {
+            self.parent[b] = a;
+            let v = self.votes[b];
+            (0..4).for_each(|i| self.votes[a][i] += v[i]);
+        }
+    }
+
+    fn vote(&mut self, k: usize, right: bool) {
+        let root = self.find(k);
+        self.votes[root][usize::from(right)] += 1;
+    }
+
+    /// True if the set of `key` takes the right side
+    fn right(&mut self, key: (usize, usize)) -> Option<bool> {
+        let k = *self.index.get(&key)?;
+        let root = self.find(k);
+        let v = self.votes[root];
+        Some(if v[0] != v[1] {
+            v[1] > v[0]
+        } else {
+            v[3] > v[2]
+        })
     }
 }
 
-/// `keep_sides` for the items of one container: `range` of `layer`
-fn sort_sides(
-    layer: &mut [usize],
-    range: std::ops::Range<usize>,
-    l: &Layered,
-    pos: &[usize],
-    above: &[bool],
-) {
-    // The items: (first, end) of each unit or block, and the group of a block
-    let mut items: Vec<(usize, usize, Option<usize>)> = Vec::new();
-    let mut i = range.start;
-    while i < range.end {
-        let u = layer[i];
-        match (u >= l.walls).then(|| l.wall[u - l.walls]) {
-            Some((g, false)) => {
-                let end = (i + 1..range.end)
-                    .find(|&j| layer[j] >= l.walls && l.wall[layer[j] - l.walls] == (g, true))
-                    .expect("a block ends with its right wall")
-                    + 1;
-                items.push((i, end, Some(g)));
-                i = end;
+/// The groups of a layered graph, for `keep_sides`
+struct Sides<'a> {
+    l: &'a Layered,
+    /// The first and the last rank of each group
+    span: Vec<(usize, usize)>,
+    /// The index in `l.wall` of the left wall of each group in its first rank
+    base: Vec<usize>,
+    /// The child groups of each container
+    children: Vec<Vec<usize>>,
+}
+
+impl<'a> Sides<'a> {
+    fn new(l: &'a Layered) -> Self {
+        let nest = &l.nest;
+        let groups = nest.parent.len();
+        let span: Vec<(usize, usize)> = (0..groups)
+            .map(|g| (l.rank[nest.top(g)], l.rank[nest.bottom(g)]))
+            .collect();
+        let mut base = Vec::with_capacity(groups);
+        let mut at = 0;
+        for &(t, b) in &span {
+            base.push(at);
+            at += 2 * (b - t + 1);
+        }
+        let mut children = vec![Vec::new(); groups + 1];
+        for g in 0..groups {
+            children[nest.parent[g].unwrap_or(groups)].push(g);
+        }
+        Self {
+            l,
+            span,
+            base,
+            children,
+        }
+    }
+
+    /// The left wall of group `g` in rank `r`, if the group has walls there
+    fn wall(&self, g: usize, r: usize) -> Option<usize> {
+        let (t, b) = self.span[g];
+        (t..=b)
+            .contains(&r)
+            .then(|| self.l.walls + self.base[g] + 2 * (r - t))
+    }
+
+    /// The child of container `c` that holds unit `u` (`Err(u)` if `c`
+    /// holds the unit itself), or `None` if `c` does not hold it, or if
+    /// `u` is a border of `c`
+    fn item(&self, u: usize, c: usize) -> Option<Result<usize, usize>> {
+        let nest = &self.l.nest;
+        let home = self.l.home[u];
+        if home == c {
+            let plain = u < self.l.walls && nest.border(u).is_none();
+            return plain.then_some(Err(u));
+        }
+        let mut chain = nest.up(home).take(nest.parent.len() + 1);
+        let mut below = chain.next()?;
+        for d in chain {
+            if d == c {
+                return Some(Ok(below));
             }
-            _ => {
-                items.push((i, i + 1, None));
-                i += 1;
+            below = d;
+        }
+        // The top level holds each unit.
+        (c == nest.parent.len()).then_some(Ok(below))
+    }
+
+    /// The containers of unit `x` from its own, and the item of `x` in
+    /// each: `Err(x)` the unit itself, `Ok(g)` the block of group `g`. A
+    /// border of a group is in the block of the group.
+    fn levels(&self, x: usize) -> Vec<(usize, Result<usize, usize>)> {
+        let nest = &self.l.nest;
+        let groups = nest.parent.len();
+        let (mut c, mut item) = match nest.border(x) {
+            Some((g, _)) => (nest.parent[g].unwrap_or(groups), Ok(g)),
+            None => (self.l.home[x], Err(x)),
+        };
+        let mut out = vec![(c, item)];
+        while c < groups {
+            item = Ok(c);
+            c = nest.parent[c].unwrap_or(groups);
+            out.push((c, item));
+        }
+        out
+    }
+
+    /// The segments between two blocks of one container (`Ok(b)`), or
+    /// from a block to a wall of its container that the line leaves
+    /// through (`Err(true)` for the right wall), in a gap where the
+    /// groups `kept` have walls on both sides: (container, block, other
+    /// end, rank of the gap)
+    fn block_ends(&self, pos: &[usize]) -> Vec<(usize, usize, Result<usize, bool>, usize)> {
+        let l = self.l;
+        let mut out = Vec::new();
+        for s in 0..l.walls {
+            for &u in &l.up[s] {
+                let r = l.rank[u];
+                let (lu, ls) = (self.levels(u), self.levels(s));
+                let Some(&(c0, iu)) = lu.iter().find(|a| ls.iter().any(|b| b.0 == a.0)) else {
+                    continue;
+                };
+                let is = ls
+                    .iter()
+                    .find(|b| b.0 == c0)
+                    .map(|b| b.1)
+                    .expect("a common container");
+                if let (Ok(a), Ok(b)) = (iu, is) {
+                    if a != b {
+                        out.push((c0, a, Ok(b), r));
+                    }
+                }
+                for (levels, other) in [(&lu, s), (&ls, u)] {
+                    for &(c, item) in levels.iter().take_while(|a| a.0 != c0) {
+                        let Ok(b) = item else { continue };
+                        if self.kept(c, r) {
+                            if let Some(right) =
+                                self.wall(c, l.rank[other]).map(|w| pos[other] > pos[w])
+                            {
+                                out.push((c, b, Err(right), r));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// True if group `g` has walls in rank `r` and in rank `r + 1`
+    fn kept(&self, g: usize, r: usize) -> bool {
+        self.span[g].0 <= r && self.span[g].1 > r
+    }
+
+    /// Move the groups in `seq` so that fewer groups stand between the
+    /// two ends of a segment (see `block_ends`). True if `seq` changed.
+    fn order_blocks(&self, seq: &mut Vec<usize>, pos: &[usize]) -> bool {
+        let ends = self.block_ends(pos);
+        if ends.is_empty() {
+            return false;
+        }
+        // The kept groups between the two ends of each segment: (segment, group)
+        let between = |seq: &[usize]| -> Vec<(usize, usize)> {
+            let mut at = vec![0; seq.len()];
+            seq.iter().enumerate().for_each(|(i, &g)| at[g] = i);
+            let mut out = Vec::new();
+            for (k, &(c, a, b, r)) in ends.iter().enumerate() {
+                for &g in self.children[c]
+                    .iter()
+                    .filter(|&&g| g != a && self.kept(g, r))
+                {
+                    let inside = match b {
+                        Ok(b) => b != g && (at[a] < at[g]) == (at[g] < at[b]),
+                        Err(right) => (at[a] < at[g]) == right,
+                    };
+                    if inside {
+                        out.push((k, g));
+                    }
+                }
+            }
+            out
+        };
+        let mut bad = between(seq);
+        let mut changed = false;
+        // Each move lowers the count, so the loop stops.
+        while let Some(&(k, g)) = bad.first() {
+            let (_, a, b, _) = ends[k];
+            let mut best: Option<(usize, Vec<usize>)> = None;
+            // Move `g` before or after each end of the segment
+            let others: Vec<usize> = match b {
+                Ok(b) => vec![a, b],
+                Err(_) => vec![a],
+            };
+            for &x in &others {
+                for after in [false, true] {
+                    let mut next: Vec<usize> = seq.iter().copied().filter(|&h| h != g).collect();
+                    let i =
+                        next.iter().position(|&h| h == x).expect("a group") + usize::from(after);
+                    next.insert(i, g);
+                    let count = between(&next).len();
+                    if count < best.as_ref().map_or(bad.len(), |b| b.0) {
+                        best = Some((count, next));
+                    }
+                }
+            }
+            let Some((_, next)) = best else { break };
+            *seq = next;
+            bad = between(seq);
+            changed = true;
+        }
+        changed
+    }
+
+    /// After the sweeps: the units that segments join, in a gap inside
+    /// the frame of a group, take one side of the group together. A group
+    /// of the same container, or a wall that the line leaves through,
+    /// gives a vote for a side; else the places of the units vote.
+    fn settle(&self, layers: &mut [Vec<usize>], seq: &[usize], pos: &mut [usize]) {
+        let l = self.l;
+        let mut at = vec![0; seq.len()];
+        seq.iter().enumerate().for_each(|(i, &g)| at[g] = i);
+        let right_of = |x: usize, g: usize| self.wall(g, l.rank[x]).map(|w| pos[x] > pos[w]);
+        let kept = |g: usize, r: usize| self.kept(g, r);
+        let mut joined = Joined::default();
+        for s in 0..l.walls {
+            for &u in &l.up[s] {
+                let r = l.rank[u];
+                let (lu, ls) = (self.levels(u), self.levels(s));
+                let Some(&(c0, iu)) = lu.iter().find(|a| ls.iter().any(|b| b.0 == a.0)) else {
+                    continue;
+                };
+                let is = ls
+                    .iter()
+                    .find(|b| b.0 == c0)
+                    .map(|b| b.1)
+                    .expect("a common container");
+                for &g in self.children[c0].iter().filter(|&&g| kept(g, r)) {
+                    if iu == Ok(g) || is == Ok(g) {
+                        continue;
+                    }
+                    let key = |x: usize, joined: &mut Joined| {
+                        let now = right_of(x, g).unwrap_or(false);
+                        joined.entry((g, x), now)
+                    };
+                    match (iu, is) {
+                        (Err(a), Err(b)) => {
+                            let (a, b) = (key(a, &mut joined), key(b, &mut joined));
+                            joined.union(a, b);
+                        }
+                        (Err(x), Ok(h)) | (Ok(h), Err(x)) => {
+                            let k = key(x, &mut joined);
+                            joined.vote(k, at[h] > at[g]);
+                        }
+                        _ => {}
+                    }
+                }
+                // Below the common container, the line leaves each kept
+                // group through the wall toward its other end.
+                for (levels, other) in [(&lu, s), (&ls, u)] {
+                    for &(c, item) in levels.iter().take_while(|a| a.0 != c0) {
+                        let Err(x) = item else { continue };
+                        if !kept(c, r) {
+                            continue;
+                        }
+                        let Some(toward) = right_of(other, c) else {
+                            continue;
+                        };
+                        for &g in self.children[c].iter().filter(|&&g| kept(g, r)) {
+                            let now = right_of(x, g).unwrap_or(false);
+                            let k = joined.entry((g, x), now);
+                            joined.vote(k, toward);
+                        }
+                    }
+                }
+            }
+        }
+        if joined.parent.is_empty() {
+            return;
+        }
+        for layer in layers.iter_mut() {
+            let len = layer.len();
+            self.place_units(layer, 0..len, &mut joined);
+            place(layer, pos);
+        }
+    }
+
+    /// Put each unit of the container in `range` of `layer` on the side of
+    /// each group that `joined` gives, then the units inside each group
+    fn place_units(&self, layer: &mut [usize], range: std::ops::Range<usize>, joined: &mut Joined) {
+        let l = self.l;
+        let mut items = self.items(layer, range.clone());
+        let blocks: Vec<usize> = items.iter().filter_map(|i| i.2).collect();
+        if !blocks.is_empty() {
+            let mut before = 0;
+            let mut keys = Vec::with_capacity(items.len());
+            for &(a, _, group) in &items {
+                if group.is_some() {
+                    before += 1;
+                    keys.push(2 * before - 1);
+                    continue;
+                }
+                let (mut lo, mut hi) = (0, blocks.len());
+                for (i, &g) in blocks.iter().enumerate() {
+                    match joined.right((g, layer[a])) {
+                        Some(true) => lo = lo.max(i + 1),
+                        Some(false) => hi = hi.min(i),
+                        None => {}
+                    }
+                }
+                let slot = if lo <= hi {
+                    before.clamp(lo, hi)
+                } else {
+                    before
+                };
+                keys.push(2 * slot);
+            }
+            Self::reorder(layer, range.clone(), &items, &keys);
+            items = self.items(layer, range);
+        }
+        for &(a, b, group) in &items {
+            if group.is_some() {
+                let first = a + 1 + usize::from(l.nest.border(layer[a + 1]).is_some());
+                self.place_units(layer, first..b - 1, joined);
             }
         }
     }
-    // The blocks of the groups that are also in the rank above: their left
-    // wall above
-    let left_above = |start: usize| {
-        let wall = layer[start];
-        // The same wall one rank above is the unit before it in `wall`
-        let k = wall - l.walls;
-        (k >= 2 && l.wall[k - 2] == l.wall[k] && above[wall - 2]).then(|| pos[wall - 2])
-    };
-    let blocks: Vec<(usize, usize)> = items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| item.2.is_some())
-        .filter_map(|(k, item)| left_above(item.0).map(|p| (k, p)))
-        .collect();
-    if !blocks.is_empty() {
-        // The key of each item: 2 * b + 1 for the b-th block; for a dummy
-        // under a unit on the left of b blocks (and on the right of the
-        // others), 2 * b; for another item, its place among the blocks.
-        // A unit with one unit above it (all its edges up from one unit)
-        let single = |u: usize| !l.up[u].is_empty() && l.up[u].iter().all(|&w| w == l.up[u][0]);
-        let mut keys = Vec::with_capacity(items.len());
-        let mut before = 0;
-        for (k, item) in items.iter().enumerate() {
-            let u = layer[item.0];
-            let key = if blocks.iter().any(|b| b.0 == k) {
-                before += 1;
-                2 * before - 1
-            } else if u < l.walls && l.nest.border(u).is_none() && single(u) {
-                let w = l.up[u][0];
-                2 * blocks.iter().filter(|b| pos[w] > b.1).count()
+
+    /// The slots that unit `u` of container `c` in rank `r` may take for
+    /// its neighbour `w` in rank `near`: (least, greatest), where slot `s`
+    /// is after `s` blocks of the container in the rank of the unit.
+    /// `blocks` are the groups of the container in that rank, in order.
+    fn slots(
+        &self,
+        c: usize,
+        near: usize,
+        w: usize,
+        blocks: &[usize],
+        pos: &[usize],
+    ) -> Option<(usize, usize)> {
+        let groups = self.l.nest.parent.len();
+        let at = |g: usize, r: usize| self.wall(g, r).map(|wall| pos[wall]);
+        let Some(item) = self.item(w, c) else {
+            // A border of the container gives no side. Else the line
+            // leaves the container through its wall: the end of the
+            // container nearest the neighbour.
+            if c == groups || self.l.home[w] == c {
+                return None;
+            }
+            let left = at(c, near)?;
+            return Some(if pos[w] < left {
+                (0, 0)
             } else {
-                2 * before
-            };
-            keys.push(key);
+                (blocks.len(), blocks.len())
+            });
+        };
+        // The groups of the container with walls in both ranks
+        let kept: Vec<usize> = blocks
+            .iter()
+            .enumerate()
+            .filter(|&(_, &g)| self.wall(g, near).is_some())
+            .map(|(i, _)| i)
+            .collect();
+        let place = match item {
+            Err(w) => pos[w],
+            Ok(g) => at(g, near).unwrap_or(pos[w]),
+        };
+        // The kept groups before the neighbour, and true if the neighbour
+        // is in a kept group (then either side of it is good)
+        let before = kept
+            .iter()
+            .filter(|&&i| at(blocks[i], near).is_some_and(|p| p < place))
+            .count();
+        let inside = matches!(item, Ok(g) if kept.iter().any(|&i| blocks[i] == g));
+        let lo = before.checked_sub(1).map_or(0, |q| kept[q] + 1);
+        let last = before + usize::from(inside);
+        let hi = kept.get(last).copied().unwrap_or(blocks.len());
+        Some((lo, hi))
+    }
+
+    /// The items of container `c` in `range` of `layer`: (first, end) of
+    /// each unit or block, and the group of a block
+    fn items(&self, layer: &[usize], range: std::ops::Range<usize>) -> Vec<Part> {
+        let l = self.l;
+        let mut items = Vec::new();
+        let mut i = range.start;
+        while i < range.end {
+            let u = layer[i];
+            match (u >= l.walls).then(|| l.wall[u - l.walls]) {
+                Some((g, false)) => {
+                    let end = (i + 1..range.end)
+                        .find(|&j| layer[j] >= l.walls && l.wall[layer[j] - l.walls] == (g, true))
+                        .expect("a block ends with its right wall")
+                        + 1;
+                    items.push((i, end, Some(g)));
+                    i = end;
+                }
+                _ => {
+                    items.push((i, i + 1, None));
+                    i += 1;
+                }
+            }
         }
+        items
+    }
+
+    /// Put the items of `range` in the order of their keys (a stable sort)
+    fn reorder(layer: &mut [usize], range: std::ops::Range<usize>, items: &[Part], keys: &[usize]) {
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_key(|&k| keys[k]);
         let old: Vec<usize> = layer[range.clone()].to_vec();
@@ -315,20 +746,165 @@ fn sort_sides(
             let (a, b, _) = items[k];
             let part = &old[a - range.start..b - range.start];
             layer[at..at + part.len()].copy_from_slice(part);
-            items[k].0 = at;
-            items[k].1 = at + part.len();
             at += part.len();
         }
     }
-    // The contents of each block
-    for &(a, b, group) in &items {
-        if group.is_some() {
-            // The left wall, a top or bottom unit, the items, the right wall
-            let first = a + 1 + usize::from(l.nest.border(layer[a + 1]).is_some());
-            sort_sides(layer, first..b - 1, l, pos, above);
+
+    /// The slot that the most neighbours of `units` in the first rank of
+    /// `near` allow, then the most in the other; of equal slots, the one
+    /// nearest `now`
+    fn best(
+        &self,
+        c: usize,
+        units: &[usize],
+        near: &[(bool, usize)],
+        blocks: &[usize],
+        now: usize,
+        pos: &[usize],
+    ) -> usize {
+        let l = self.l;
+        let mut votes = vec![0usize; blocks.len() + 1];
+        for (k, &(up, rank)) in near.iter().enumerate() {
+            // The first rank outweighs each count of the other.
+            let weight = if k == 0 { l.rank.len() + 1 } else { 1 };
+            for &u in units.iter().filter(|&&u| u < l.walls) {
+                let list = if up { &l.up[u] } else { &l.down[u] };
+                for &w in list {
+                    if let Some((a, b)) = self.slots(c, rank, w, blocks, pos) {
+                        votes[a..=b].iter_mut().for_each(|v| *v += weight);
+                    }
+                }
+            }
+        }
+        (0..votes.len())
+            .max_by_key(|&s| (votes[s], std::cmp::Reverse(s.abs_diff(now))))
+            .unwrap_or(now)
+    }
+
+    /// Move the items of container `c` in `range` of `layer` to their
+    /// sides, then sort the inside of each group of the container.
+    /// `down`: the sweep goes down (the neighbours above come first), or
+    /// up; `None`: only put the groups in the order `seq`.
+    fn sort(
+        &self,
+        layer: &mut [usize],
+        range: std::ops::Range<usize>,
+        c: usize,
+        down: Option<bool>,
+        seq: &mut Vec<usize>,
+        pos: &[usize],
+    ) {
+        let l = self.l;
+        let mut items = self.items(layer, range.clone());
+        let blocks = |items: &[Part]| -> Vec<usize> { items.iter().filter_map(|i| i.2).collect() };
+        if items.iter().any(|i| i.2.is_some()) {
+            let r = l.rank[layer[range.start]];
+            // The groups in the order `seq`, in the places of the groups
+            let at = |seq: &[usize], g: usize| seq.iter().position(|&h| h == g);
+            let mut sorted = blocks(&items);
+            sorted.sort_by_key(|&g| at(seq, g));
+            let slot_keys = |items: &[Part], sorted: &[usize]| {
+                let mut before = 0;
+                items
+                    .iter()
+                    .map(|i| match i.2 {
+                        Some(g) => {
+                            before += 1;
+                            2 * sorted.iter().position(|&h| h == g).unwrap_or(0) + 1
+                        }
+                        None => 2 * before,
+                    })
+                    .collect::<Vec<usize>>()
+            };
+            Self::reorder(layer, range.clone(), &items, &slot_keys(&items, &sorted));
+            items = self.items(layer, range.clone());
+            let near = |down: bool| {
+                let (above, below) = ((true, r.wrapping_sub(1)), (false, r + 1));
+                if down {
+                    [above, below]
+                } else {
+                    [below, above]
+                }
+            };
+            if let Some(down) = down {
+                // A group that starts in this rank (ends, up the ranks)
+                // goes to the side that its lines from the rank before give.
+                let new: Vec<usize> = blocks(&items)
+                    .into_iter()
+                    .filter(|&g| {
+                        if down {
+                            self.span[g].0 == r
+                        } else {
+                            self.span[g].1 == r
+                        }
+                    })
+                    .collect();
+                for g in new {
+                    let k = items.iter().position(|i| i.2 == Some(g)).expect("a block");
+                    let (a, b, _) = items[k];
+                    let others: Vec<usize> =
+                        blocks(&items).into_iter().filter(|&h| h != g).collect();
+                    let units = layer[a..b].to_vec();
+                    let now = items[..k].iter().filter(|i| i.2.is_some()).count();
+                    let to = self.best(c, &units, &near(down)[..1], &others, now, pos);
+                    if to == now {
+                        continue;
+                    }
+                    // The new place: next to the group it passes last
+                    let place = if to > now {
+                        others.get(to).map_or(items.len(), |&h| {
+                            items.iter().position(|i| i.2 == Some(h)).expect("a block")
+                        })
+                    } else {
+                        to.checked_sub(1).map_or(0, |t| {
+                            1 + items
+                                .iter()
+                                .position(|i| i.2 == Some(others[t]))
+                                .expect("a block")
+                        })
+                    };
+                    let mut keys: Vec<usize> = (0..items.len()).map(|i| 2 * i + 1).collect();
+                    keys[k] = 2 * place;
+                    Self::reorder(layer, range.clone(), &items, &keys);
+                    items = self.items(layer, range.clone());
+                    // The order of the groups in each rank
+                    seq.retain(|&h| h != g);
+                    let at_seq = match others.get(to) {
+                        Some(&next) => at(seq, next).unwrap_or(seq.len()),
+                        None => at(seq, others[to - 1]).map_or(seq.len(), |p| p + 1),
+                    };
+                    seq.insert(at_seq, g);
+                }
+                // Each unit goes to the side that its neighbours give.
+                let all = blocks(&items);
+                let mut before = 0;
+                let keys: Vec<usize> = items
+                    .iter()
+                    .map(|&(a, _, group)| {
+                        if group.is_some() {
+                            before += 1;
+                            return 2 * before - 1;
+                        }
+                        2 * self.best(c, &[layer[a]], &near(down), &all, before, pos)
+                    })
+                    .collect();
+                Self::reorder(layer, range.clone(), &items, &keys);
+                items = self.items(layer, range);
+            }
+        }
+        // The inside of each block: the left wall, a top or bottom unit,
+        // the items, the right wall
+        for &(a, b, group) in &items {
+            if let Some(g) = group {
+                let first = a + 1 + usize::from(l.nest.border(layer[a + 1]).is_some());
+                self.sort(layer, first..b - 1, g, down, seq, pos);
+            }
         }
     }
 }
+
+/// One item of a container in a layer: (first, end, the group of a block)
+type Part = (usize, usize, Option<usize>);
 
 fn place(layer: &[usize], pos: &mut [usize]) {
     for (p, &v) in layer.iter().enumerate() {
