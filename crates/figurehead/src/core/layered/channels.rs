@@ -98,7 +98,9 @@ pub(crate) fn channels(ported: Ported) -> Channeled {
     // The walls of the groups: a dogleg does not go down a wall.
     let mut walls: Vec<Vec<usize>> = vec![Vec::new(); l.ranks];
     for u in l.walls..l.rank.len() {
-        walls[l.rank[u]].push(ported.positioned.x[u]);
+        let x = ported.positioned.x[u];
+        // The loops of a group go down after its right wall.
+        walls[l.rank[u]].extend(x..=x + 1 + l.looped[u]);
     }
     for (r, gap) in gaps.iter_mut().enumerate() {
         let pins: Vec<(usize, usize)> = keys[first[r]..first[r + 1]]

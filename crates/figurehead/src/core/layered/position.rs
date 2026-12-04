@@ -119,12 +119,15 @@ pub(crate) fn position(ordered: Ordered) -> Positioned {
 
 /// The free cells between unit `a` and the next unit `b` of its layer.
 /// The self loops of `a` go around its side after it: one column for
-/// each loop, and one more.
+/// each loop, and one more, and the label of a loop after them.
 fn gap(l: &Layered, a: usize, b: usize) -> usize {
     let base = base_gap(l, a, b);
     match l.looped[a] {
         0 => base,
-        loops => base.max(1) + loops + 1,
+        loops => match l.loop_label[a] {
+            0 => base.max(1) + loops + 1,
+            label => base.max(1) + loops + 1 + label + 1,
+        },
     }
 }
 

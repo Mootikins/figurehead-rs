@@ -45,10 +45,12 @@ use crate::core::graph::{
 use frame::Frame;
 
 /// True if the layered layout can lay out `graph`: no `Row` group, no
-/// self loop of a group or with a label, no edge between a group and a
-/// part of it, and no label on an invisible edge. A note stands beside a node, across the ranks, and
-/// has one edge: to its target. A side of a node has one note at most, and
-/// no note stands after a node with a self loop.
+/// start or end label on a self loop,
+/// a middle label only on the one loop of a node, no edge between a group
+/// and a part of it, and no label on an invisible edge. A note stands
+/// beside a node, with one edge to its target and no label. A side across
+/// the ranks has one note at most, and no note stands after a node with
+/// a self loop.
 // shortcut: phase P4 adds the Row groups.
 pub(crate) fn supports(graph: &Graph) -> bool {
     let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
@@ -74,11 +76,9 @@ pub(crate) fn supports(graph: &Graph) -> bool {
                 .edges
                 .iter()
                 .any(|f| f.from == target && f.to == target);
-            let across = frame.across_y;
             target == e.to
                 && !(looped && side == frame.across_side(true))
                 && matches!(target, End::Node(_))
-                && across == matches!(side, Side::Top | Side::Bottom)
                 && e.labels.places().iter().all(Option::is_none)
                 && graph
                     .edges
@@ -91,21 +91,32 @@ pub(crate) fn supports(graph: &Graph) -> bool {
     };
     graph.groups.iter().all(|g| g.flow != GroupFlow::Row)
         && graph.edges.iter().all(|e| {
+            // A self loop of a node, or of a group with its own direction
+            // (a box in its parent part). Its label is a middle label, on
+            // the only loop of its end.
             let looped = e.from == e.to;
-            (!looped || matches!(e.from, End::Node(v) if graph.note(v).is_none()))
-                && (!looped || e.labels.places().iter().all(Option::is_none))
+            let loops = graph.edges.iter().filter(|f| f.from == e.from && f.to == f.from).count();
+            let end = match e.from {
+                End::Node(v) => graph.note(v).is_none(),
+                End::Group(_) => true,
+            };
+            (!looped || end)
+                && (!looped || (e.labels.start.is_none() && e.labels.end.is_none()))
+                && (!looped || e.labels.middle.is_none() || loops == 1)
                 && !holds(e.from, e.to)
                 && !holds(e.to, e.from)
                 && (e.visible || e.labels.places().iter().all(Option::is_none))
                 && good_note(e)
         })
         // A note without its edge has no place, and two notes on one side
-        // of a target would cross.
+        // of a target across the ranks would cross.
         && (0..graph.nodes.len()).all(|v| match graph.note(NodeId(v)) {
             None => true,
             Some(place) => {
+                let across = (place.1 == Side::Top || place.1 == Side::Bottom)
+                    == Frame::of(direction(NodeId(v))).across_y;
                 graph.edges.iter().any(|e| e.from == End::Node(NodeId(v)))
-                    && (0..v).all(|w| graph.note(NodeId(w)) != Some(place))
+                    && (!across || (0..v).all(|w| graph.note(NodeId(w)) != Some(place)))
             }
         })
 }
@@ -300,9 +311,9 @@ mod tests {
             prop::collection::vec(group, 0..4),
             prop::collection::vec(0usize..6, 20),
             prop::collection::vec(0u8..8, 50),
-            (0usize..3, 0usize..20, any::<bool>()),
+            (0usize..3, 0usize..20, any::<bool>(), any::<bool>()),
         )
-            .prop_map(|(sizes, edges, d, groups, homes, group_ends, (notes, target, after))| {
+            .prop_map(|(sizes, edges, d, groups, homes, group_ends, (notes, target, after, along))| {
                 let (edges, labels): (Vec<_>, Vec<_>) = edges.into_iter().unzip();
                 let n = sizes.len();
                 let pairs: Vec<_> = edges.iter().map(|e| (e.0 % n, e.1 % n)).collect();
@@ -354,20 +365,23 @@ mod tests {
                     node.group = (h < count).then_some(GroupId(h));
                 }
                 for (k, (e, &end)) in g.edges.iter_mut().zip(&group_ends).enumerate() {
-                    if count > 0 && end < 2 {
+                    // 0: from a group, 1: to a group, 2: a loop of a group
+                    if count > 0 && end < 3 {
                         let at = End::Group(GroupId(k % count));
-                        if end == 0 {
-                            e.from = at
-                        } else {
-                            e.to = at
+                        if end != 1 {
+                            e.from = at;
+                        }
+                        if end != 0 {
+                            e.to = at;
                         }
                     }
                 }
-                // A self loop of a node has no label; a node with a self
-                // loop has ports on each side, as in the plugins.
-                g.edges.retain(|e| e.from != e.to || matches!(e.from, End::Node(_)));
+                // A node with a self loop has ports on each side, as in the
+                // plugins.
                 for e in g.edges.iter_mut().filter(|e| e.from == e.to) {
-                    e.labels = EdgeLabels::default();
+                    // A loop keeps its middle label only.
+                    e.labels.start = None;
+                    e.labels.end = None;
                     if let End::Node(v) = e.from {
                         g.nodes[v.0].ports = Sides::off_corners(g.nodes[v.0].size);
                     }
@@ -396,7 +410,12 @@ mod tests {
                         to: End::Node(NodeId(t)),
                         ..base.clone()
                     });
-                    let side = Frame::of(g.direction).across_side(after);
+                    let frame = Frame::of(g.direction);
+                    let side = match (along, after) {
+                        (false, _) => frame.across_side(after),
+                        (true, true) => frame.lower,
+                        (true, false) => frame.upper,
+                    };
                     g.nodes[v].beside = Some((End::Node(NodeId(t)), side));
                     g.nodes[v].ports = Sides::inside_corners(g.nodes[v].size);
                     g.nodes[t].ports = Sides::off_corners(g.nodes[t].size);

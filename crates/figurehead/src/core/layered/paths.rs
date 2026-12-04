@@ -94,11 +94,22 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     // The self loops of a node go down below it, one row for each loop,
     // and one more. After the last rank, these rows end the layout.
     let mut tail = 0;
-    for v in 0..l.nodes {
+    // A loop label of a node stands after the loop, from the row where it
+    // comes back.
+    let mut label_rows = vec![0; l.nodes];
+    for &(v, _, (_, h)) in l.loops.iter().filter(|l| l.0 < nest.nodes) {
+        label_rows[v] = label_rows[v].max(h);
+    }
+    for (v, &labels) in label_rows.iter().enumerate() {
         if l.looped[v] > 0 {
             let r = l.rank[v];
-            let lower_free = height[r] - along(v) - inset(v);
-            let rows = (1 + l.looped[v]).saturating_sub(lower_free);
+            // A loop of a group goes across below the rank of its bottom
+            // border: other parts of that rank can stand under the border.
+            let lower_free = match nest.border(v) {
+                Some(_) => 0,
+                None => height[r] - along(v) - inset(v),
+            };
+            let rows = (1 + l.looped[v]).max(labels).saturating_sub(lower_free);
             above[r] = above[r].max(rows);
             if r + 1 == l.ranks {
                 tail = tail.max(rows);
@@ -129,6 +140,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     }
     let rows = row + tail;
     let node_top = |v: usize| top[l.rank[v]] + inset(v);
+    let top_row = |r: usize| top[r];
     // A frame rectangle in the drawing: `size` is the size in the drawing
     let rect = |(left, row): (usize, usize), size: Size| {
         let (wa, ha) = frame.size(size);
@@ -306,23 +318,17 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     // The self loops of each node, the innermost first: down from the last
     // port of the lower side, across after the box, and back in at the
     // lowest free port of its side after it
-    let mut nth = vec![0; l.nodes];
-    for &(v, edge) in l.loops.iter().filter(|e| graph.edges[e.1 .0].visible) {
-        let i = nth[v];
-        nth[v] += 1;
+    // The right column, the bottom row, the port and the row back in of
+    // loop `i` of node `v`. The row back in: the ports of the side after
+    // the box, from the lower side up.
+    let node_loop = |v: usize, i: usize| {
         let (wa, ha) = frame.size(graph.nodes[v].size);
         let (left, top) = (x[v] - wa / 2, node_top(v));
         let (right, bottom) = (left + wa - 1, top + ha - 1);
         let lower = graph.nodes[v].ports.get(frame.lower);
-        let Some(port) = (lower.end.checked_sub(1 + i))
+        let port = (lower.end.checked_sub(1 + i))
             .filter(|&p| p >= lower.start)
-            .map(|p| left + p)
-        else {
-            unplaced.push(edge);
-            continue;
-        };
-        // The frame rows of the ports of the side after the box, from the
-        // lower side up
+            .map(|p| left + p)?;
         let side = frame.across_side(true);
         let r = nodes[v];
         let span = *graph.nodes[v].ports.get(side);
@@ -336,12 +342,44 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             })
             .collect();
         backs.sort_unstable_by(|a, b| b.cmp(a));
-        let Some(&back) = backs.get(i) else {
+        let back = *backs.get(i)?;
+        Some((right, bottom, port, back))
+    };
+    let mut nth = vec![0; l.nodes];
+    for &(v, edge, _) in l.loops.iter().filter(|e| graph.edges[e.1 .0].visible) {
+        let i = nth[v];
+        nth[v] += 1;
+        // The right column, the bottom row, the port and the row back in
+        let side = frame.across_side(true);
+        let place = match nest.border(v) {
+            // A group: the frame, with ports off its corners
+            Some((g, _)) => {
+                let right = walls[g].1;
+                let (top, bottom) = (node_top(nest.top(g)), node_top(v) + along(v) - 1);
+                // The last cells of the bottom unit: no line crosses the
+                // border there.
+                let port = (x[v] + l.width[v] - l.width[v] / 2).checked_sub(1 + i);
+                // The line comes back in a row of the last rank inside the
+                // frame: a row of a gap can hold a track.
+                let last = l.rank[v]
+                    .checked_sub(1)
+                    .filter(|&r| r > l.rank[nest.top(g)]);
+                let back = last
+                    .filter(|&r| height[r] > i)
+                    .map(|r| top_row(r) + height[r] - 1 - i)
+                    .filter(|&r| r > top);
+                // The line leaves the border straight: one row down first.
+                let below = (top_row(l.rank[v]) + height[l.rank[v]]).max(bottom + 2);
+                port.zip(back).map(|(p, b)| (right, bottom, p, b, below))
+            }
+            None => node_loop(v, i).map(|(r, b, p, back)| (r, b, p, back, b + 2)),
+        };
+        let Some((right, bottom, port, back, first)) = place else {
             unplaced.push(edge);
             continue;
         };
         let column = right + 2 + i;
-        let below = bottom + 2 + i;
+        let below = first + i;
         let mut cells = vec![(port, bottom + 1)];
         go(&mut cells, (port, below));
         go(&mut cells, (column, below));
@@ -349,9 +387,32 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         go(&mut cells, (right + 1, back));
         columns = columns.max(column + 1);
         let cells: Vec<(usize, usize)> = cells.into_iter().map(|c| frame.cell(c, rows)).collect();
+        // The label stands after the loop, from the row where it comes
+        // back; for a group, in the rows of that rank, with its last row
+        // at the end of the rank (the rows of a gap can hold a track).
+        let mut label = None;
+        if let Some(size) = graph.edges[edge.0].labels.middle {
+            let h = frame.size(size).1;
+            let row = match nest.border(v) {
+                Some(_) => {
+                    let r = l.rank[v] - 1;
+                    (height[r] >= h).then(|| top_row(r) + height[r] - h)
+                }
+                None => Some(back),
+            };
+            let Some(row) = row else {
+                unplaced.push(edge);
+                continue;
+            };
+            columns = columns.max(column + 2 + frame.size(size).0);
+            label = Some(rect((column + 2, row), size));
+        }
         edges[edge.0] = Some(Route {
             cells: Path::from_cells(&cells),
-            labels: EdgeLabels::default(),
+            labels: EdgeLabels {
+                middle: label,
+                ..EdgeLabels::default()
+            },
             reversed: false,
             fallback: false,
             toward: (frame.lower, side),

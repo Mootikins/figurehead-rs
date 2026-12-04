@@ -138,8 +138,9 @@ pub(crate) struct Dag {
     /// The edges to a group that cannot meet its border: they have no route.
     pub unranked: Vec<EdgeId>,
     pub notes: Vec<Note>,
-    /// The self loops, as (node, edge)
-    pub loops: Vec<(usize, EdgeId)>,
+    /// The self loops, as (node, edge, the size of its middle label
+    /// across and along the ranks, or (0, 0))
+    pub loops: Vec<(usize, EdgeId, (usize, usize))>,
 }
 
 /// Reverse the edges that close a cycle in a depth-first search.
@@ -197,8 +198,23 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         End::Group(g) => nest.bottom(g.0),
     };
 
-    // The notes and their edges (see `supports`)
-    let note = |end: End| matches!(end, End::Node(v) if graph.note(v).is_some());
+    // The notes and their edges (see `supports`). A note on a side across
+    // the ranks stands next to its target in the order; a note on a side
+    // along the ranks is a node in the rank before or after its target,
+    // with an ordinary edge.
+    let across = |side: Side| (side == Side::Top || side == Side::Bottom) == frame.across_y;
+    let note = |end: End| matches!(end, End::Node(v) if graph.note(v).is_some_and(|(_, side)| across(side)));
+    // The note edges along the ranks, and true if the note is after its target
+    let along: Vec<(EdgeId, bool)> = graph
+        .edges
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let End::Node(v) = e.from else { return None };
+            let (_, side) = graph.note(v).filter(|n| !across(n.1))?;
+            Some((EdgeId(i), side == frame.lower))
+        })
+        .collect();
     let notes: Vec<Note> = graph
         .edges
         .iter()
@@ -207,7 +223,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
             let (End::Node(v), End::Node(t)) = (e.from, e.to) else {
                 return None;
             };
-            let (_, side) = graph.note(v)?;
+            let (_, side) = graph.note(v).filter(|n| across(n.1))?;
             Some(Note {
                 node: v.0,
                 target: t.0,
@@ -229,7 +245,15 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         })
         .collect();
     let pairs: Vec<(usize, usize)> = plain.iter().map(|&(a, b, _)| (a, b)).collect();
-    let turned = turned(nodes, &pairs);
+    let mut turned = turned(nodes, &pairs);
+    // A note along the ranks stands on its side: the edge from the note
+    // goes back to a target before it. The note has no other edge, so this
+    // closes no cycle.
+    for (t, &(_, _, edge)) in turned.iter_mut().zip(&plain) {
+        if let Some(&(_, after)) = along.iter().find(|a| a.0 == edge) {
+            *t = after;
+        }
+    }
     let mut oriented: Vec<(EdgeId, bool)> =
         plain.iter().zip(turned).map(|(p, t)| (p.2, t)).collect();
 
@@ -367,9 +391,32 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
             }
         }
     }
-    width.iter_mut().skip(nodes).for_each(|w| *w = (*w).max(1));
     let mut nest = nest;
     nest.links.extend(links);
+    let loops: Vec<(usize, EdgeId, (usize, usize))> = graph
+        .edges
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| match (e.from, e.to) {
+            (End::Node(a), End::Node(b)) if a == b => {
+                let label = e.labels.middle.map_or((0, 0), |s| frame.size(s));
+                Some((a.0, EdgeId(i), label))
+            }
+            // A loop of a group goes around its frame, from its bottom unit.
+            (End::Group(g), End::Group(h)) if g == h => {
+                let label = e.labels.middle.map_or((0, 0), |s| frame.size(s));
+                Some((nest.bottom(g.0), EdgeId(i), label))
+            }
+            _ => None,
+        })
+        .collect();
+    // The loops of a group start on the last cells of its bottom unit.
+    for &(u, _, _) in &loops {
+        if u >= nodes {
+            width[u] += 1;
+        }
+    }
+    width.iter_mut().skip(nodes).for_each(|w| *w = (*w).max(1));
     Dag {
         width,
         gap: graph.spacing.node_gap,
@@ -377,15 +424,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         nest,
         unranked,
         notes,
-        loops: graph
-            .edges
-            .iter()
-            .enumerate()
-            .filter_map(|(i, e)| match (e.from, e.to) {
-                (End::Node(a), End::Node(b)) if a == b => Some((a.0, EdgeId(i))),
-                _ => None,
-            })
-            .collect(),
+        loops,
     }
 }
 

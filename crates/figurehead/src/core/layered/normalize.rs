@@ -55,10 +55,11 @@ pub(crate) struct Layered {
     pub notes: Vec<Note>,
     /// The target of each note unit
     pub beside: Vec<Option<usize>>,
-    /// The self loops, as (node, edge)
-    pub loops: Vec<(usize, EdgeId)>,
-    /// The number of self loops of each unit
+    /// The self loops (see `Dag::loops`)
+    pub loops: Vec<(usize, EdgeId, (usize, usize))>,
+    /// The number of self loops of each unit, and the widest label of them
     pub looped: Vec<usize>,
+    pub loop_label: Vec<usize>,
 }
 
 pub(crate) fn normalize(ranked: Ranked) -> Layered {
@@ -145,8 +146,18 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         }
     }
     let mut looped = vec![0; rank.len()];
-    for &(v, _) in &dag.loops {
+    let mut loop_label = vec![0; rank.len()];
+    for &(v, _, (across, _)) in &dag.loops {
         looped[v] += 1;
+        loop_label[v] = loop_label[v].max(across);
+    }
+    // The right wall of a group with a loop keeps the columns of the loop
+    // after it in each rank.
+    for (k, &(g, right)) in wall.iter().enumerate() {
+        if right {
+            looped[walls + k] = looped[nest.bottom(g)];
+            loop_label[walls + k] = loop_label[nest.bottom(g)];
+        }
     }
     let mut beside = vec![None; rank.len()];
     for n in &dag.notes {
@@ -170,6 +181,7 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         notes: dag.notes,
         loops: dag.loops,
         looped,
+        loop_label,
         chains,
         labels,
     }
