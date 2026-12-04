@@ -15,7 +15,8 @@
 //!
 //! The numbers are the stages of the plan. The ports come after the
 //! columns here: a port goes to the side of its far end, so it needs the
-//! columns. Labels and groups come in later phases.
+//! columns. The labels, the groups and the notes go through the same
+//! stages.
 
 mod acyclic;
 mod channels;
@@ -46,12 +47,14 @@ use crate::core::Direction;
 use frame::Frame;
 
 /// True if the layered layout can lay out `graph`. These cases fall back
-/// (`unsupported` names each): a start or end label on a loop of a group
-/// or on an edge between a group and a part of it, an end label on two
-/// loops of a node, a label
-/// on an invisible edge, a note beside a group or with more lines, and
-/// two notes on one side of a node with a self loop.
-// shortcut: phase P5 adds each case (plan 6b).
+/// to the current core (`unsupported` names each): more than `MAX_DEPTH`
+/// nested groups; a start or end label at a cut edge, on a loop of a
+/// group, on two loops of a node, on a node with many loops, or on an
+/// edge between a group and a part of it; a label on an invisible edge;
+/// a loop of a note; a note with more edges or without its edge; two
+/// notes on one side of a looped node. `try_layout` also falls back for
+/// a box that `widen` cannot grow enough.
+#[cfg(test)]
 pub(crate) fn supports(graph: &Graph) -> bool {
     unsupported(graph).is_ok()
 }
@@ -211,6 +214,7 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
 /// Lay out a graph that the layered layout `supports`. Each broken rule
 /// of the result is in its violations. A group with its own direction
 /// gets its own layout first (`own_layout`), as in the current core.
+#[cfg(test)]
 pub(crate) fn layout(graph: &Graph) -> Layout {
     layout_grown(graph, None)
 }

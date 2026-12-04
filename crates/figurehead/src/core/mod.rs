@@ -12,9 +12,6 @@ mod diagnostics;
 // shortcut: no plugin uses the graph core before item B7 of the plan; remove the allow then.
 #[allow(dead_code, unused_imports)]
 pub(crate) mod graph;
-// shortcut: only a test switch of the flowchart uses the layered core before phase P5 of the
-// redesign; remove the allow then.
-#[allow(dead_code)]
 pub(crate) mod layered;
 mod layout;
 pub mod logging;
