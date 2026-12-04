@@ -310,10 +310,12 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
                 t.h > 1 && !nest.title_on_wall && top != nest.title_at_bottom
             };
             let (a, b, reversed) = match (e.from, e.to) {
-                (End::Group(g), inner) if titled(g, true) => {
+                // `g` must hold the other end: with two groups, either
+                // one can be the outer one.
+                (End::Group(g), inner) if graph.inside(inner, g) && titled(g, true) => {
                     (unit(inner, false), nest.bottom(g.0), true)
                 }
-                (inner, End::Group(g)) if titled(g, false) => {
+                (inner, End::Group(g)) if graph.inside(inner, g) && titled(g, false) => {
                     (nest.top(g.0), unit(inner, true), true)
                 }
                 _ => {
@@ -537,6 +539,7 @@ fn reaches(next: &[Vec<usize>], from: usize, to: usize, seen: &mut [usize], mark
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::graph::{Group, GroupFlow};
     use crate::core::layered::testing::graph;
 
     #[test]
@@ -555,6 +558,42 @@ mod tests {
         let dag = acyclic(&graph(2, &[(0, 0), (0, 1)]));
         assert_eq!(dag.edges.len(), 1);
         assert_eq!(dag.edges[0].edge, EdgeId(1));
+    }
+
+    /// True if the edges and the nesting links of `dag` have no cycle
+    fn acyclic_units(dag: &Dag) -> bool {
+        let edges = dag.edges.iter().map(|e| (e.from, e.to));
+        super::super::rank::has_no_cycle(
+            dag.width.len(),
+            edges.chain(dag.nest.links.iter().copied()),
+        )
+    }
+
+    // Input from a fuzz run: `C1 --> C0` made a cycle with the nesting
+    // links, and the frame of C0 got a height below zero.
+    #[test]
+    fn an_edge_from_a_titled_group_to_its_parent_closes_no_cycle() {
+        let mut g = graph(2, &[(1, 0)]);
+        let title = Size::new(2, 3);
+        g.groups = vec![
+            Group {
+                parent: None,
+                title,
+                flow: GroupFlow::Shared,
+            },
+            Group {
+                parent: Some(GroupId(0)),
+                title,
+                flow: GroupFlow::Shared,
+            },
+        ];
+        g.nodes[0].group = Some(GroupId(1));
+        let mut up = g.edges[0].clone();
+        (up.from, up.to) = (End::Group(GroupId(1)), End::Group(GroupId(0)));
+        g.edges.push(up.clone());
+        (up.from, up.to) = (End::Group(GroupId(0)), End::Group(GroupId(1)));
+        g.edges.push(up);
+        assert!(acyclic_units(&acyclic(&g)));
     }
 
     #[test]

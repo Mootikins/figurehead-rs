@@ -81,6 +81,18 @@ const CONTINUATION: u32 = AsciiCanvas::WIDE_CONTINUATION as u32;
 /// The first number that is not a character
 const FIRST_MARKED: u32 = char::MAX as u32 + 1;
 
+/// The most cells of a canvas: 4 GiB of cells. A larger size comes from a
+/// coordinate below zero that wrapped, and its allocation can use all the
+/// memory of the machine.
+const MAX_CELLS: usize = 1 << 30;
+
+fn check_size(width: usize, height: usize) {
+    assert!(
+        width.checked_mul(height).is_some_and(|n| n <= MAX_CELLS),
+        "a canvas of {width} x {height} cells is too large: a layout error"
+    );
+}
+
 impl AsciiCanvas {
     /// Sentinel stored in the cell after a double-width character.
     /// Never emitted by `to_string`; never equal to ' ' so occupancy
@@ -97,6 +109,7 @@ impl AsciiCanvas {
 
     /// Create a new canvas with the specified dimensions
     pub fn new(width: usize, height: usize) -> Self {
+        check_size(width, height);
         let stride = Self::stride_for(width);
         Self {
             width,
@@ -129,6 +142,7 @@ impl AsciiCanvas {
 
     #[cold]
     fn grow(&mut self, min_width: usize, min_height: usize) {
+        check_size(min_width, min_height);
         if min_width > self.stride {
             let stride = Self::stride_for(min_width.max(self.stride.saturating_mul(2)));
             let mut cells = vec![SPACE; stride.saturating_mul(self.height)];
@@ -402,6 +416,13 @@ mod tests {
         assert!(canvas.width >= 11);
         assert!(canvas.height >= 11);
         assert_eq!(canvas.get_char(10, 10), 'X');
+    }
+
+    #[test]
+    #[should_panic(expected = "too large")]
+    fn a_wrapped_coordinate_does_not_allocate() {
+        let mut canvas = AsciiCanvas::new(4, 4);
+        canvas.set_char(1, usize::MAX - 2, 'x');
     }
 
     #[test]

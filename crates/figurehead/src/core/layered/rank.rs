@@ -60,6 +60,12 @@ pub(crate) fn rank(dag: Dag) -> Ranked {
         }
         same
     });
+    // A cycle gives ranks that break the edges, and the frames and the
+    // rows that come from them get sizes below zero.
+    assert!(
+        has_no_cycle(n, arcs.iter().map(|a| (a.tail, a.head))),
+        "the rank stage got a graph with a cycle"
+    );
     let mut simplex = Simplex::new(n, arcs);
     simplex.solve();
     simplex.pull_up();
@@ -69,6 +75,28 @@ pub(crate) fn rank(dag: Dag) -> Ranked {
         rank[note.node] = rank[note.target];
     }
     Ranked { dag, rank }
+}
+
+/// True if the arcs on `n` units have no cycle (Kahn's method)
+pub(super) fn has_no_cycle(n: usize, arcs: impl Iterator<Item = (usize, usize)>) -> bool {
+    let mut next = vec![Vec::new(); n];
+    let mut into = vec![0usize; n];
+    for (a, b) in arcs {
+        next[a].push(b);
+        into[b] += 1;
+    }
+    let mut ready: Vec<usize> = (0..n).filter(|&u| into[u] == 0).collect();
+    let mut done = 0;
+    while let Some(u) = ready.pop() {
+        done += 1;
+        for &w in &next[u] {
+            into[w] -= 1;
+            if into[w] == 0 {
+                ready.push(w);
+            }
+        }
+    }
+    done == n
 }
 
 struct Simplex {
