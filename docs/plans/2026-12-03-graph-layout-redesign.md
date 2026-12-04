@@ -167,7 +167,7 @@ correctness review looks only for these defects:
 | P3 | Labels: middle labels as dummies, and start and end labels in the port spacing. | No label is a footnote on the corpus and on cmp.py. |
 | P4 | Groups: Shared walls, Own, Row, notes, edges to a group, self loops. | The flowchart, state and class samples pass the check rules. |
 | P5 | Move the plugins: flowchart, then class, ER, requirement, state. C4 keeps `layout_placed`. | All tests pass. The snapshots are read and accepted. |
-| P7 | Target width (see below). | `--width N` and `--width auto` work on the corpus. A drawing that cannot fit gives one warning with the width it needs. |
+| P7 | Target width, and the P5 layout regressions (see below). | `--width N` and `--width auto` work on the corpus. A drawing that cannot fit gives one warning with the width it needs. The 3 tests that P5 ignored pass. |
 | P6 | Delete the old stages. Update `AGENTS.md`, the plan and the CHANGELOG. | No plugin uses the old code. The memory target is met. |
 
 ## 6b. Cases that use the current core after P4
@@ -201,6 +201,17 @@ The output is for terminals. Thus the terminal width is a layout input.
   3. Limit the width of each rank (Coffman-Graham). A wide rank becomes more ranks. The drawing becomes taller.
 - If the drawing does not fit after step 3, the layout draws it at its smallest width. It gives one warning that names the width that the drawing needs. It never cuts a line or a text.
 - Later, not now: a quick estimate before the layout that tells whether a width can work.
+
+Changed on 2026-12-04: the owner moved the P5 layout regressions to P7. P7 also fixes these:
+
+- A middle label takes its own rows in the rank gap (labeled_edges, sample_04: 20 rows taller).
+- A group keeps empty rows at its top and bottom, and empty columns (subgraph_lr: 13 columns).
+- A labelled ER or class line bends twice, because the centred ports are not in one column.
+- A group title starts one column nearer to the corner ("╔ G" in place of "╔═ G").
+
+The 3 tests below are ignored since P5. P7 is done only when they pass again:
+`nested_subgraphs_exact_output`, `a_group_keeps_no_unused_pad` and
+`the_trim_takes_back_an_unused_rank_gap`.
 
 The stages of P1 to P4 must not prevent this. The rank stage must accept a width limit, and the label size must be an input to the layout.
 
