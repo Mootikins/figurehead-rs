@@ -10,7 +10,7 @@
 
 use crate::core::Rect;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 
 /// Cost added for every 90 degree turn in a route
 pub const TURN_COST: u32 = 5;
@@ -391,66 +391,6 @@ thread_local! {
     static SCRATCH: std::cell::RefCell<Scratch> = std::cell::RefCell::new(Scratch::default());
 }
 
-/// Candidate attach cells around a box's perimeter.
-///
-/// Returns endpoints one cell outside each side, skipping corners, with
-/// cost increasing with the distance from each side's midpoint. When
-/// `outward` is true directions point away from the box (route starts);
-/// otherwise they point into the box (route goals / arrowheads).
-pub fn perimeter(x: usize, y: usize, w: usize, h: usize, outward: bool) -> Vec<Endpoint> {
-    let mut out = Vec::new();
-    if w < 3 || h == 0 {
-        return out;
-    }
-    let xs = x + 1..x + w - 1;
-    let mid_x = x + w / 2;
-    // Top side
-    if let Some(ty) = y.checked_sub(1) {
-        for cx in xs.clone() {
-            out.push(Endpoint {
-                x: cx,
-                y: ty,
-                dir: if outward { Dir::Up } else { Dir::Down },
-                cost: cx.abs_diff(mid_x) as u32,
-            });
-        }
-    }
-    // Bottom side
-    for cx in xs {
-        out.push(Endpoint {
-            x: cx,
-            y: y + h,
-            dir: if outward { Dir::Down } else { Dir::Up },
-            cost: cx.abs_diff(mid_x) as u32,
-        });
-    }
-    if h >= 3 {
-        let ys = y + 1..y + h - 1;
-        let mid_y = y + h / 2;
-        // Left side
-        if let Some(lx) = x.checked_sub(1) {
-            for cy in ys.clone() {
-                out.push(Endpoint {
-                    x: lx,
-                    y: cy,
-                    dir: if outward { Dir::Left } else { Dir::Right },
-                    cost: cy.abs_diff(mid_y) as u32,
-                });
-            }
-        }
-        // Right side
-        for cy in ys {
-            out.push(Endpoint {
-                x: x + w,
-                y: cy,
-                dir: if outward { Dir::Right } else { Dir::Left },
-                cost: cy.abs_diff(mid_y) as u32,
-            });
-        }
-    }
-    out
-}
-
 /// The cells of a set of rectangles. A route search checks many cells, and a
 /// scan of all the rectangles for each cell makes large diagrams slow.
 pub struct RectMask {
@@ -484,19 +424,6 @@ impl RectMask {
     /// True if a rectangle contains the cell
     pub fn contains(&self, x: usize, y: usize) -> bool {
         x < self.width && self.cells.get(y * self.width + x) == Some(&true)
-    }
-}
-
-/// Direction of travel between two adjacent cells
-pub fn dir_between(from: (usize, usize), to: (usize, usize)) -> Dir {
-    if to.0 > from.0 {
-        Dir::Right
-    } else if to.0 < from.0 {
-        Dir::Left
-    } else if to.1 > from.1 {
-        Dir::Down
-    } else {
-        Dir::Up
     }
 }
 
@@ -886,18 +813,6 @@ mod tests {
             cost: 0,
         }];
         assert!(route(20, 10, &starts, &goals, &passable).is_none());
-    }
-
-    #[test]
-    fn perimeter_prefers_midpoints() {
-        let pts = perimeter(0, 0, 10, 3, true);
-        let mid = pts
-            .iter()
-            .find(|p| p.x == 5 && p.y == 3 && p.dir == Dir::Down)
-            .unwrap();
-        assert_eq!(mid.cost, 0);
-        // No top-side endpoints when the box touches the grid edge
-        assert!(pts.iter().all(|p| p.dir != Dir::Up));
     }
 
     #[test]

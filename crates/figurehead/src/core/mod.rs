@@ -9,8 +9,6 @@ pub mod chumsky_utils;
 mod database;
 mod detector;
 mod diagnostics;
-// shortcut: no plugin uses the graph core before item B7 of the plan; remove the allow then.
-#[allow(dead_code, unused_imports)]
 pub(crate) mod graph;
 pub(crate) mod layered;
 mod layout;

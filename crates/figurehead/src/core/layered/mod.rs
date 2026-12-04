@@ -364,7 +364,7 @@ thread_local! {
 }
 
 /// Grow each box whose rank side has fewer port cells than its edges
-/// need (see `ports::need`), as `graph::layout_widened` does. `ports`
+/// need (see `ports::need`). `ports`
 /// gives the ports of node `v` with a new size. The ranks and the dummies
 /// do not depend on the sizes, so one pass is enough.
 ///
@@ -568,8 +568,7 @@ mod tests {
     use super::testing::{graph, sized};
     use super::*;
     use crate::core::graph::{
-        check, order_crossings, EdgeLabels, Group, GroupFlow, Item, MarkKind, Rule, StyleClass,
-        Violation,
+        check, EdgeLabels, Group, GroupFlow, Item, MarkKind, Rule, StyleClass, Violation,
     };
     use crate::core::Direction;
     use proptest::prelude::*;
@@ -1577,14 +1576,13 @@ mod tests {
             .filter(|p| p.extension().is_some_and(|x| x == "mmd"))
             .collect();
         files.sort();
-        println!("| file | nodes | edges | units | crossings | old crossings | broken rules | size | simplex ms | order ms | P1 ms | P2 ms | check ms |");
-        println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+        println!("| file | nodes | edges | units | crossings | broken rules | size | simplex ms | order ms | P1 ms | P2 ms | check ms |");
+        println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
         for f in files {
             let mut graph = corpus_graph(&std::fs::read_to_string(&f).unwrap());
             for node in &mut graph.nodes {
                 node.ports = Sides::rank_sides(node.size, graph.direction);
             }
-            let old = order_crossings(&graph);
             let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
             let start = Instant::now();
             let dag = acyclic(&graph);
@@ -1612,13 +1610,12 @@ mod tests {
             let check_ms = ms(t);
             let p2 = t6 + t8 + t10;
             println!(
-                "| {} | {} | {} | {} | {} | {} | {} | {}x{} | {:.1} | {:.1} | {:.1} | {:.1} | {:.0} |",
+                "| {} | {} | {} | {} | {} | {} | {}x{} | {:.1} | {:.1} | {:.1} | {:.1} | {:.0} |",
                 f.file_stem().unwrap().to_string_lossy(),
                 graph.nodes.len(),
                 graph.edges.len(),
                 units,
                 crossings,
-                old,
                 broken.len() + out.violations.len(),
                 out.size.w,
                 out.size.h,

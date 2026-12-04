@@ -10,7 +10,7 @@
 use std::ops::Range;
 
 use super::{
-    mark_at, straight_at, touches, Axis, CellMark, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox,
+    straight_at, touches, Axis, CellMark, Edge, EdgeId, EdgeLabels, End, Graph, GroupBox,
     GroupFlow, GroupId, Item, Layout, NodeId, Rect, Route, Side, Sides, Size, Span, Violation,
     NEAR_END,
 };

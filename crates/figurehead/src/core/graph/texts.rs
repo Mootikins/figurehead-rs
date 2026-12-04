@@ -118,7 +118,7 @@ fn reported(v: &Violation) -> bool {
     v.rule != Rule::Label && v.rule != Rule::LeavesGroup
 }
 
-/// The number of failures that `problems` reports for `layout`
+/// The number of failures that `problems` reports for a layout
 pub(super) fn problem_count(layout: &Layout) -> usize {
     layout.fallbacks.len() + layout.violations.iter().filter(|v| reported(v)).count()
 }

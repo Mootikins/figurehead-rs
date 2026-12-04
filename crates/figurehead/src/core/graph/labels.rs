@@ -11,13 +11,8 @@
 //!   possible, and at most `NEAR_END` cells from it. If no side has room,
 //!   it stands on its route.
 //!
-//! A label without room goes to the retry of `layout`, which grows the gap
-//! of the label.
-//!
 //! After all labels with room, a label without room gets a fallback row of
 //! its own, beside its line (see `place_labels`). It stays a failure.
-
-use std::collections::HashMap;
 
 use super::{
     straight_at, Axis, Boxes, Edge, EdgeLabels, FastMap, Occupied, Rect, Route, Size, NEAR_END,
@@ -47,12 +42,7 @@ pub(crate) struct Unplaced {
     pub note: Option<usize>,
 }
 
-impl Unplaced {
-    /// True for the same label of the same edge
-    pub fn same(&self, other: &Unplaced) -> bool {
-        (self.edge, self.place) == (other.edge, other.place)
-    }
-}
+impl Unplaced {}
 
 /// Find a rectangle for each requested label of each routed edge.
 ///
@@ -125,7 +115,7 @@ pub(crate) fn place_labels(
     // fallback label near it (`near_in_row`). It can cover other routes,
     // but not a box or a label. The rows go from the start of the route,
     // so their order follows the order of the edges. A label without such
-    // a row gets a footnote marker, and the retry grows its gap.
+    // a row gets a footnote marker.
     // The fallback rectangles so far. A row is taken only near them.
     let mut rows: Vec<Rect> = Vec::new();
     let mut notes = notes_before;
