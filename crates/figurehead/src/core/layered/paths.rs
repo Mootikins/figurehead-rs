@@ -654,12 +654,19 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         let place = match nest.border(v) {
             // A group: the frame, with ports off its corners
             Some((g, _)) => {
-                // The column after the right wall
-                let right = walls[g].1 + 1;
+                // The column after the right wall, or before the left wall
+                // if a note stands after the group (`loop_before`)
+                let right = match l.loop_before[v] {
+                    true => walls[g].0 - 1,
+                    false => walls[g].1 + 1,
+                };
                 let (top, bottom) = (node_top(nest.top(g)), node_top(v) + along(v) - 1);
-                // The last cells of the bottom unit: no line crosses the
-                // border there.
-                let port = (x[v] + l.width[v] - l.width[v] / 2).checked_sub(1 + i);
+                // The last cells of the bottom unit (or its first cells): no
+                // line crosses the border there.
+                let port = match l.loop_before[v] {
+                    true => Some(x[v] - l.width[v] / 2 + i),
+                    false => (x[v] + l.width[v] - l.width[v] / 2).checked_sub(1 + i),
+                };
                 // The line comes back in a row of the last rank inside the
                 // frame: a row of a gap can hold a track.
                 let last = l.rank[v]
@@ -685,7 +692,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         };
         // `right`: the column beside the frame or the box on the side of
         // the loops.
-        let before = nest.border(v).is_none() && l.loop_before[v];
+        let before = l.loop_before[v];
         let column = if before { right - 1 - i } else { right + 1 + i };
         let below = first + i;
         let mut cells = vec![(port, bottom + 1)];
@@ -761,8 +768,12 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
                 continue;
             };
             // After the outermost loop
-            let x = right + count[v] + 2;
-            columns = columns.max(x + frame.size(size).0);
+            let w = frame.size(size).0;
+            let x = match before {
+                true => right - count[v] - 1 - w,
+                false => right + count[v] + 2,
+            };
+            columns = columns.max(x + w);
             label = Some(rect((x, row), size));
         }
         edges[edge.0] = Some(Route {

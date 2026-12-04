@@ -207,16 +207,25 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
             }
         }
     }
+    let mut loop_before = vec![false; rank.len()];
+    // The loops of a group with a note after it go around its side before
+    // it.
+    for n in dag.notes.iter().filter(|n| n.after) {
+        if let Some(g) = n.group {
+            loop_before[nest.bottom(g)] = true;
+        }
+    }
     // The right wall of a group with a loop keeps the columns of the loop
-    // after it in each rank.
+    // after it in each rank, or the left wall before it.
     for (k, &(g, right)) in wall.iter().enumerate() {
-        if right {
-            looped[walls + k] = looped[nest.bottom(g)];
-            loop_label[walls + k] = loop_label[nest.bottom(g)];
+        let b = nest.bottom(g);
+        if right != loop_before[b] {
+            looped[walls + k] = looped[b];
+            loop_label[walls + k] = loop_label[b];
+            loop_before[walls + k] = loop_before[b];
         }
     }
     let mut beside = vec![None; rank.len()];
-    let mut loop_before = vec![false; rank.len()];
     let mut reach = vec![[0, 0]; rank.len()];
     let mut seen = vec![[false, false]; rank.len()];
     let mut far = Vec::with_capacity(dag.notes.len());

@@ -93,16 +93,16 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
                 .filter_map(|w| graph.note(NodeId(w)))
                 .any(|(t, s)| t == target && s != side);
             // A note beside a group stands in the last rank inside it: the
-            // group has a member. The loops of the group go around its
-            // side after it, and a second note there has no place.
+            // group has a member. A second note on that side has no
+            // place. The loops of the group go around its side without the
+            // note.
             let beside_group = |g: GroupId| {
                 let member = (0..graph.nodes.len()).any(|v| graph.inside(End::Node(NodeId(v)), g))
                     || graph.groups.iter().any(|h| h.parent == Some(g));
-                let after = side == Frame::of(graph.direction).across_side(true);
                 let notes = (0..graph.nodes.len())
                     .filter(|&w| graph.note(NodeId(w)) == Some((target, side)))
                     .count();
-                member && !(looped && after) && notes == 1
+                member && notes == 1
             };
             // The loops of a node between two notes go under it.
             target == e.to
@@ -747,32 +747,51 @@ mod tests {
     // direction (a box in its parent part).
     #[test]
     fn a_note_beside_a_group_meets_its_wall() {
-        for own in [false, true] {
-            for after in [false, true] {
-                let mut g = grouped(3, &[(0, 1)], &[(None, 4)], &[Some(0), Some(0), None]);
+        // rv-p5/gen/2952: the loops of a group with a note after it go
+        // around its side before it.
+        let cases = [
+            (false, false, 0),
+            (false, true, 0),
+            (true, false, 0),
+            (true, true, 0),
+            (false, true, 2),
+            (false, false, 1),
+        ];
+        for (own, after, loops) in cases {
+            let mut g = grouped(3, &[(0, 1)], &[(None, 4)], &[Some(0), Some(0), None]);
+            g.edges.push(Edge {
+                from: End::Node(NodeId(2)),
+                to: End::Group(GroupId(0)),
+                ..g.edges[0].clone()
+            });
+            for k in 0..loops {
                 g.edges.push(Edge {
-                    from: End::Node(NodeId(2)),
+                    from: End::Group(GroupId(0)),
                     to: End::Group(GroupId(0)),
+                    labels: EdgeLabels {
+                        middle: (k == 0).then(|| Size::new(4, 1)),
+                        ..EdgeLabels::default()
+                    },
                     ..g.edges[0].clone()
                 });
-                let side = Frame::of(g.direction).across_side(after);
-                g.nodes[2].beside = Some((End::Group(GroupId(0)), side));
-                g.nodes[2].ports = Sides::inside_corners(g.nodes[2].size);
-                if own {
-                    g.groups[0].flow = GroupFlow::Own(Direction::LeftRight);
-                }
-                assert!(supports(&g));
-                let out = layout(&g);
-                let case = format!("own: {own}, after: {after}");
-                assert_eq!(out.violations, Vec::new(), "{case}");
-                assert_eq!(check(&g, &out), Vec::new(), "{case}");
-                // The note stands beside the frame.
-                let (frame, note) = (out.groups[0].rect, out.nodes[2]);
-                assert!(
-                    note.y >= frame.y && note.bottom() <= frame.bottom(),
-                    "{case}"
-                );
             }
+            let side = Frame::of(g.direction).across_side(after);
+            g.nodes[2].beside = Some((End::Group(GroupId(0)), side));
+            g.nodes[2].ports = Sides::inside_corners(g.nodes[2].size);
+            if own {
+                g.groups[0].flow = GroupFlow::Own(Direction::LeftRight);
+            }
+            assert!(supports(&g), "own: {own}, after: {after}, loops: {loops}");
+            let out = layout(&g);
+            let case = format!("own: {own}, after: {after}, loops: {loops}");
+            assert_eq!(out.violations, Vec::new(), "{case}");
+            assert_eq!(check(&g, &out), Vec::new(), "{case}");
+            // The note stands beside the frame.
+            let (frame, note) = (out.groups[0].rect, out.nodes[2]);
+            assert!(
+                note.y >= frame.y && note.bottom() <= frame.bottom(),
+                "{case}"
+            );
         }
     }
 
