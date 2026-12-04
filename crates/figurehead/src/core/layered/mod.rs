@@ -304,7 +304,8 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .sum();
         // The self loops take the last cells of the lower side, with their
         // start labels and a free cell before each. A loop under the node
-        // takes a second port, with its end label (see `goes_under`).
+        // takes a second port, with its middle and end labels (see
+        // `goes_under`).
         let looped = || graph.edges.iter().filter(|e| e.from == end && e.to == end);
         let ends = looped().filter(|e| e.labels.end.is_some()).count();
         let under = acyclic::goes_under(ends, looped().count());
@@ -312,7 +313,10 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .map(|e| {
                 let across = |l: Option<Size>| l.map_or(0, |l| frame.size(l).0);
                 let second = match e.labels.end {
-                    Some(l) if under => across(Some(l)) + 2,
+                    Some(l) if under => {
+                        let middle = e.labels.middle.map(|m| frame.size(m).0);
+                        acyclic::between(across(Some(l)), middle) + 2
+                    }
                     _ => 0,
                 };
                 1 + e.labels.start.map_or(0, |l| across(Some(l)) + 1) + second

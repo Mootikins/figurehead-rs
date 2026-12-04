@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use super::acyclic::{under, DagEdge, Loop, Nest, Note};
+use super::acyclic::{between, under, DagEdge, Loop, Nest, Note};
 use super::rank::Ranked;
 use crate::core::graph::EdgeId;
 
@@ -193,13 +193,18 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     for ((v, _, labels), under) in dag.loops.iter().zip(under) {
         let across = |l: Option<(usize, usize)>| l.map_or(0, |l| l.0);
         looped[*v] += 1;
-        loop_label[*v] = loop_label[*v].max(across(labels.middle));
         loop_start[*v] += labels.start.map_or(0, |l| l.0 + 1);
         match under {
-            // The second port, its label and a free cell on each side of
-            // the label
-            true => loop_start[*v] += across(labels.end) + 2,
-            false => loop_label[*v] = loop_label[*v].max(across(labels.end)),
+            // A free cell, the labels between the ports, the second port
+            true => {
+                let middle = labels.middle.map(|l| l.0);
+                loop_start[*v] += between(across(labels.end), middle) + 2;
+            }
+            false => {
+                loop_label[*v] = loop_label[*v]
+                    .max(across(labels.middle))
+                    .max(across(labels.end));
+            }
         }
     }
     // The right wall of a group with a loop keeps the columns of the loop

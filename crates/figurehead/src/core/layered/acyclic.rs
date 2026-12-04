@@ -176,6 +176,12 @@ pub(crate) fn goes_under(ends: usize, loops: usize) -> bool {
     ends > 1 || loops > NEAR_END
 }
 
+/// The cells between the two ports of a loop under its node: its middle
+/// label and a free cell, then its end label next to the second port
+pub(crate) fn between(end: usize, middle: Option<usize>) -> usize {
+    end + middle.map_or(0, |m| m + 1)
+}
+
 /// For each loop of `loops`: true if it goes under its node (see
 /// `goes_under`). `nodes`: the number of graph nodes.
 pub(crate) fn under(loops: &[Loop], nodes: usize) -> Vec<bool> {
