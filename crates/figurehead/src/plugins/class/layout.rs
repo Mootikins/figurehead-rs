@@ -419,16 +419,17 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
     );
 
     // Each label is padded with one space at each side.
-    let placed = graph::label_texts(&out, &texts, 1);
     let node_name = |v: usize| match classes.get(v) {
         Some(c) => c.name.clone(),
         None => "a note".to_string(),
     };
-    let problems = graph::problems(&out, &placed, |item| match item {
+    let item_name = |item| match item {
         Item::Edge(e) => names[e.0].clone(),
         Item::Node(n) => node_name(n.0),
         Item::Group(g) => format!("namespace {}", database.namespaces()[g.0].name),
-    });
+    };
+    let placed = graph::label_texts(&out, &texts, 1, item_name);
+    let problems = graph::problems(&out, &placed, item_name);
     let positioned = boxes
         .into_iter()
         .zip(classes)

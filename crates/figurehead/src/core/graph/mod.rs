@@ -636,6 +636,7 @@ impl Best {
                     edge: EdgeId(u.edge),
                     place: u.place,
                     note: u.note,
+                    failure: true,
                 })
                 .collect(),
         }
@@ -794,8 +795,12 @@ pub(crate) struct Fallback {
     pub edge: EdgeId,
     pub place: Place,
     /// `Some(n)`: the rectangle holds the marker `[n]`, and the plugin
-    /// writes the label as `[n] text` in a list below the drawing.
+    /// writes the label as `[n] text` in a list below the drawing. Without
+    /// a rectangle, the footnote names the edge: `[n] A to B: text`.
     pub note: Option<usize>,
+    /// False for a label that is valid input but has no place in the
+    /// drawing, as the label of an invisible edge: it gives no warning.
+    pub failure: bool,
 }
 
 /// How near to its end a start or end label stands: it covers or touches

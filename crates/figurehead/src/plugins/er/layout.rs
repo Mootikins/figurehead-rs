@@ -204,12 +204,13 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
 
     let rel_text = |e: usize| format!("{} to {}", rels[e].0.from, rels[e].0.to);
     // ER pads each label with one space at each side.
-    let placed = graph::label_texts(&out, &texts, 1);
-    let problems = graph::problems(&out, &placed, |item| match item {
+    let item_name = |item| match item {
         Item::Edge(e) => rel_text(e.0),
         Item::Node(n) => db.entities()[n.0].name.clone(),
         Item::Group(g) => format!("group {}", g.0),
-    });
+    };
+    let placed = graph::label_texts(&out, &texts, 1, item_name);
+    let problems = graph::problems(&out, &placed, item_name);
     let entities = boxes
         .into_iter()
         .zip(&out.nodes)

@@ -32,14 +32,30 @@ pub(crate) struct LabelProblem {
 /// of each edge (the layout got their sizes). `pad` is the number of cells
 /// before the text in its rectangle (a plugin can pad a label with a
 /// space). A footnote marker fills its rectangle, without padding.
-pub(crate) fn label_texts(layout: &Layout, texts: &[EdgeLabels<String>], pad: usize) -> LabelTexts {
+pub(crate) fn label_texts(
+    layout: &Layout,
+    texts: &[EdgeLabels<String>],
+    pad: usize,
+    name: impl Fn(Item) -> String,
+) -> LabelTexts {
     let text_at = |e: usize, place: Place| texts.get(e).and_then(|t| text_at_ref(t, place));
     let mut footnotes: Vec<(usize, String)> = Vec::new();
     let mut problems = Vec::new();
     for f in &layout.fallbacks {
         let text = text_at(f.edge.0, f.place).cloned().unwrap_or_default();
-        if let Some(n) = f.note {
-            footnotes.push((n, format!("[{n}] {text}")));
+        // A footnote without a marker in the drawing names its edge.
+        let marked = layout.edges[f.edge.0]
+            .as_ref()
+            .is_some_and(|r| r.labels.places()[f.place as usize].is_some());
+        match (f.note, marked) {
+            (Some(n), true) => footnotes.push((n, format!("[{n}] {text}"))),
+            (Some(n), false) => {
+                footnotes.push((n, format!("[{n}] {}: {text}", name(Item::Edge(f.edge)))));
+            }
+            (None, _) => {}
+        }
+        if !f.failure {
+            continue;
         }
         problems.push(LabelProblem {
             edge: f.edge,
@@ -120,7 +136,8 @@ fn reported(v: &Violation) -> bool {
 
 /// The number of failures that `problems` reports for a layout
 pub(super) fn problem_count(layout: &Layout) -> usize {
-    layout.fallbacks.len() + layout.violations.iter().filter(|v| reported(v)).count()
+    let labels = layout.fallbacks.iter().filter(|f| f.failure).count();
+    labels + layout.violations.iter().filter(|v| reported(v)).count()
 }
 
 /// The layout failures as `(part, reason)` pairs, with the default English
@@ -200,6 +217,7 @@ mod tests {
                 edge: EdgeId(0),
                 place: Place::Middle,
                 note: Some(1),
+                failure: true,
             }],
         };
         let texts = [EdgeLabels {
@@ -207,7 +225,7 @@ mod tests {
             middle: Some("owns".to_string()),
             end: None,
         }];
-        let placed = label_texts(&layout, &texts, 1);
+        let placed = label_texts(&layout, &texts, 1, |_| String::new());
         assert_eq!(
             placed.texts[0],
             [("1".to_string(), 2, 0), ("[1]".to_string(), 1, 1)]
@@ -254,6 +272,7 @@ mod tests {
                 edge: EdgeId(0),
                 place: Place::Middle,
                 note: Some(1),
+                failure: true,
             }],
         };
         let texts = [EdgeLabels {
@@ -261,7 +280,7 @@ mod tests {
             middle: Some("owns".to_string()),
             end: None,
         }];
-        let placed = label_texts(&layout, &texts, 1);
+        let placed = label_texts(&layout, &texts, 1, |_| String::new());
         let named = problems(&layout, &placed, |_| String::new());
         assert_eq!(super::super::counts(&layout)[0], named.len());
         // A footnote counts again: a trim must not move a label from its

@@ -187,7 +187,7 @@ docs/stateDiagram.md#11 (a choice glyph). The corpus has none.
 | A note beside a group | State notes on a composite state only. None in cmp.py. | P5. The note stands in the rank of the last member row, next to the wall, and its line ends on the wall. |
 | An edge from a group to a part of it, with a title band at that border | R5 lets a line cross the title rows only straight, and the end cell must touch the border. | P5. The edge meets the other border (the bottom border for an edge from the group), or a side wall. |
 | A start or end label on an edge to a group whose other end stands between the ranks of the group | The edge goes to a member of the group, and its route stops at the frame: the label has no place there yet. Rare: none in cmp.py. | P5. The label stands beside the last straight run before the frame. |
-| A label on an invisible edge | Such a label has no line to stand on. | Keep the current behaviour of the plugins: they give no label to an invisible edge. |
+| A label on an invisible edge | Such a label has no line to stand on. | P6. The label is a footnote that names its edge (`[1] A to B: text`). It is valid input, so it gives no warning. |
 | A box whose ports do not grow (the choice glyph of a state diagram) | `widen` cannot give it enough cells for its lines (docs/stateDiagram.md#11). | P5. The layered layout uses the sides across the ranks of such a box, as the current core does. |
 
 ## 6c. The state after P6
@@ -201,8 +201,9 @@ The memory target is met: the large corpus graphs use 6 to 7 bytes for each cell
 
 The cases of 6b are done in P5, but for these. The layered layout changes them, and keeps each text
 (`layered::supported`):
-- A start or end label at a cut, on a group loop or on an edge between a group and a part of it, and a
-  label on an invisible edge, is a footnote. The footnote has no marker in the drawing.
+- A start or end label at a cut, on a group loop or on an edge between a group and a part of it is a
+  footnote, with a warning. The label of an invisible edge is a footnote with no warning. Such a
+  footnote has no marker in the drawing, so it names its edge: `[1] A to B: text`.
 - A note without a place beside its target (a loop of a note, a note with more edges or without its
   edge, a note on a crowded group) is an ordinary box.
 - A group deeper than `MAX_DEPTH` (200) stands in the group at depth 199, with a warning.

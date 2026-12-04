@@ -242,18 +242,19 @@ impl C4Renderer {
             start: graph.edges[e].marks.start.map(|_| Mark::arrow(style)),
             end: Some(Mark::arrow(style)),
         });
-        let placed = graph::label_texts(&out, &texts, 1);
-        for (text, x, y) in placed.texts.iter().flatten() {
-            canvas.draw_text(*x, *y, text);
-        }
-        let problems = graph::problems(&out, &placed, |item| match item {
+        let item_name = |item| match item {
             Item::Edge(e) => names[e.0].clone(),
             Item::Node(n) => elements
                 .get(n.0)
                 .cloned()
                 .unwrap_or_else(|| "the title".into()),
             Item::Group(g) => boundaries[g.0].0.clone(),
-        });
+        };
+        let placed = graph::label_texts(&out, &texts, 1, item_name);
+        for (text, x, y) in placed.texts.iter().flatten() {
+            canvas.draw_text(*x, *y, text);
+        }
+        let problems = graph::problems(&out, &placed, item_name);
         diagnostics.layout(problems);
 
         let output = with_footnotes(canvas.to_string(), &placed.footnotes);

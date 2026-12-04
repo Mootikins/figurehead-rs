@@ -392,6 +392,7 @@ pub(crate) fn try_layout(
                 edge,
                 place,
                 note: Some(n + 1),
+                failure: graph.edges[edge.0].visible,
             }),
     );
     out
@@ -1538,6 +1539,20 @@ mod tests {
                 assert!(output.contains(label), "{label}\n{output}");
             }
         }
+    }
+
+    /// rv-p6/i1: the label of an invisible link is a footnote that names
+    /// the link. It is valid input: no warning.
+    #[test]
+    fn the_label_of_an_invisible_link_is_a_named_footnote() {
+        let input = "flowchart LR\n  A ~~~|hidden text| B\n  B --> C\n";
+        let mut diagnostics = crate::core::Diagnostics::default();
+        let config = crate::core::RenderConfig::default();
+        let output = crate::plugins::orchestrator::Orchestrator::all_plugins(config)
+            .process_with(input, &mut diagnostics)
+            .unwrap();
+        assert!(diagnostics.items().is_empty(), "{diagnostics:?}\n{output}");
+        assert!(output.contains("[1] A to B: hidden text"), "{output}");
     }
 
     /// The inputs of the P4 review: each edge gets a legal route, through

@@ -423,19 +423,20 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
             ..EdgeLabels::default()
         })
         .collect();
-    let placed = graph::label_texts(&out, &texts, 1);
     let name = |end: End| match end {
         End::Node(v) => names[v.0].clone(),
         End::Group(g) => titles[g.0].0.clone(),
     };
-    let mut problems = graph::problems(&out, &placed, |item| match item {
+    let item_name = |item| match item {
         Item::Edge(e) => {
             let edge = &graph.edges[e.0];
             format!("{} to {}", name(edge.from), name(edge.to))
         }
         Item::Node(v) => names[v.0].clone(),
         Item::Group(g) => titles[g.0].0.clone(),
-    });
+    };
+    let placed = graph::label_texts(&out, &texts, 1, item_name);
+    let mut problems = graph::problems(&out, &placed, item_name);
     problems.extend(lost);
     StateLayout {
         layout: Some(out),

@@ -182,12 +182,13 @@ pub(crate) fn layout(database: &RequirementDatabase) -> RequirementLayoutResult 
             ..graph::EdgeLabels::default()
         })
         .collect();
-    let placed = graph::label_texts(&out, &labels, 1);
-    let problems = graph::problems(&out, &placed, |item| match item {
+    let item_name = |item| match item {
         Item::Edge(e) => rel_text(e.0),
         Item::Node(n) => nodes[n.0].name().to_string(),
         Item::Group(g) => format!("group {}", g.0),
-    });
+    };
+    let placed = graph::label_texts(&out, &labels, 1, item_name);
+    let problems = graph::problems(&out, &placed, item_name);
     let positioned = nodes
         .iter()
         .zip(contents)

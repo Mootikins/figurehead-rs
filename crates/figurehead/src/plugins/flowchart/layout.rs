@@ -375,19 +375,20 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
                 ..graph::EdgeLabels::default()
             })
             .collect();
-        let placed = graph::label_texts(&out, &texts, 1);
         let name_of = |end: End| match end {
             End::Node(v) => nodes[v.0].id.clone(),
             End::Group(g) => subgraphs[g.0].title.clone(),
         };
-        let problems = graph::problems(&out, &placed, |item| match item {
+        let item_name = |item| match item {
             Item::Edge(e) => {
                 let edge = &graph.edges[e.0];
                 format!("{} to {}", name_of(edge.from), name_of(edge.to))
             }
             Item::Node(n) => nodes[n.0].id.clone(),
             Item::Group(g) => subgraphs[g.0].title.clone(),
-        });
+        };
+        let placed = graph::label_texts(&out, &texts, 1, item_name);
+        let problems = graph::problems(&out, &placed, item_name);
         // A label of more lines: one text for each line
         let texts = placed
             .texts
