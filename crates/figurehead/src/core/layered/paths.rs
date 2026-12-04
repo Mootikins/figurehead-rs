@@ -139,6 +139,18 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             }
         }
     }
+    // The lines of the far notes go across in the first rows of the gap
+    // after their rank, one row for each, and one more.
+    for (v, reach) in l.reach.iter().enumerate() {
+        let r = l.rank[v];
+        let rows = reach[0].max(reach[1]);
+        if rows > 0 {
+            above[r] = above[r].max(rows + 1);
+            if r + 1 == l.ranks {
+                tail = tail.max(rows + 1);
+            }
+        }
+    }
     // The first row of each rank and of the tracks of each gap
     let mut top = vec![0; l.ranks];
     let mut first_track = vec![0; l.ranks];
@@ -389,7 +401,43 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
 
     // The line of each note: across, from the note to its target
     let mut unplaced = Vec::new();
-    for note in &l.notes {
+    for (note, far) in l.notes.iter().zip(&l.far) {
+        if let Some(i) = *far {
+            // Down from the lower side of the note, across in row `i` of
+            // the gap after the rank, and up to the lower side of the target
+            let lower = |v: usize| *graph.nodes[v].ports.get(frame.lower);
+            let left = |v: usize| x[v] - l.width[v] / 2;
+            let (t, n) = (lower(note.target), lower(note.node));
+            let port = match note.after {
+                true => t.end.checked_sub(1 + i).filter(|&p| p >= t.start),
+                false => Some(t.start + i).filter(|&p| p < t.end),
+            };
+            let Some(port) = port.filter(|_| n.end > n.start) else {
+                unplaced.push(note.edge);
+                continue;
+            };
+            let (from, to) = (
+                left(note.node) + (n.start + n.end) / 2,
+                left(note.target) + port,
+            );
+            let r = l.rank[note.target];
+            let row = top_row(r) + height[r] + 1 + i;
+            let mut cells = vec![(from, node_top(note.node) + along(note.node))];
+            go(&mut cells, (from, row));
+            go(&mut cells, (to, row));
+            go(&mut cells, (to, node_top(note.target) + along(note.target)));
+            let cells: Vec<(usize, usize)> =
+                cells.into_iter().map(|c| frame.cell(c, rows)).collect();
+            edges[note.edge.0] = Some(Route {
+                cells: Path::from_cells(&cells),
+                labels: EdgeLabels::default(),
+                reversed: false,
+                fallback: false,
+                // Each box is above its end cell.
+                toward: (frame.upper, frame.upper),
+            });
+            continue;
+        }
         let side = |v: usize, after: bool| *graph.nodes[v].ports.get(frame.across_side(after));
         let (first, last) = if note.after {
             (note.target, note.node)

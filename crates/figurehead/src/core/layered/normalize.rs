@@ -57,6 +57,12 @@ pub(crate) struct Layered {
     pub notes: Vec<Note>,
     /// The target of each note unit
     pub beside: Vec<Option<usize>>,
+    /// For each note after the first one on its side of its target: its
+    /// place from the inside (0 for the second note). Its line goes from
+    /// its lower side, below the rank, to the lower side of the target.
+    pub far: Vec<Option<usize>>,
+    /// The number of such notes before and after each unit
+    pub reach: Vec<[usize; 2]>,
     /// The self loops (see `Dag::loops`)
     pub loops: Vec<(usize, EdgeId, (usize, usize))>,
     /// The number of self loops of each unit, and the widest label of them
@@ -193,9 +199,20 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     }
     let mut beside = vec![None; rank.len()];
     let mut loop_before = vec![false; rank.len()];
+    let mut reach = vec![[0, 0]; rank.len()];
+    let mut seen = vec![[false, false]; rank.len()];
+    let mut far = Vec::with_capacity(dag.notes.len());
     for n in &dag.notes {
         beside[n.node] = Some(n.target);
         loop_before[n.target] |= n.after;
+        let side = usize::from(n.after);
+        if seen[n.target][side] {
+            far.push(Some(reach[n.target][side]));
+            reach[n.target][side] += 1;
+        } else {
+            seen[n.target][side] = true;
+            far.push(None);
+        }
     }
     Layered {
         nodes,
@@ -213,6 +230,8 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         edges: dag.edges,
         unranked: dag.unranked,
         beside,
+        far,
+        reach,
         notes: dag.notes,
         loops: dag.loops,
         looped,

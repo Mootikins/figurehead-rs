@@ -65,7 +65,9 @@ pub(crate) fn order(layered: Layered) -> Ordered {
     if grouped.is_some() {
         keep_sides(&mut best, &layered, &fixed, &mut pos);
     }
-    for note in &layered.notes {
+    // The first note of a side stands next to its target, the next one
+    // after it, and so on: insert them from the last.
+    for note in layered.notes.iter().rev() {
         let layer = &mut best[layered.rank[note.target]];
         let at = layer
             .iter()

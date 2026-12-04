@@ -72,6 +72,14 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
                     ..span
                 },
             };
+            // The lines of the far notes (see `Layered::far`) take the first
+            // cells and the last cells of the lower side.
+            let [first, last] = if lower { l.reach[v] } else { [0, 0] };
+            let start = (span.start + first).min(span.end);
+            let span = Span {
+                start,
+                end: span.end.saturating_sub(last).max(start),
+            };
             let cells = span.end.saturating_sub(span.start);
             let widths: Vec<usize> = items
                 .iter()
@@ -185,7 +193,10 @@ pub(crate) fn need(l: &Layered) -> Vec<[usize; 2]> {
     at_sides(l)
         .iter()
         .enumerate()
-        .map(|(v, [below, above])| [side(below, true) + l.looped[v], side(above, false)])
+        .map(|(v, [below, above])| {
+            let far = l.reach[v][0] + l.reach[v][1];
+            [side(below, true) + l.looped[v] + far, side(above, false)]
+        })
         .collect()
 }
 

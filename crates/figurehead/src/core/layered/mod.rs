@@ -158,8 +158,14 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
         if !graph.edges.iter().any(|e| e.from == End::Node(NodeId(v))) {
             return Err("note without an edge");
         }
-        if across && (0..v).any(|w| graph.note(NodeId(w)) == Some(place)) {
-            return Err("two notes on one side");
+        // The far notes of a side go below the rank, where the self loops
+        // of the target also go.
+        let looped = graph
+            .edges
+            .iter()
+            .any(|e| e.from == place.0 && e.to == place.0);
+        if across && looped && (0..v).any(|w| graph.note(NodeId(w)) == Some(place)) {
+            return Err("two notes on one side of a looped node");
         }
     }
     Ok(())
@@ -682,6 +688,36 @@ mod tests {
             match direction {
                 Direction::TopDown => assert!(label.right() <= node.x),
                 _ => assert!(label.bottom() <= node.y),
+            }
+        }
+    }
+
+    // Two notes on one side of a node (classchart.html#12): the first
+    // stands next to the node, and the line of the second goes below the
+    // rank, as in the current core.
+    #[test]
+    fn a_second_note_on_one_side_has_a_line_below_the_rank() {
+        for direction in [Direction::TopDown, Direction::LeftRight] {
+            for after in [false, true] {
+                let sizes = [
+                    Size::new(8, 3),
+                    Size::new(8, 3),
+                    Size::new(6, 3),
+                    Size::new(6, 3),
+                ];
+                let mut g = sized(&sizes, &[(0, 1), (2, 0), (3, 0)]);
+                g.direction = direction;
+                let side = Frame::of(direction).across_side(after);
+                for v in [2, 3] {
+                    g.nodes[v].beside = Some((End::Node(NodeId(0)), side));
+                    g.nodes[v].ports = Sides::inside_corners(g.nodes[v].size);
+                }
+                g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
+                assert!(supports(&g));
+                let out = layout(&g);
+                let case = format!("{direction:?} after: {after}");
+                assert_eq!(out.violations, Vec::new(), "{case}");
+                assert_eq!(check(&g, &out), Vec::new(), "{case}");
             }
         }
     }

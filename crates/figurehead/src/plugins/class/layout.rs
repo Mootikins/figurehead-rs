@@ -354,12 +354,17 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
         nodes.push(graph::Node {
             size: note_size(&note.lines),
             group: target.and_then(|t| nodes[t].group),
-            // The connector leaves the side that faces the class.
+            // The connector leaves the side that faces the class, or the
+            // bottom side if another note stands between them.
             ports: match target {
-                Some(_) => Sides {
-                    left: Sides::inside_corners(note_size(&note.lines)).left,
-                    ..Sides::splat(graph::Span { start: 0, end: 0 })
-                },
+                Some(_) => {
+                    let all = Sides::inside_corners(note_size(&note.lines));
+                    Sides {
+                        left: all.left,
+                        bottom: all.bottom,
+                        ..Sides::splat(graph::Span { start: 0, end: 0 })
+                    }
+                }
                 None => Sides::inside_corners(note_size(&note.lines)),
             },
             beside: target.map(|t| (End::Node(NodeId(t)), Side::Right)),
