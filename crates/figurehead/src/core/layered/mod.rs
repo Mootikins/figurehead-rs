@@ -531,6 +531,29 @@ mod tests {
         }
     }
 
+    /// The inputs of the P4 review: each edge gets a legal route, through
+    /// the layered layout, with no failure.
+    #[test]
+    fn the_review_inputs_have_no_failures() {
+        use crate::core::{CharacterSet, Diagnostics, DiamondStyle, RenderConfig};
+        use crate::plugins::orchestrator::Orchestrator;
+        const INPUTS: &[&str] = &[
+        // note
+        "classDiagram\n  class Alpha {\n    +int x\n    +foo() void\n  }\n  Alpha --> Beta\n  note for Alpha \"note\"\n",
+        ];
+        TEST.with(|t| t.set(true));
+        for input in INPUTS {
+            let before = USED.with(std::cell::Cell::get);
+            let mut diagnostics = Diagnostics::default();
+            let config = RenderConfig::new(CharacterSet::default(), DiamondStyle::default());
+            Orchestrator::all_plugins(config)
+                .process_with(input, &mut diagnostics)
+                .unwrap();
+            assert!(USED.with(std::cell::Cell::get) > before, "{input}");
+            assert_eq!(diagnostics.items(), [], "{input}");
+        }
+    }
+
     /// A graph of a corpus file: each node `id["label"]` or `class id`, each
     /// edge `a --> b` or `a *-- b`. A box is its longest label line plus 4
     /// cells wide.

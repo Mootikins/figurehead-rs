@@ -269,9 +269,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         })
         .collect();
 
-    // The line of each note: across, from the note to its target, in a
-    // row where both boxes have a port. The rows of the rank where both
-    // boxes are, from the middle out
+    // The line of each note: across, from the note to its target
     let mut unplaced = Vec::new();
     for note in &l.notes {
         let side = |v: usize, after: bool| *graph.nodes[v].ports.get(frame.across_side(after));
@@ -294,21 +292,40 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
                 Side::Top | Side::Bottom => cell.0.wrapping_sub(r.x),
             }
         };
-        let fits = |row: usize| {
-            side(first, true).contains(offset(first, row, true))
-                && side(last, false).contains(offset(last, row, false))
+        // The rows of box `v` with a port on its side toward the other box
+        let ports_of = |v: usize, after: bool| -> Vec<usize> {
+            rows_of(v)
+                .filter(|&r| side(v, after).contains(offset(v, r, after)))
+                .collect()
         };
+        let (firsts, lasts) = (ports_of(first, true), ports_of(last, false));
+        // A row where both boxes have a port, from the middle of the rows
+        // that they share out; else a jog: across from the port of the
+        // first box nearest the other box, down or up in the middle column,
+        // and across to the port of the last box nearest it
         let middle = (lo + hi) / 2;
-        let row = (0..hi.saturating_sub(lo))
+        let common = (0..hi.saturating_sub(lo))
             .flat_map(|d| [middle.checked_sub(d), Some(middle + d)])
             .flatten()
-            .find(|&r| (lo..hi).contains(&r) && fits(r));
-        let Some(row) = row.filter(|_| to > from) else {
+            .find(|&r| (lo..hi).contains(&r) && firsts.contains(&r) && lasts.contains(&r));
+        let nearest =
+            |rows: &[usize], to: usize| rows.iter().copied().min_by_key(|&r| (r.abs_diff(to), r));
+        let ends = match common {
+            Some(row) => Some((row, row)),
+            None => nearest(&firsts, middle).zip(nearest(&lasts, middle)),
+        };
+        let Some((row_a, row_b)) = ends.filter(|e| to > from && (e.0 == e.1 || to - from >= 3))
+        else {
             unplaced.push(note.edge);
             continue;
         };
+        let column = (from + to) / 2;
+        let mut cells = vec![(from, row_a)];
+        go(&mut cells, (column, row_a));
+        go(&mut cells, (column, row_b));
+        go(&mut cells, (to - 1, row_b));
         let mut cells: Vec<(usize, usize)> =
-            (from..to).map(|c| frame.cell((c, row), rows)).collect();
+            cells.into_iter().map(|c| frame.cell(c, rows)).collect();
         let mut toward = (frame.across_side(false), frame.across_side(true));
         if note.after {
             cells.reverse();
