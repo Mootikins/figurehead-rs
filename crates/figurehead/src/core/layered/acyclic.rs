@@ -290,6 +290,9 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
     let mut unranked = Vec::new();
     // The edges to a group that go to a member: (edge, dag ends, group)
     let mut cuts: Vec<(EdgeId, (usize, usize), usize)> = Vec::new();
+    // The edges between a group and a part of it that run against their
+    // direction: (edge, dag ends)
+    let mut turns: Vec<(EdgeId, (usize, usize))> = Vec::new();
     for (i, e) in graph.edges.iter().enumerate() {
         let to_group = matches!(e.from, End::Group(_)) || matches!(e.to, End::Group(_));
         if !to_group || e.from == e.to || note(e.from) {
@@ -299,9 +302,30 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         // border down to the part, or from the part down to the bottom
         // border, inside the frame: as the nesting links.
         if graph_holds(graph, e.from, e.to) {
-            let (a, b) = ends_of(e);
+            // A border with a title band below it cannot hold the end of
+            // a line from inside (R5): the line meets the other border, and
+            // its route runs the other way.
+            let titled = |g: GroupId, top: bool| {
+                let t = nest.title[g.0];
+                t.h > 1 && !nest.title_on_wall && top != nest.title_at_bottom
+            };
+            let (a, b, reversed) = match (e.from, e.to) {
+                (End::Group(g), inner) if titled(g, true) => {
+                    (unit(inner, false), nest.bottom(g.0), true)
+                }
+                (inner, End::Group(g)) if titled(g, false) => {
+                    (nest.top(g.0), unit(inner, true), true)
+                }
+                _ => {
+                    let (a, b) = ends_of(e);
+                    (a, b, false)
+                }
+            };
             next[a].push(b);
-            oriented.push((EdgeId(i), false));
+            if reversed {
+                turns.push((EdgeId(i), (a, b)));
+            }
+            oriented.push((EdgeId(i), reversed));
             continue;
         }
         // A path from b to a would close a cycle. If both directions close
@@ -400,8 +424,10 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         .map(|(edge, reversed)| {
             let e = &graph.edges[edge.0];
             let (a, b) = ends_of(e);
+            let turn = turns.iter().find(|t| t.0 == edge).map(|t| t.1);
             let (from, to) = match cut_of(edge) {
                 Some(&(_, ends, _)) => ends,
+                None if turn.is_some() => turn.unwrap_or((a, b)),
                 None if reversed => (unit(e.to, false), unit(e.from, true)),
                 None => (a, b),
             };

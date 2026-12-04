@@ -67,21 +67,6 @@ pub(crate) fn supports(graph: &Graph) -> bool {
         End::Node(v) => graph.note(v).map(|n| (v, n)),
         End::Group(_) => None,
     };
-    // True if an edge from inside (`start`: from the group to a part) meets
-    // group `end` in the title rows below its top border: a line must cross
-    // these rows straight (R5)
-    let in_title = |end: End, start: bool| match end {
-        End::Group(g) => {
-            let own = flows[g.0].or_else(|| {
-                let parents =
-                    std::iter::successors(graph.groups[g.0].parent, |p| graph.groups[p.0].parent);
-                parents.take(graph.groups.len()).find_map(|p| flows[p.0])
-            });
-            let frame = Frame::of(own.unwrap_or(graph.direction));
-            graph.groups[g.0].title.h > 1 && !frame.across_y && start != frame.flip
-        }
-        End::Node(_) => false,
-    };
     let good_note = |e: &Edge| match (note(e.from), note(e.to)) {
         (None, None) => true,
         (Some((v, (target, side))), None) => {
@@ -129,12 +114,9 @@ pub(crate) fn supports(graph: &Graph) -> bool {
                 && (!looped || (e.labels.start.is_none() && e.labels.end.is_none()))
                 && (!looped || e.labels.middle.is_none() || loops == 1)
                 // An edge between a group and a part of it has no start or
-                // end label, and does not start or end in the title rows.
+                // end label.
                 && (!(holds(e.from, e.to) || holds(e.to, e.from))
-                    || (e.labels.start.is_none()
-                        && e.labels.end.is_none()
-                        && !in_title(e.from, true)
-                        && !in_title(e.to, false)))
+                    || (e.labels.start.is_none() && e.labels.end.is_none()))
                 && (e.visible || e.labels.places().iter().all(Option::is_none))
                 && good_note(e)
         })
