@@ -245,11 +245,9 @@ pub(crate) fn try_layout(
         );
         return None;
     }
-    // A box that cannot grow enough (its ports do not grow with it, as a
-    // choice glyph) needs the lines on its other sides: the current core.
-    // shortcut: the layered layout uses only the rank sides; use the other
-    // sides when a box with fixed ports needs them.
-    // The current core gets the boxes as they were.
+    // A box that cannot grow enough, and whose sides across the ranks
+    // have too few cells too, falls back (see `widen`). The current core
+    // gets the boxes as they were.
     let mut grown = graph.clone();
     if !widen(&mut grown, |v, size| Some(ports(v, size))) {
         tracing::debug!(
