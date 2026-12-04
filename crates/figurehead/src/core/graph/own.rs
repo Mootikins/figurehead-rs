@@ -80,10 +80,14 @@ struct Part {
     edges: Vec<usize>,
 }
 
+/// A flat layout of one part (see `layout`)
+pub(crate) type Flat<'a> = dyn Fn(&Graph, usize, &[Option<usize>]) -> Layout + 'a;
+
 /// The layout of a graph with `Own` groups (see the module text); `None`
 /// if no group keeps its own layout. `flat` lays out one part, with the
-/// number of footnotes before it.
-pub(crate) fn layout(graph: &Graph, flat: &dyn Fn(&Graph, usize) -> Layout) -> Option<Layout> {
+/// number of footnotes before it, and the node of the graph for each node
+/// of the part (`None` for the box of an `Own` group).
+pub(crate) fn layout(graph: &Graph, flat: &Flat) -> Option<Layout> {
     let tree = Tree::new(graph);
     let top = tree.top();
     let flows = flows_in(graph, &tree);
@@ -165,15 +169,15 @@ pub(crate) fn layout(graph: &Graph, flat: &dyn Fn(&Graph, usize) -> Layout) -> O
     let mut index = vec![usize::MAX; top];
     let mut boxed = vec![usize::MAX; top];
 
-    // The `Own` groups that a line of the parent part meets, and those with
-    // a self loop (it goes around the box)
-    let mut met = vec![false; top];
+    // The number of line ends of the parent part at each `Own` group, and
+    // the groups with a self loop (it goes around the box)
+    let mut met = vec![0usize; top];
     let mut looped = vec![false; top];
     for (e, edge) in graph.edges.iter().enumerate() {
         for end in [edge.from, edge.to] {
             if let End::Group(h) = end {
                 if flows[h.0].is_some() && edge_part[e] == part_of[h.0] {
-                    met[h.0] = true;
+                    met[h.0] += 1;
                     looped[h.0] |= edge.from == edge.to;
                 }
             }
@@ -283,10 +287,24 @@ pub(crate) fn layout(graph: &Graph, flat: &dyn Fn(&Graph, usize) -> Layout) -> O
                     group_in(tree.parent[g])
                 },
                 // A group that a line of the parent meets gets 3 more title
-                // columns, so that its top border has free cells beside the
-                // title (plan rule 1.2). The title gets its size back below.
-                title: if g == c && met[c] && graph.groups[g].title.w > 0 {
-                    Size::new(graph.groups[g].title.w + 3, graph.groups[g].title.h)
+                // columns, or a column for each line end and one more, so
+                // that its top border has free cells beside the title (plan
+                // rule 1.2). In a left-right parent, the lines meet the
+                // walls: the title gets the rows, so that the frame grows.
+                // The title gets its size back below.
+                title: if g == c && met[c] > 0 && graph.groups[g].title.w > 0 {
+                    let more = 3.max(met[c] + 1);
+                    let t = graph.groups[g].title;
+                    let parent = match part_of[c] {
+                        p if p == top => graph.direction,
+                        p => flows[p].unwrap_or(graph.direction),
+                    };
+                    match parent {
+                        Direction::LeftRight | Direction::RightLeft => {
+                            Size::new(t.w + 3, t.h.max(met[c] + 1))
+                        }
+                        _ => Size::new(t.w + more, t.h),
+                    }
                 } else {
                     graph.groups[g].title
                 },
@@ -319,10 +337,12 @@ pub(crate) fn layout(graph: &Graph, flat: &dyn Fn(&Graph, usize) -> Layout) -> O
         // The footnotes count on over the parts, in the order of the work
         // list, so that each marker has its final width when its part
         // finds room for it.
-        let mut layout = flat(&sub, notes);
+        let map: Vec<Option<usize>> = nodes.iter().map(|n| n.ok()).collect();
+        let mut layout = flat(&sub, notes, &map);
         if c != top {
             if let Some(b) = layout.groups.first_mut() {
                 b.title.w = b.title.w.min(graph.groups[c].title.w);
+                b.title.h = b.title.h.min(graph.groups[c].title.h);
             }
         }
         notes += layout.fallbacks.iter().filter(|f| f.note.is_some()).count();

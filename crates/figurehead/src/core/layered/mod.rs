@@ -144,8 +144,24 @@ pub(crate) fn supports(graph: &Graph) -> bool {
 /// of the result is in its violations. A group with its own direction
 /// gets its own layout first (`own_layout`), as in the current core.
 pub(crate) fn layout(graph: &Graph) -> Layout {
-    let flat = |g: &Graph, _notes: usize| paths(channels(ports(positioned(g), g)), g);
-    let mut out = own_layout(graph, &flat).unwrap_or_else(|| flat(graph, 0));
+    layout_grown(graph, None)
+}
+
+/// `layout`. With `regrow` (the ports of graph node `v` with a new size),
+/// the boxes of each part of a graph with `Own` groups grow for the lines
+/// of that part (`widen`): the ranks of a part are not those of the whole
+/// graph. The box of an `Own` group does not grow.
+fn layout_grown(graph: &Graph, regrow: Option<&dyn Fn(usize, Size) -> Sides<Span>>) -> Layout {
+    let flat = |g: &Graph| paths(channels(ports(positioned(g), g)), g);
+    let part = |g: &Graph, _notes: usize, map: &[Option<usize>]| match regrow {
+        Some(regrow) => {
+            let mut grown = g.clone();
+            widen(&mut grown, |k, size| map[k].map(|v| regrow(v, size)));
+            flat(&grown)
+        }
+        None => flat(g),
+    };
+    let mut out = own_layout(graph, &part).unwrap_or_else(|| flat(graph));
     // A line across a group of neither end: the order could not keep the
     // line on one side (see `order::keep_sides`): rare, as three groups
     // that each pair of them joins in one gap.
@@ -157,7 +173,8 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
 
 /// The layout of a plugin graph with the layered layout, if the plugins
 /// use it (`wanted`) and it `supports` the graph. It grows the boxes first
-/// (`widen`); `ports` gives the ports of a node with a new size.
+/// (`widen`); `ports` gives the ports of a node with a new size. The boxes
+/// of `graph` get the sizes of the layout.
 // shortcut: the layered layout is a test switch until phase P5 of the
 // layout redesign.
 pub(crate) fn try_layout(
@@ -180,7 +197,7 @@ pub(crate) fn try_layout(
     // sides when a box with fixed ports needs them.
     // The current core gets the boxes as they were.
     let mut grown = graph.clone();
-    if !widen(&mut grown, ports) {
+    if !widen(&mut grown, |v, size| Some(ports(v, size))) {
         tracing::debug!(
             reason = "widen",
             "graph layout falls back to the current core"
@@ -190,7 +207,16 @@ pub(crate) fn try_layout(
     *graph = grown;
     #[cfg(test)]
     USED.with(|used| used.set(used.get() + 1));
-    Some(layout(graph))
+    let out = layout_grown(graph, Some(&ports));
+    // A box of a part can grow more (see `layout_grown`).
+    for (v, (node, rect)) in graph.nodes.iter_mut().zip(&out.nodes).enumerate() {
+        let size = Size::new(rect.w, rect.h);
+        if node.size != size {
+            node.size = size;
+            node.ports = ports(v, size);
+        }
+    }
+    Some(out)
 }
 
 /// True if the plugins use the layered layout: the environment variable
@@ -217,9 +243,10 @@ thread_local! {
 /// do not depend on the sizes, so one pass is enough.
 ///
 /// A node in a group with its own direction grows for all its edges on
-/// each rank side of its part (see `own_need`). The result is false if a
-/// box is still too small (its ports do not grow with it).
-pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span>) -> bool {
+/// each rank side of its part (see `own_need`). A node without `ports`
+/// (`None`) does not grow. The result is false if a box is still too small
+/// (its ports do not grow with it).
+pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sides<Span>>) -> bool {
     let need = ports::need(&normalize(rank(acyclic(graph))));
     let flows = flows(graph);
     // The direction of the part of node `v`: its innermost group with its
@@ -258,6 +285,9 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
     };
     let mut fits = true;
     for (v, need) in need.into_iter().enumerate().take(graph.nodes.len()) {
+        let Some(_) = ports(v, graph.nodes[v].size) else {
+            continue;
+        };
         let frame = Frame::of(parts[v].unwrap_or(graph.direction));
         let need = if parts[v].is_some() {
             own_need(v, frame)
@@ -283,7 +313,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
             } else {
                 node.size.w += 1;
             }
-            node.ports = ports(v, node.size);
+            node.ports = ports(v, node.size).unwrap_or(node.ports);
             steps -= 1;
         }
         // The self loops come back in on the side after the box: it grows
@@ -305,7 +335,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
             } else {
                 node.size.h += 1;
             }
-            node.ports = ports(v, node.size);
+            node.ports = ports(v, node.size).unwrap_or(node.ports);
             steps -= 1;
         }
         fits &= !short(node) && !back(node);
@@ -524,11 +554,11 @@ mod tests {
                 })
                 .collect();
             let notes: Vec<bool> = graph.nodes.iter().map(|n| n.beside.is_some()).collect();
-            widen(&mut graph, |v, size| match (notes[v], targets[v]) {
+            widen(&mut graph, |v, size| Some(match (notes[v], targets[v]) {
                 (true, _) => Sides::inside_corners(size),
                 (_, true) => Sides::off_corners(size),
                 _ => Sides::rank_sides(size, direction),
-            });
+            }));
             let out = layout(&graph);
             // Each broken rule is reported. A box of a group with its own
             // direction cannot grow for its lines, so only such a box can
@@ -710,6 +740,13 @@ mod tests {
             "flowchart BT\n  n1((n1))\n  n3[\"word word \"]\n  subgraph G0\n    direction TB\n    n0{n0 q}\n    n2[\"word word word \"]\n    n4((n4))\n    n5{n5 q}\n  end\n  n0 -->|lab lab lab | n3\n  n1 --> n3\n  n3 ==> n5\n  n0 ==> n0\n  n4 --o|lab lab | n0\n  n2 ==>|lab lab lab | n3\n  n4 --> n0\n  n1 ~~~ G0\n  n2 ==> n2\n  n4 --o|lab lab | n1\n",
             // fz1083
             "flowchart RL\n  n0((n0))\n  n1((n1))\n  n2{n2 q}\n  n7((n7))\n  subgraph G0\n    n4((n4))\n    n6\n    subgraph G1\n      n3\n      n5{n5 q}\n      n8((n8))\n    end\n  end\n  n4 --> n7\n  n0 --> n1\n  n5 ~~~ n6\n  n3 ~~~ n2\n  n0 --- n4\n  n7 ~~~ n5\n  n4 ~~~ n4\n  n1 ==> n8\n  n7 --> G0\n  n7 -->|lab lab lab | n6\n  n7 -.->|lab | n2\n",
+            // fz2955: the ranks of a part with a group of its own
+            // direction are not those of the whole graph (`layout_grown`).
+            "flowchart RL\n  n3\n    subgraph G3\n      direction TB\n    end\n  G3 ~~~ n6\n  n6 ==> n3\n  n3 --> n4\n  n4 --> G3\n",
+            // fz730: four lines into the box of a group of its own direction
+            "stateDiagram-v2\n  s0\n    state C1 {\n    }\n  s1 --> C1 : a longer label\n  C1 --> s0 : a longer label\n  s0 --> C1\n  s1 --> C1\n",
+            // fz2557: the same in a right-left graph: the frame grows its rows.
+            "flowchart RL\n  subgraph G1 [Title Title Title ]\n    direction BT\n  end\n  n1 ==> G1\n  G1 --o n1\n  n1 -.-> G1\n  G0 --o G1\n",
             // fz706
             "stateDiagram-v2\n  direction LR\n  s1\n  [*] --> s1\n  state C0 {\n    s5\n    s6\n  }\n  state C1 {\n    s2\n    s3\n    s4\n    [*] --> s2\n    state C2 {\n      s0\n      [*] --> s0\n    }\n  }\n  C1 --> s6 : a longer label\n  s2 --> C2\n  s2 --> s4 : go\n",
         ];

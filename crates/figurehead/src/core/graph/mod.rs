@@ -505,12 +505,12 @@ pub(crate) fn reported(out: Layout) -> Layout {
 /// the measure then gives other sizes.
 pub(crate) fn layout_with(graph: &Graph, trim: bool) -> (Layout, bool) {
     let grown = std::cell::Cell::new(false);
-    let flat = |g: &Graph, notes: usize| {
+    let flat = |g: &Graph, notes: usize, _: &[Option<usize>]| {
         let (out, more) = layout_flat(g, notes, trim);
         grown.set(grown.get() | more);
         out
     };
-    let out = own::layout(graph, &flat).unwrap_or_else(|| flat(graph, 0));
+    let out = own::layout(graph, &flat).unwrap_or_else(|| flat(graph, 0, &[]));
     (out, grown.get())
 }
 
