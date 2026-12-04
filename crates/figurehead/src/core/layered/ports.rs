@@ -51,10 +51,18 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
                     end: l.width[v],
                 },
             };
-            // The self loops take the last cells of the lower side.
-            let span = Span {
-                end: span.end.saturating_sub(if lower { l.looped[v] } else { 0 }),
-                ..span
+            // The self loops take the last cells of the lower side, or its
+            // first cells if they go around the side before the box.
+            let loops = if lower { l.looped[v] } else { 0 };
+            let span = match l.loop_before[v] {
+                true => Span {
+                    start: (span.start + loops).min(span.end),
+                    ..span
+                },
+                false => Span {
+                    end: span.end.saturating_sub(loops),
+                    ..span
+                },
             };
             let cells = span.end.saturating_sub(span.start);
             let widths: Vec<usize> = items

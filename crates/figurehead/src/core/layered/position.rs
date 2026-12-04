@@ -109,7 +109,15 @@ pub(crate) fn position(ordered: Ordered) -> Positioned {
             (v[1] + v[2]).div_euclid(2)
         })
         .collect();
-    let left = (0..n).map(|u| x[u] - half(u)).min().unwrap_or(0);
+    // The loops before a node take cells before it.
+    let before = |u: usize| match l.loop_before[u] {
+        true => loop_room(l, u) as i64,
+        false => 0,
+    };
+    let left = (0..n)
+        .map(|u| x[u] - half(u) - before(u))
+        .min()
+        .unwrap_or(0);
     x.iter_mut().for_each(|x| *x -= left);
     Positioned {
         x: x.into_iter().map(|x| x as usize).collect(),
@@ -122,12 +130,21 @@ pub(crate) fn position(ordered: Ordered) -> Positioned {
 /// each loop, and one more, and the label of a loop after them.
 fn gap(l: &Layered, a: usize, b: usize) -> usize {
     let base = base_gap(l, a, b);
-    match l.looped[a] {
+    let after = if l.loop_before[a] { 0 } else { loop_room(l, a) };
+    let before = if l.loop_before[b] { loop_room(l, b) } else { 0 };
+    match after + before {
         0 => base,
-        loops => match l.loop_label[a] {
-            0 => base.max(1) + loops + 1,
-            label => base.max(1) + loops + 1 + label + 1,
-        },
+        room => base.max(1) + room,
+    }
+}
+
+/// The cells of the self loops of unit `u` beside it: one column for
+/// each loop, and one more, and the label of a loop after them
+fn loop_room(l: &Layered, u: usize) -> usize {
+    match (l.looped[u], l.loop_label[u]) {
+        (0, _) => 0,
+        (loops, 0) => loops + 1,
+        (loops, label) => loops + 1 + label + 1,
     }
 }
 

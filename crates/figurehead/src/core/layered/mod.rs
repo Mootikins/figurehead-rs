@@ -50,7 +50,7 @@ use frame::Frame;
 /// part of it, a middle label only on the one loop of a node, and no
 /// label on an invisible edge. A note stands beside a node, with one edge
 /// to its target and no label. A side across the ranks has one note at
-/// most, and no note stands after a node with a self loop.
+/// most, and a node with a self loop has notes on one side only.
 // shortcut: phase P5 adds each case (plan 6b).
 pub(crate) fn supports(graph: &Graph) -> bool {
     unsupported(graph).is_ok()
@@ -74,15 +74,18 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
     };
     let good_note = |e: &Edge| match (note(e.from), note(e.to)) {
         (None, None) => true,
-        (Some((v, (target, side))), None) => {
-            let frame = Frame::of(direction(v));
-            // The self loops of the target come back on its side after it.
+        (Some((_, (target, side))), None) => {
+            // The self loops of the target go around its side without a
+            // note: a note on each side has no room for them.
             let looped = graph
                 .edges
                 .iter()
                 .any(|f| f.from == target && f.to == target);
+            let other = (0..graph.nodes.len())
+                .filter_map(|w| graph.note(NodeId(w)))
+                .any(|(t, s)| t == target && s != side);
             target == e.to
-                && !(looped && side == frame.across_side(true))
+                && !(looped && other)
                 && matches!(target, End::Node(_))
                 && e.labels.places().iter().all(Option::is_none)
                 && graph
@@ -554,7 +557,7 @@ mod tests {
     }
 
     proptest! {
-        // Some graphs have a note after a node with a self loop: rejected.
+        // Some graphs have a case that `supports` rejects.
         #![proptest_config(ProptestConfig {
             max_global_rejects: 100_000,
             ..ProptestConfig::default()
@@ -636,6 +639,33 @@ mod tests {
             node.group = h.map(GroupId);
         }
         g
+    }
+
+    // Input from a fuzz run (fz/1500): a note after a node with a self
+    // loop. The loop goes around the side before the node, as in the
+    // current core.
+    #[test]
+    fn the_loops_of_a_node_go_around_the_side_without_its_note() {
+        for direction in [Direction::TopDown, Direction::LeftRight] {
+            let mut g = sized(&[Size::new(8, 3), Size::new(8, 3)], &[(1, 0), (0, 0)]);
+            g.direction = direction;
+            g.edges[1].labels.middle = Some(Size::new(5, 1));
+            let frame = Frame::of(direction);
+            g.nodes[1].beside = Some((End::Node(NodeId(0)), frame.across_side(true)));
+            g.nodes[1].ports = Sides::inside_corners(g.nodes[1].size);
+            g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
+            assert!(supports(&g));
+            let out = layout(&g);
+            assert_eq!(out.violations, Vec::new(), "{direction:?}");
+            assert_eq!(check(&g, &out), Vec::new(), "{direction:?}");
+            // The loop and its label stand before the node.
+            let (node, route) = (out.nodes[0], out.edges[1].as_ref().unwrap());
+            let label = route.labels.middle.unwrap();
+            match direction {
+                Direction::TopDown => assert!(label.right() <= node.x),
+                _ => assert!(label.bottom() <= node.y),
+            }
+        }
     }
 
     // The regions of a `Row` group (stateDiagram.md#14) stand side by

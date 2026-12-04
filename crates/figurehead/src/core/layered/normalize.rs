@@ -60,6 +60,9 @@ pub(crate) struct Layered {
     /// The number of self loops of each unit, and the widest label of them
     pub looped: Vec<usize>,
     pub loop_label: Vec<usize>,
+    /// True for a node with a note after it: its self loops go around its
+    /// side before it, as in the current core
+    pub loop_before: Vec<bool>,
 }
 
 impl Layered {
@@ -187,8 +190,10 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         }
     }
     let mut beside = vec![None; rank.len()];
+    let mut loop_before = vec![false; rank.len()];
     for n in &dag.notes {
         beside[n.node] = Some(n.target);
+        loop_before[n.target] |= n.after;
     }
     Layered {
         nodes,
@@ -209,6 +214,7 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         loops: dag.loops,
         looped,
         loop_label,
+        loop_before,
         chains,
         labels,
     }

@@ -428,24 +428,30 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         let (left, top) = (x[v] - wa / 2, node_top(v));
         let (right, bottom) = (left + wa - 1, top + ha - 1);
         let lower = graph.nodes[v].ports.get(frame.lower);
-        let port = (lower.end.checked_sub(1 + i))
-            .filter(|&p| p >= lower.start)
-            .map(|p| left + p)?;
-        let side = frame.across_side(true);
+        let before = l.loop_before[v];
+        let port = match before {
+            true => Some(lower.start + i).filter(|&p| p < lower.end),
+            false => (lower.end.checked_sub(1 + i)).filter(|&p| p >= lower.start),
+        }
+        .map(|p| left + p)?;
+        let side = frame.across_side(!before);
         let r = nodes[v];
         let span = *graph.nodes[v].ports.get(side);
         let mut backs: Vec<usize> = (span.start..span.end)
             .map(|o| {
+                // Only the row along the ranks counts here.
                 let cell = match side {
-                    Side::Right => (r.right(), r.y + o),
-                    _ => (r.x + o, r.bottom()),
+                    Side::Right | Side::Left => (r.x, r.y + o),
+                    Side::Top | Side::Bottom => (r.x + o, r.y),
                 };
                 frame.uncell(cell, rows).1
             })
             .collect();
         backs.sort_unstable_by(|a, b| b.cmp(a));
         let back = *backs.get(i)?;
-        Some((right, bottom, port, back))
+        // The column beside the box on the side of the loops
+        let beside = if before { left - 1 } else { right + 1 };
+        Some((beside, bottom, port, back))
     };
     let mut nth = vec![0; l.nodes];
     for &(v, edge, _) in l.loops.iter().filter(|e| graph.edges[e.1 .0].visible) {
@@ -455,7 +461,8 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         let place = match nest.border(v) {
             // A group: the frame, with ports off its corners
             Some((g, _)) => {
-                let right = walls[g].1;
+                // The column after the right wall
+                let right = walls[g].1 + 1;
                 let (top, bottom) = (node_top(nest.top(g)), node_top(v) + along(v) - 1);
                 // The last cells of the bottom unit: no line crosses the
                 // border there.
@@ -483,13 +490,16 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             unplaced.push(edge);
             continue;
         };
-        let column = right + 2 + i;
+        // `right`: the column beside the frame or the box on the side of
+        // the loops.
+        let before = nest.border(v).is_none() && l.loop_before[v];
+        let column = if before { right - 1 - i } else { right + 1 + i };
         let below = first + i;
         let mut cells = vec![(port, bottom + 1)];
         go(&mut cells, (port, below));
         go(&mut cells, (column, below));
         go(&mut cells, (column, back));
-        go(&mut cells, (right + 1, back));
+        go(&mut cells, (right, back));
         columns = columns.max(column + 1);
         let cells: Vec<(usize, usize)> = cells.into_iter().map(|c| frame.cell(c, rows)).collect();
         // The label stands after the loop, from the row where it comes
@@ -514,8 +524,10 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
                 unplaced.push(edge);
                 continue;
             };
-            columns = columns.max(column + 2 + frame.size(size).0);
-            label = Some(rect((column + 2, row), size));
+            let w = frame.size(size).0;
+            let x = if before { column - 1 - w } else { column + 2 };
+            columns = columns.max(x + w);
+            label = Some(rect((x, row), size));
         }
         edges[edge.0] = Some(Route {
             cells: Path::from_cells(&cells),
@@ -525,8 +537,8 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             },
             reversed: false,
             fallback: false,
-            // The box is above the first cell and before the last cell.
-            toward: (frame.upper, frame.across_side(false)),
+            // The box is above the first cell and beside the last cell.
+            toward: (frame.upper, frame.across_side(before)),
         });
     }
 
