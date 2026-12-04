@@ -211,29 +211,31 @@ fn layout_grown(graph: &Graph, regrow: Option<&dyn Fn(usize, Size) -> Sides<Span
 /// The layout of a plugin graph with the layered layout, if it `supports`
 /// the graph. It grows the boxes first (`widen`); `ports` gives the ports
 /// of a node with a new size. The boxes of `graph` get the sizes of the
-/// layout.
+/// layout. The error holds the boxes that cannot grow enough (see
+/// `widen`); it is empty for a graph that the layout does not support.
 pub(crate) fn try_layout(
     graph: &mut Graph,
     ports: impl Fn(usize, Size) -> Sides<Span>,
-) -> Option<Layout> {
+) -> Result<Layout, Vec<usize>> {
     if let Err(case) = unsupported(graph) {
         tracing::debug!(
             reason = "supports",
             case,
             "graph layout falls back to the current core"
         );
-        return None;
+        return Err(Vec::new());
     }
     // A box that cannot grow enough, and whose sides across the ranks
-    // have too few cells too, falls back (see `widen`). The current core
-    // gets the boxes as they were.
+    // have too few cells too, falls back. The current core gets the boxes
+    // as they were.
     let mut grown = graph.clone();
-    if !widen(&mut grown, |v, size| Some(ports(v, size))) {
+    let small = widen(&mut grown, |v, size| Some(ports(v, size)));
+    if !small.is_empty() {
         tracing::debug!(
             reason = "widen",
             "graph layout falls back to the current core"
         );
-        return None;
+        return Err(small);
     }
     *graph = grown;
     #[cfg(test)]
@@ -247,7 +249,7 @@ pub(crate) fn try_layout(
             node.ports = ports(v, size);
         }
     }
-    Some(out)
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -263,10 +265,13 @@ thread_local! {
 ///
 /// A node in a group with its own direction grows for all its edges on
 /// each rank side of its part (see `own_need`). A node without `ports`
-/// (`None`) does not grow. The result is false if a box is still too small
-/// (its ports do not grow with it), and its sides across the ranks have
-/// too few cells for the other edges.
-pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sides<Span>>) -> bool {
+/// (`None`) does not grow. The result is the boxes that are still too
+/// small (their ports do not grow with them), whose sides across the ranks
+/// have too few cells for the other edges.
+pub(crate) fn widen(
+    graph: &mut Graph,
+    ports: impl Fn(usize, Size) -> Option<Sides<Span>>,
+) -> Vec<usize> {
     let need = ports::need(&normalize(rank(acyclic(graph))));
     let flows = flows(graph);
     // The direction of the part of node `v`: its innermost group with its
@@ -301,6 +306,28 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .iter()
             .all(|&after| noted[v].contains(&frame.across_side(after)))
     };
+    // The cells of the lower side that the self loops of node `v` take:
+    // each loop with its start label and a free cell before it. A loop
+    // under the node takes a second port, with its middle and end labels
+    // (see `goes_under`).
+    let loop_cells = |v: usize, frame: Frame| -> usize {
+        let end = End::Node(NodeId(v));
+        let looped = || graph.edges.iter().filter(|e| e.from == end && e.to == end);
+        let ends = looped().filter(|e| e.labels.end.is_some()).count();
+        let under = acyclic::goes_under(ends, looped().count());
+        let between_notes = between_notes(v, frame);
+        looped()
+            .map(|e| {
+                let across = |l: Option<Size>| l.map_or(0, |l| frame.size(l).0);
+                let middle = e.labels.middle.map(|m| frame.size(m).0);
+                let second = match between_notes || (under && e.labels.end.is_some()) {
+                    true => acyclic::between(across(e.labels.end), middle) + 2,
+                    false => 0,
+                };
+                1 + e.labels.start.map_or(0, |l| across(Some(l)) + 1) + second
+            })
+            .sum()
+    };
     let own_need = |v: usize, frame: Frame| {
         let end = End::Node(NodeId(v));
         let cells: usize = graph
@@ -316,28 +343,9 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
                 1 + label.map_or(0, |l| frame.size(l).0)
             })
             .sum();
-        // The self loops take the last cells of the lower side, with their
-        // start labels and a free cell before each. A loop under the node
-        // takes a second port, with its middle and end labels (see
-        // `goes_under`).
-        let looped = || graph.edges.iter().filter(|e| e.from == end && e.to == end);
-        let ends = looped().filter(|e| e.labels.end.is_some()).count();
-        let under = acyclic::goes_under(ends, looped().count());
-        let between_notes = between_notes(v, frame);
-        let loops: usize = looped()
-            .map(|e| {
-                let across = |l: Option<Size>| l.map_or(0, |l| frame.size(l).0);
-                let middle = e.labels.middle.map(|m| frame.size(m).0);
-                let second = match between_notes || (under && e.labels.end.is_some()) {
-                    true => acyclic::between(across(e.labels.end), middle) + 2,
-                    false => 0,
-                };
-                1 + e.labels.start.map_or(0, |l| across(Some(l)) + 1) + second
-            })
-            .sum();
-        [cells + loops, cells]
+        [cells + loop_cells(v, frame), cells]
     };
-    let mut fits = true;
+    let mut small = Vec::new();
     for (v, need) in need.into_iter().enumerate().take(graph.nodes.len()) {
         let Some(_) = ports(v, graph.nodes[v].size) else {
             continue;
@@ -435,12 +443,14 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .sum();
         // The need of a node of a part is a bound: the part grows its
         // boxes again for its own ranks (see `layout_grown`).
-        if (over > across || back(node)) && !estimate {
+        // The self loops do not move to the sides across the ranks.
+        let lower = loop_cells(v, frame) > cells(frame.lower);
+        if (over > across || back(node) || lower) && !estimate {
             tracing::debug!(node = v, over, across, "widen: a box is too small");
-            fits = false;
+            small.push(v);
         }
     }
-    fits
+    small
 }
 
 /// Stages 1 to 7
@@ -824,7 +834,7 @@ mod tests {
                 }
                 let ports = |_: usize, size: Size| Some(Sides::off_corners(size));
                 g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
-                assert!(widen(&mut g, ports));
+                assert!(widen(&mut g, ports).is_empty());
                 assert!(supports(&g));
                 let out = layout(&g);
                 let case = format!("{direction:?} note: {note}");
@@ -872,7 +882,7 @@ mod tests {
                 }
                 let ports = |_: usize, size: Size| Some(Sides::off_corners(size));
                 g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
-                assert!(widen(&mut g, ports));
+                assert!(widen(&mut g, ports).is_empty());
                 let case = format!("{direction:?} loops: {loops} ends: {ends} note: {note}");
                 assert!(supports(&g), "{case}");
                 let out = layout(&g);
@@ -907,7 +917,7 @@ mod tests {
                 }
                 let ports = |_: usize, size: Size| Some(Sides::off_corners(size));
                 g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
-                assert!(widen(&mut g, ports));
+                assert!(widen(&mut g, ports).is_empty());
                 let case = format!("{direction:?} labels: {labelled}");
                 assert!(supports(&g), "{case}");
                 let out = layout(&g);
@@ -948,7 +958,7 @@ mod tests {
                 }
                 g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
                 let ports = |_: usize, size: Size| Some(Sides::off_corners(size));
-                assert!(widen(&mut g, ports));
+                assert!(widen(&mut g, ports).is_empty());
                 assert!(supports(&g));
                 let out = layout(&g);
                 let case = format!("{direction:?} after: {after} loops: {loops}");
@@ -987,7 +997,7 @@ mod tests {
                 0 => Some(fixed),
                 _ => Some(Sides::off_corners(size)),
             };
-            assert!(widen(&mut g, ports));
+            assert!(widen(&mut g, ports).is_empty());
             assert_eq!(g.nodes[0].size, Size::new(1, 1));
             let out = layout(&g);
             assert_eq!(out.violations, Vec::new(), "{direction:?}");
@@ -1028,7 +1038,7 @@ mod tests {
                     _ => Some(Sides::off_corners(size)),
                 };
                 let case = format!("{direction:?} loop: {looped} note: {note:?}");
-                assert!(widen(&mut g, ports), "{case}");
+                assert!(widen(&mut g, ports).is_empty(), "{case}");
                 let out = layout(&g);
                 assert_eq!(out.violations, Vec::new(), "{case}");
                 assert_eq!(check(&g, &out), Vec::new(), "{case}");
@@ -1290,6 +1300,50 @@ mod tests {
             .unwrap();
         assert!(USED.with(std::cell::Cell::get) > before);
         assert!(diagnostics.items().is_empty(), "{diagnostics:?}");
+    }
+
+    /// A choice with more lines on a side than its glyph has cells (or a
+    /// note on each side) is a box with the glyph as its text: the
+    /// layered layout lays it out.
+    #[test]
+    fn a_crowded_choice_is_a_box() {
+        let inputs = [
+            // rv-p5/gen/2400
+            "stateDiagram-v2\n  direction LR\n  s0 --> s0\n  s1 --> s1\n  s0 --> s0 : go\n  state s0 <<choice>>\n",
+            // rv-p5/gen/2476
+            "stateDiagram-v2\n  s2 --> s2 : a longer label\n  s1 --> s1 : a longer label\n  s1 --> s1 : EvPressed\n  state s1 <<choice>>\n",
+            // rv-p5/gen/470
+            "stateDiagram-v2\n  direction TB\n  s5 --> s5 : x\\ny\n  s0 --> s0 : a longer label\n  state C0 {\n    direction TB\n    state C1 {\n      direction LR\n      s2 --> s0\n    }\n  }\n  s0 --> s0 : x\\ny\n  state s0 <<choice>>\n  state s6 <<choice>>\n",
+            // rv-p5/gen/1686
+            "stateDiagram-v2\n  direction RL\n  s0 --> s0\n  s0 --> s0 : a longer label\n  s1 --> s0 : a longer label\n  s1 --> s0 : go\n  state s0 <<choice>>\n",
+            // rv-p5/gen/2543
+            "stateDiagram-v2\n  direction LR\n  s1 --> s1\n  note left of s1 : n4\n  s1 --> s1 : EvPressed\n  note left of s1\n    line one\n    line 2\n  end note\n  state s1 <<choice>>\n",
+            // rv-p5/gen/2743
+            "stateDiagram-v2\n  direction LR\n  s3 --> s3 : EvPressed\n  s0 --> [*] : a longer label\n  s0 --> s0\n  s0 --> s2 : go\n  state s0 <<choice>>\n",
+            // rv-p5/gen/720
+            "stateDiagram-v2\n  s1 --> s0 : EvPressed\n  note right of s1 : n5\n  note left of s1 : n4\n  s1 --> [*] : a longer label\n  state s1 <<choice>>\n",
+        ];
+        let styles = [
+            (crate::core::CharacterSet::Unicode, "◇"),
+            (crate::core::CharacterSet::Ascii, "<>"),
+        ];
+        for (input, (style, glyph)) in inputs
+            .into_iter()
+            .flat_map(|i| styles.into_iter().map(move |s| (i, s)))
+        {
+            let before = USED.with(std::cell::Cell::get);
+            let mut diagnostics = crate::core::Diagnostics::default();
+            let config = crate::core::RenderConfig {
+                style,
+                ..Default::default()
+            };
+            let output = crate::plugins::orchestrator::Orchestrator::all_plugins(config)
+                .process_with(input, &mut diagnostics)
+                .unwrap();
+            assert!(USED.with(std::cell::Cell::get) > before, "{input}");
+            assert!(diagnostics.items().is_empty(), "{diagnostics:?}\n{output}");
+            assert!(output.contains(glyph), "{output}");
+        }
     }
 
     /// The inputs of the P4 review: each edge gets a legal route, through

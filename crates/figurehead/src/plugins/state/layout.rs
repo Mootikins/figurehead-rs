@@ -332,8 +332,11 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
             })
         })
         .collect();
+    // A choice with more lines on a side than its glyph has cells is a
+    // box with the glyph as its text (see below).
+    let boxed: Vec<std::cell::Cell<bool>> = vec![std::cell::Cell::new(false); nodes.len()];
     let ports = |v: usize, size: Size| {
-        if shapes[v] == Shape::Choice {
+        if shapes[v] == Shape::Choice && !boxed[v].get() {
             // A line meets a choice at its glyph, on each side: the glyph
             // fills the node, and the node does not grow.
             let all = Span {
@@ -398,8 +401,19 @@ pub(crate) fn layout(db: &StateDatabase, choice_width: usize) -> StateLayout {
             padding: 1,
         },
     };
-    let out = crate::core::layered::try_layout(&mut graph, ports)
-        .unwrap_or_else(|| graph::layout_widened(&mut graph, 1, true, ports));
+    let out = match crate::core::layered::try_layout(&mut graph, ports) {
+        Err(small) if !small.is_empty() && small.iter().all(|&v| shapes[v] == Shape::Choice) => {
+            for v in small {
+                boxed[v].set(true);
+                let size = Size::new(choice_width + 4, 3);
+                graph.nodes[v].size = size;
+                graph.nodes[v].ports = ports(v, size);
+            }
+            crate::core::layered::try_layout(&mut graph, ports)
+        }
+        result => result,
+    }
+    .unwrap_or_else(|_| graph::layout_widened(&mut graph, 1, true, ports));
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,

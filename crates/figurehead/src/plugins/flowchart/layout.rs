@@ -360,7 +360,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             node.ports = ports(v, node.size);
         }
         let out = layered::try_layout(&mut graph, ports)
-            .unwrap_or_else(|| graph::layout_widened(&mut graph, 1, true, ports));
+            .unwrap_or_else(|_| graph::layout_widened(&mut graph, 1, true, ports));
         graph::debug_assert_sound(&graph, &out);
         debug!(
             width = out.size.w,

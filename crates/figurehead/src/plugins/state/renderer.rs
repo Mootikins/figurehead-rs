@@ -65,7 +65,12 @@ impl StateRenderer {
                 };
                 canvas.draw_text_centered(r.cx(), mid, text);
             }
-            // The choice fills its node (it does not grow: see the layout).
+            // The choice fills its node, or is a box with more lines on a
+            // side than its glyph has cells (see the layout).
+            Shape::Choice if r.h > 1 => {
+                canvas.draw_frame(r, &self.box_chars());
+                canvas.draw_text_centered(r.cx(), mid, self.choice_glyph());
+            }
             Shape::Choice => canvas.draw_text(r.x, mid, self.choice_glyph()),
             Shape::Bar => {
                 let bar = if self.is_unicode() { '═' } else { '=' };
