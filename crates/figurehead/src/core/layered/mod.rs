@@ -343,6 +343,13 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .sum();
         [cells + loops, cells]
     };
+    // The nodes with a note beside them
+    let mut noted = vec![false; graph.nodes.len()];
+    for w in 0..graph.nodes.len() {
+        if let Some((End::Node(t), _)) = graph.note(NodeId(w)) {
+            noted[t.0] = true;
+        }
+    }
     let mut fits = true;
     for (v, need) in need.into_iter().enumerate().take(graph.nodes.len()) {
         let Some(_) = ports(v, graph.nodes[v].size) else {
@@ -395,6 +402,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .iter()
             .filter(|e| e.from == End::Node(NodeId(v)) && e.to == e.from)
             .count();
+        let noted = noted[v];
         let node = &mut graph.nodes[v];
         let back = |node: &Node| {
             let span = node.ports.get(frame.across_side(true));
@@ -422,7 +430,10 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             .map(|(side, n)| n.saturating_sub(cells(side)))
             .sum();
         let across = cells(frame.across_side(false)) + cells(frame.across_side(true));
-        fits &= over <= across && !back(node);
+        // A note or a self loop takes a side across the ranks: no room
+        // for more lines there.
+        let free = over == 0 || (loops == 0 && !noted);
+        fits &= over <= across && !back(node) && free;
     }
     fits
 }
@@ -1083,6 +1094,25 @@ mod tests {
             crate::render(&text).unwrap();
             let used = USED.with(std::cell::Cell::get) > before;
             assert!(used, "{name} does not use the layered layout");
+        }
+    }
+
+    /// The inputs of the P5 review: a choice glyph (fixed ports) with a
+    /// note, a self loop or labels. Its sides across the ranks hold the
+    /// note or the loop, so they have no room for more lines. A debug
+    /// build checks that each broken rule is reported (`debug_assert_sound`).
+    #[test]
+    fn a_choice_with_a_note_or_a_loop_breaks_no_rule_silently() {
+        const INPUTS: &[&str] = &[
+            // rv-p5/gen/720
+            "stateDiagram-v2\n  s1 --> s0 : EvPressed\n  note right of s1 : n5\n  note left of s1 : n4\n  s1 --> [*] : a longer label\n  state s1 <<choice>>\n",
+            // rv-p5/gen/2743
+            "stateDiagram-v2\n  direction LR\n  s3 --> s3 : EvPressed\n  s0 --> [*] : a longer label\n  s0 --> s0\n  s0 --> s2 : go\n  state s0 <<choice>>\n",
+            // rv-p5/gen/2532
+            "stateDiagram-v2\n  direction TB\n  s0 --> s4 : go\n  s0 --> s3\n  s1 --> s3 : go\n  note left of s0\n    line one\n    line 2\n  end note\n  state s0 <<choice>>\n  state s2 <<fork>>\n",
+        ];
+        for input in INPUTS {
+            crate::render(input).unwrap();
         }
     }
 

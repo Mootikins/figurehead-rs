@@ -14,7 +14,8 @@ use super::acyclic::{Loop, Nest};
 use super::channels::Channeled;
 use super::frame::Frame;
 use crate::core::graph::{
-    EdgeId, EdgeLabels, Graph, GroupBox, Item, Layout, Path, Route, Rule, Side, Size, Violation,
+    check, EdgeId, EdgeLabels, Graph, GroupBox, Item, Layout, Path, Route, Rule, Side, Size,
+    Violation,
 };
 use crate::core::Rect;
 
@@ -736,14 +737,28 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     if !frame.across_y {
         dividers(&mut groups, &walls, nest, &edges);
     }
-    Layout {
+    let mut out = Layout {
         size: frame.extent(columns, rows),
         nodes,
         groups,
         edges,
         violations,
         fallbacks: Vec::new(),
+    };
+    // A line on a side across the ranks (see `ports::overflow`) can meet
+    // a note or a self loop there: such a line is not legal by
+    // construction, so the full check reports it.
+    let aside: Vec<Item> = (ported.aside.iter().zip(&l.edges))
+        .filter(|(a, _)| a.iter().any(Option::is_some))
+        .map(|(_, e)| Item::Edge(e.edge))
+        .collect();
+    if !aside.is_empty() {
+        let broken = check(graph, &out)
+            .into_iter()
+            .filter(|v| aside.contains(&v.item) || v.other.is_some_and(|o| aside.contains(&o)));
+        out.violations.extend(broken);
     }
+    out
 }
 
 /// The divider columns of each `Row` group: in the middle of the gap
