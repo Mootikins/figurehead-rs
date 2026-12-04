@@ -126,20 +126,20 @@ pub(crate) fn layout(database: &RequirementDatabase) -> RequirementLayoutResult 
         Direction::LeftRight => Flow::LeftRight,
         Direction::RightLeft => Flow::RightLeft,
     };
-    let graph = Graph {
+    // A box with fields has a divider below its name (row 3).
+    let ports = |v: usize, size: Size| {
+        let dividers: &[usize] = if contents[v].1.is_empty() { &[] } else { &[3] };
+        Sides::off_dividers(size, direction, true, dividers)
+    };
+    let mut graph = Graph {
         direction,
         nodes: contents
             .iter()
-            .map(|(_, fields, size)| graph::Node {
+            .enumerate()
+            .map(|(v, (_, _, size))| graph::Node {
                 size: *size,
                 group: None,
-                // A box with fields has a divider below its name (row 3).
-                ports: Sides::off_dividers(
-                    *size,
-                    direction,
-                    true,
-                    if fields.is_empty() { &[] } else { &[3] },
-                ),
+                ports: ports(v, *size),
                 beside: None,
             })
             .collect(),
@@ -165,7 +165,8 @@ pub(crate) fn layout(database: &RequirementDatabase) -> RequirementLayoutResult 
             .collect(),
         spacing: SPACING,
     };
-    let out = graph::layout(&graph);
+    let out = crate::core::layered::try_layout(&mut graph, ports)
+        .unwrap_or_else(|| graph::layout(&graph));
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,
