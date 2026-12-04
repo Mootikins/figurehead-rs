@@ -40,18 +40,17 @@ use position::{position, Positioned};
 use rank::rank;
 
 use crate::core::graph::{
-    flows, foreign_frames, own_layout, reported, Edge, End, Graph, GroupId, Layout, Node, NodeId,
-    Side, Sides, Size, Span,
+    flows, foreign_frames, own_layout, reported, Edge, EdgeId, End, Fallback, Graph, GroupId,
+    Layout, Node, NodeId, Place, Side, Sides, Size, Span,
 };
 use crate::core::Direction;
 use frame::Frame;
 
-/// True if the layered layout can lay out `graph`. These cases fall back
-/// to the current core (`unsupported` names each): more than `MAX_DEPTH`
-/// nested groups; a start or end label at a cut edge, on a loop of a
-/// group, or on an edge between a group and a part of it; a label on an invisible edge;
-/// a loop of a note; a note with more edges or without its edge. `try_layout` also falls back for
-/// a box that `widen` cannot grow enough.
+/// True if the layered layout can lay out `graph` as it is. `supported`
+/// changes these cases (`cases` names each): more than `MAX_DEPTH` nested
+/// groups; a start or end label at a cut edge, on a loop of a group, or
+/// on an edge between a group and a part of it; a label on an invisible
+/// edge; a loop of a note; a note with more edges or without its edge.
 #[cfg(test)]
 pub(crate) fn supports(graph: &Graph) -> bool {
     unsupported(graph).is_ok()
@@ -62,17 +61,43 @@ pub(crate) fn supports(graph: &Graph) -> bool {
 /// with the square of the depth (1000 groups: 6 s, 840 MB).
 const MAX_DEPTH: usize = 200;
 
-/// `supports`, with the case that the layered layout cannot lay out
+/// A part of a graph that the layered layout cannot lay out, and the
+/// change that `supported` makes for it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fix {
+    /// The groups nest deeper than `MAX_DEPTH`.
+    Deep,
+    /// The start and the end label of the edge have no place.
+    Ends(EdgeId),
+    /// No label of the edge has a place.
+    Labels(EdgeId),
+    /// The note has no place beside its target.
+    Note(NodeId),
+}
+
+/// `supports`, with the first case that the layered layout cannot lay out
+#[cfg(test)]
 fn unsupported(graph: &Graph) -> Result<(), &'static str> {
-    // shortcut: deep groups fall back to the current core; give the walls
-    // of a group fewer units if a real diagram nests deeper.
+    match cases(graph).first() {
+        Some(&(case, _)) => Err(case),
+        None => Ok(()),
+    }
+}
+
+/// Each case that the layered layout cannot lay out, with its name and
+/// its fix
+fn cases(graph: &Graph) -> Vec<(&'static str, Fix)> {
+    let mut found = Vec::new();
+    // shortcut: a group deeper than MAX_DEPTH stands in a shallower group
+    // (see `supported`); give the walls of a group fewer units if a real
+    // diagram nests deeper.
     let depth = |g: GroupId| {
         std::iter::successors(Some(g), |g| graph.groups[g.0].parent)
             .take(MAX_DEPTH + 1)
             .count()
     };
     if (0..graph.groups.len()).any(|g| depth(GroupId(g)) > MAX_DEPTH) {
-        return Err("deep groups");
+        found.push(("deep groups", Fix::Deep));
     }
     let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
     let flows = flows(graph);
@@ -122,24 +147,38 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
     };
     // An edge to a group that goes to a member (`DagEdge::cut`) has no
     // place for a start or end label at the frame.
-    // shortcut: such a label falls back to the current core (plan 6b).
+    // shortcut: such a label is a footnote (see `supported`), plan 6b.
     // A group with its own direction is a box in its parent part, so the
-    // parts can have other cuts than the whole graph: each edge to a group
-    // with such a label falls back.
-    let cut_label = || {
-        let ends = |e: &Edge| e.labels.start.is_some() || e.labels.end.is_some();
+    // parts can have other cuts than the whole graph: the labels of each
+    // edge to a group are footnotes then.
+    let ends = |e: &Edge| e.labels.start.is_some() || e.labels.end.is_some();
+    if !graph.groups.is_empty() {
         let own = flows.iter().any(Option::is_some);
         let to_group = |e: &Edge| matches!(e.from, End::Group(_)) || matches!(e.to, End::Group(_));
-        (own && graph.edges.iter().any(|e| to_group(e) && ends(e)))
-            || acyclic(graph)
-                .edges
-                .iter()
-                .any(|e| e.cut.is_some() && (e.labels.start.is_some() || e.labels.end.is_some()))
-    };
-    if !graph.groups.is_empty() && cut_label() {
-        return Err("label at a cut");
+        let mut cut: Vec<EdgeId> = graph
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| own && to_group(e) && ends(e))
+            .map(|(k, _)| EdgeId(k))
+            .collect();
+        if graph.edges.iter().any(ends) {
+            let dag = acyclic(graph);
+            cut.extend(
+                dag.edges
+                    .iter()
+                    .filter(|e| {
+                        e.cut.is_some() && (e.labels.start.is_some() || e.labels.end.is_some())
+                    })
+                    .map(|e| e.edge),
+            );
+        }
+        cut.sort_unstable();
+        cut.dedup();
+        found.extend(cut.into_iter().map(|e| ("label at a cut", Fix::Ends(e))));
     }
-    for e in &graph.edges {
+    for (k, e) in graph.edges.iter().enumerate() {
+        let id = EdgeId(k);
         // A self loop of a node, or of a group (around its frame). The
         // label of a group loop is a middle label. A loop of a node with
         // an end label goes under it if it cannot go outermost (see
@@ -147,21 +186,27 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
         let looped = e.from == e.to;
         let ends = e.labels.start.is_some() || e.labels.end.is_some();
         let group = matches!(e.from, End::Group(_));
-        if looped && matches!(e.from, End::Node(v) if graph.note(v).is_some()) {
-            return Err("loop of a note");
+        if let (true, End::Node(v)) = (looped, e.from) {
+            if graph.note(v).is_some() {
+                found.push(("loop of a note", Fix::Note(v)));
+            }
         }
         if looped && group && ends {
-            return Err("end label on a group loop");
+            found.push(("end label on a group loop", Fix::Ends(id)));
         }
         // An edge between a group and a part of it has no start or end label.
         if (holds(e.from, e.to) || holds(e.to, e.from)) && ends {
-            return Err("end label on an edge into its group");
+            found.push(("end label on an edge into its group", Fix::Ends(id)));
         }
         if !e.visible && e.labels.places().iter().any(Option::is_some) {
-            return Err("label on an invisible edge");
+            found.push(("label on an invisible edge", Fix::Labels(id)));
         }
         if !good_note(e) {
-            return Err("note edge");
+            for end in [e.from, e.to] {
+                if let Some((v, _)) = note(end) {
+                    found.push(("note edge", Fix::Note(v)));
+                }
+            }
         }
     }
     // A note without its edge has no place.
@@ -170,10 +215,66 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
             continue;
         }
         if !graph.edges.iter().any(|e| e.from == End::Node(NodeId(v))) {
-            return Err("note without an edge");
+            found.push(("note without an edge", Fix::Note(NodeId(v))));
         }
     }
-    Ok(())
+    found
+}
+
+/// A copy of `graph` that the layered layout supports, and the labels
+/// that it takes away. Each change keeps the text of the diagram:
+/// - A group deeper than `MAX_DEPTH` stands in its ancestor at depth
+///   `MAX_DEPTH - 1`.
+/// - A label without a place is a footnote (see `try_layout`).
+/// - A note without a place beside its target is an ordinary node.
+fn supported(graph: &Graph) -> (Graph, Vec<(EdgeId, Place)>) {
+    let mut out = graph.clone();
+    let mut dropped = Vec::new();
+    // A note that becomes a node can change the cases of other notes:
+    // each round takes away one case at least.
+    for _ in 0..=graph.nodes.len() + graph.edges.len() + 1 {
+        let found = cases(&out);
+        if found.is_empty() {
+            break;
+        }
+        for (case, fix) in found {
+            tracing::debug!(case, ?fix, "the layered layout changes the graph");
+            match fix {
+                Fix::Deep => {
+                    tracing::warn!(
+                        depth = MAX_DEPTH,
+                        "the groups nest too deep: the deeper groups stand in the group at this depth"
+                    );
+                    for g in 0..out.groups.len() {
+                        let chain: Vec<GroupId> =
+                            std::iter::successors(Some(GroupId(g)), |h| graph.groups[h.0].parent)
+                                .collect();
+                        if chain.len() > MAX_DEPTH {
+                            out.groups[g].parent = Some(chain[chain.len() - MAX_DEPTH + 1]);
+                        }
+                    }
+                }
+                Fix::Ends(e) | Fix::Labels(e) => {
+                    let labels = &mut out.edges[e.0].labels;
+                    let mut take = |place: Place, label: &mut Option<Size>| {
+                        if label.take().is_some() {
+                            dropped.push((e, place));
+                        }
+                    };
+                    take(Place::Start, &mut labels.start);
+                    take(Place::End, &mut labels.end);
+                    if fix == Fix::Labels(e) {
+                        take(Place::Middle, &mut labels.middle);
+                    }
+                }
+                Fix::Note(v) => out.nodes[v.0].beside = None,
+            }
+        }
+    }
+    debug_assert_eq!(cases(&out), Vec::new());
+    dropped.sort_unstable_by_key(|&(e, place)| (e.0, place as usize));
+    dropped.dedup();
+    (out, dropped)
 }
 
 /// Lay out a graph that the layered layout `supports`. Each broken rule
@@ -208,39 +309,33 @@ fn layout_grown(graph: &Graph, regrow: Option<&dyn Fn(usize, Size) -> Sides<Span
     reported(out)
 }
 
-/// The layout of a plugin graph with the layered layout, if it `supports`
-/// the graph. It grows the boxes first (`widen`); `ports` gives the ports
-/// of a node with a new size. The boxes of `graph` get the sizes of the
-/// layout. The error holds the boxes that cannot grow enough (see
-/// `widen`); it is empty for a graph that the layout does not support.
+/// The layout of a plugin graph. The layered layout changes the parts of
+/// the graph that it cannot lay out (see `supported`): a label without a
+/// place is a footnote. It grows the boxes first (`widen`); `ports` gives
+/// the ports of a node with a new size. `small` changes the boxes that
+/// cannot grow enough (their ports do not grow) before `widen` runs
+/// again: a box that stays too small gets the layout that it can. The
+/// boxes of `graph` get the sizes of the layout.
 pub(crate) fn try_layout(
     graph: &mut Graph,
     ports: impl Fn(usize, Size) -> Sides<Span>,
-) -> Result<Layout, Vec<usize>> {
-    if let Err(case) = unsupported(graph) {
-        tracing::debug!(
-            reason = "supports",
-            case,
-            "graph layout falls back to the current core"
-        );
-        return Err(Vec::new());
+    small: impl FnOnce(&mut Graph, &[usize]),
+) -> Layout {
+    let (mut grown, dropped) = supported(graph);
+    let before = grown.clone();
+    let mut too_small = widen(&mut grown, |v, size| Some(ports(v, size)));
+    if !too_small.is_empty() {
+        grown = before;
+        small(&mut grown, &too_small);
+        too_small = widen(&mut grown, |v, size| Some(ports(v, size)));
     }
-    // A box that cannot grow enough, and whose sides across the ranks
-    // have too few cells too, falls back. The current core gets the boxes
-    // as they were.
-    let mut grown = graph.clone();
-    let small = widen(&mut grown, |v, size| Some(ports(v, size)));
-    if !small.is_empty() {
-        tracing::debug!(
-            reason = "widen",
-            "graph layout falls back to the current core"
-        );
-        return Err(small);
+    if !too_small.is_empty() {
+        tracing::debug!(boxes = ?too_small, "some boxes are too small for their lines");
     }
     *graph = grown;
     #[cfg(test)]
     USED.with(|used| used.set(used.get() + 1));
-    let out = layout_grown(graph, Some(&ports));
+    let mut out = layout_grown(graph, Some(&ports));
     // A box of a part can grow more (see `layout_grown`).
     for (v, (node, rect)) in graph.nodes.iter_mut().zip(&out.nodes).enumerate() {
         let size = Size::new(rect.w, rect.h);
@@ -249,7 +344,17 @@ pub(crate) fn try_layout(
             node.ports = ports(v, size);
         }
     }
-    Ok(out)
+    out.fallbacks.extend(
+        dropped
+            .into_iter()
+            .enumerate()
+            .map(|(n, (edge, place))| Fallback {
+                edge,
+                place,
+                note: Some(n + 1),
+            }),
+    );
+    out
 }
 
 #[cfg(test)]
@@ -1154,10 +1259,10 @@ mod tests {
     }
 
     /// Each group has walls in each rank of its frame, so deep groups
-    /// give a number of units near the square of the depth. Deep groups
-    /// fall back.
+    /// give a number of units near the square of the depth. A group
+    /// deeper than `MAX_DEPTH` stands in a shallower group.
     #[test]
-    fn deep_groups_fall_back() {
+    fn deep_groups_stand_at_the_greatest_depth() {
         let nest = |depth: usize| {
             let groups: Vec<(Option<usize>, usize)> =
                 (0..depth).map(|g| (g.checked_sub(1), 0)).collect();
@@ -1165,6 +1270,33 @@ mod tests {
         };
         assert!(supports(&nest(MAX_DEPTH)));
         assert_eq!(unsupported(&nest(MAX_DEPTH + 1)), Err("deep groups"));
+        let (g, dropped) = supported(&nest(MAX_DEPTH + 5));
+        assert!(supports(&g));
+        assert_eq!(dropped, Vec::new());
+        assert_eq!(g.groups[MAX_DEPTH + 4].parent, Some(GroupId(MAX_DEPTH - 2)));
+        assert_eq!(g.groups[MAX_DEPTH - 1].parent, Some(GroupId(MAX_DEPTH - 2)));
+    }
+
+    /// A label without a place is a footnote, and a note without a place
+    /// is an ordinary node: the layout keeps each text.
+    #[test]
+    fn a_part_without_a_place_changes_and_keeps_its_text() {
+        // A label on an invisible edge, and a loop of a note
+        let mut g = sized(&[Size::new(5, 3); 3], &[(0, 1), (2, 0), (2, 2)]);
+        g.edges[0].visible = false;
+        g.edges[0].labels.middle = Some(Size::new(3, 1));
+        g.nodes[2].beside = Some((End::Node(NodeId(0)), Side::Right));
+        assert!(!supports(&g));
+        let mut laid = g.clone();
+        let out = try_layout(&mut laid, |_, size| Sides::off_corners(size), |_, _| {});
+        assert_eq!(out.violations, Vec::new());
+        assert_eq!(laid.nodes[2].beside, None);
+        let footnotes: Vec<_> = out
+            .fallbacks
+            .iter()
+            .map(|f| (f.edge, f.place, f.note))
+            .collect();
+        assert_eq!(footnotes, [(EdgeId(0), Place::Middle, Some(1))]);
     }
 
     // Input from a fuzz run (fz/143): the loop of an empty group had no

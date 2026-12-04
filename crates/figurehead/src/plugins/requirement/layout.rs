@@ -165,8 +165,7 @@ pub(crate) fn layout(database: &RequirementDatabase) -> RequirementLayoutResult 
             .collect(),
         spacing: SPACING,
     };
-    let out = crate::core::layered::try_layout(&mut graph, ports)
-        .unwrap_or_else(|_| graph::layout(&graph));
+    let out = crate::core::layered::try_layout(&mut graph, ports, |_, _| {});
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,

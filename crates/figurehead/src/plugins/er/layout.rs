@@ -193,8 +193,7 @@ pub(crate) fn layout(db: &ErDatabase) -> ErLayoutResult {
         spacing: SPACING,
     };
     let mut graph = graph;
-    let out = crate::core::layered::try_layout(&mut graph, ports)
-        .unwrap_or_else(|_| graph::layout_widened(&mut graph, 3, false, ports));
+    let out = crate::core::layered::try_layout(&mut graph, ports, |_, _| {});
     graph::debug_assert_sound(&graph, &out);
     debug!(
         width = out.size.w,
