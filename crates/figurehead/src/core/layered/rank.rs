@@ -62,6 +62,7 @@ pub(crate) fn rank(dag: Dag) -> Ranked {
     });
     let mut simplex = Simplex::new(n, arcs);
     simplex.solve();
+    simplex.pull_up();
     let mut rank = simplex.normalized();
     // A note stands in the rank of its target.
     for note in &dag.notes {
@@ -346,6 +347,33 @@ impl Simplex {
         }
     }
 
+    /// Move each node with the same weight of arcs in and out, and an arc
+    /// in that spans 2 ranks or more (an edge with a middle label), to its
+    /// first valid rank. The total length stays the same: with equal
+    /// costs, network simplex can leave the node one rank low, and the
+    /// labelled edge looks too long. The other nodes keep their ranks.
+    fn pull_up(&mut self) {
+        let mut order: Vec<usize> = (0..self.rank.len()).collect();
+        order.sort_by_key(|&v| self.rank[v]);
+        for v in order {
+            let (mut weight, mut first, mut long) = (0, None::<i64>, false);
+            for &k in &self.incident[v] {
+                let a = self.arcs[k];
+                if a.head == v {
+                    weight += a.weight;
+                    long |= a.minlen > 1;
+                    let r = self.rank[a.tail] + a.minlen;
+                    first = Some(first.map_or(r, |f| f.max(r)));
+                } else {
+                    weight -= a.weight;
+                }
+            }
+            if let Some(first) = first.filter(|_| weight == 0 && long) {
+                self.rank[v] = first;
+            }
+        }
+    }
+
     /// The ranks, with rank 0 first in each connected part
     fn normalized(&self) -> Vec<usize> {
         let mut least = vec![i64::MAX; self.roots.len()];
@@ -424,5 +452,17 @@ mod tests {
             assert!(ranked.rank[e.to] >= ranked.rank[e.from] + e.minlen);
         }
         assert!(time.as_secs_f64() < 0.5, "{time:?}");
+    }
+
+    /// The labelled sample: A -> B and A -> C and C -> D have labels
+    /// (minlen 2), B -> D has none. B has the same cost in ranks 2 and 3;
+    /// it stands in rank 2, next to its labelled source edge.
+    #[test]
+    fn a_tie_puts_the_node_next_to_its_labelled_source() {
+        let mut dag = acyclic(&graph(4, &[(0, 1), (0, 2), (1, 3), (2, 3)]));
+        for e in &mut dag.edges {
+            e.minlen = if (e.from, e.to) == (1, 3) { 1 } else { 2 };
+        }
+        assert_eq!(rank(dag).rank, [0, 2, 2, 4]);
     }
 }
