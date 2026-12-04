@@ -547,13 +547,36 @@ fn many_parallel_relationships_keep_labels_whole_and_lines_below() {
     // No line goes around the top of A: the drawing starts with its border.
     let first = out.lines().next().unwrap().trim();
     assert!(first.starts_with('┌') && first.ends_with('┐'), "in:\n{out}");
-    // Each label stands next to a line: the row above the label has a
-    // vertical line on the label or beside it.
+    // Each label stands next to its own line: follow the line from its
+    // port on A (the lines leave A in the order of the relationships) down
+    // to the row above the label.
     let grid: Vec<Vec<char>> = out.lines().map(|l| l.chars().collect()).collect();
+    let at = |x: usize, y: usize| grid[y].get(x).copied().unwrap_or(' ');
+    let follow = |mut x: usize, until: usize| {
+        let (mut y, mut step) = (3, 0i64);
+        while y < until {
+            match (step, at(x, y)) {
+                // Down: a corner turns the line to the side.
+                (0, '┘') => step = -1,
+                (0, '└') => step = 1,
+                (0, _) => {}
+                // Across: a corner turns the line down. A crossing shows
+                // only the vertical line.
+                (_, '┐' | '┌') => step = 0,
+                _ => {}
+            }
+            if step == 0 {
+                y += 1;
+            } else {
+                x = x.checked_add_signed(step as isize).unwrap();
+            }
+        }
+        x
+    };
     let lines: Vec<usize> = (0..grid[2].len()).filter(|&x| grid[2][x] == '┬').collect();
     assert_eq!(lines.len(), 8, "in:\n{out}");
     let mut spans: Vec<(usize, usize, usize)> = Vec::new();
-    for k in 0..lines.len() {
+    for (k, &port) in lines.iter().enumerate() {
         let label: Vec<char> = format!("relationship number {k}").chars().collect();
         let (y, start) = (0..grid.len())
             .find_map(|y| {
@@ -563,8 +586,12 @@ fn many_parallel_relationships_keep_labels_whole_and_lines_below() {
             .unwrap();
         let end = start + label.len() - 1;
         // ER pads a label with one space at each side.
-        let near = (start.saturating_sub(2)..=end + 2).any(|x| grid[y - 1].get(x) == Some(&'│'));
-        assert!(near, "label {k} is not next to its line in:\n{out}");
+        let x = follow(port, y - 1);
+        assert_eq!(at(x, y - 1), '│', "label {k} in:\n{out}");
+        assert!(
+            start <= x + 2 && x <= end + 2,
+            "label {k} is not next to its line in:\n{out}"
+        );
         spans.push((y, start, end));
     }
     // Two labels share a row only if they stand apart (1 column or more
