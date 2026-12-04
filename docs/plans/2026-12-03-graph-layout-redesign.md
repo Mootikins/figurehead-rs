@@ -219,8 +219,9 @@ side of each group when three groups each join the other two in one gap (the sho
 (Group 2 to Group 5) and rv-p5/gen/513 (C3 to [*]). The cause of fz/1927 is confirmed; the other three
 show the same group pattern. The fix: route such a line around the group, in a gap outside its ranks.
 
-The route stage still has the lane runs and the rank gaps of the old placement. C4 gives no lanes,
-so this code does not run. Delete it when the route stage changes next.
+After the review of P6, the route stage has no lane runs, no turned edges and no ranks of the old
+placement (`Placement` holds the size and the rectangles only). The C4 output did not change: the
+46 C4 inputs of the tests and the samples give the same bytes as before, in Unicode and in ASCII.
 
 ## 6a. Target width (P7)
 

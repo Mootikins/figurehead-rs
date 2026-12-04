@@ -29,7 +29,7 @@ pub(crate) use draw::{draw_routes, EdgeGlyphs, Lines, Mark};
 pub(crate) use labels::{place_labels, Place, Unplaced};
 pub(crate) use order::{crossings, sort_layer};
 pub(crate) use own::{flows, layout as own_layout};
-pub(crate) use place::{Placement, Ranks};
+pub(crate) use place::Placement;
 pub(crate) use rank::turned;
 pub(crate) use route::{route, Boxes, Occupied, Routed};
 pub(crate) use texts::{label_texts, padded_size, problems, with_footnotes};
@@ -538,9 +538,6 @@ pub(crate) fn layout_placed(
             size,
             nodes,
             groups,
-            reversed: vec![false; edges.len()],
-            lanes: vec![Vec::new(); edges.len()],
-            ranks: Ranks::default(),
         },
     )
     .grown(margin);

@@ -89,11 +89,6 @@ pub(crate) struct Boxes {
     pub node_group: Vec<Option<GroupId>>,
     pub groups: Vec<GroupBox>,
     pub group_parent: Vec<Option<GroupId>>,
-    /// The lane cells of each edge (see `Placement::lanes`). Empty lists
-    /// for a placement without lanes.
-    pub lanes: Vec<Vec<Rect>>,
-    /// True for each edge that the placement turned
-    pub reversed: Vec<bool>,
 }
 
 impl Boxes {
@@ -108,8 +103,6 @@ impl Boxes {
             node_group: (0..count).map(|v| graph.group_of(NodeId(v))).collect(),
             groups: placed.groups,
             group_parent: graph.groups.iter().map(|g| g.parent).collect(),
-            lanes: placed.lanes,
-            reversed: placed.reversed,
         }
     }
 
@@ -125,7 +118,6 @@ impl Boxes {
             shift(&mut b.title);
             b.dividers.iter_mut().for_each(|x| *x += m);
         }
-        self.lanes.iter_mut().flatten().for_each(shift);
         self.size = Size::new(self.size.w + 2 * m, self.size.h + 2 * m);
         self
     }
@@ -171,19 +163,6 @@ pub(crate) struct Routed {
     pub occupied: Occupied,
 }
 
-/// The part of an edge where the route stage found no path.
-///
-/// A route has one segment more than its lane runs: segment `k` goes from
-/// terminal `k` to terminal `k + 1`. Terminal 0 is the start end, terminal
-/// `k` (for `1 <= k <= lanes`) is lane run `k - 1`, and the last terminal is
-/// the end. Thus segment 0 is the gap after the start end, and segment
-/// `lanes` is the gap before the end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Stuck {
-    pub edge: EdgeId,
-    pub segment: usize,
-}
-
 /// The cells that the boxes and the routes take, for the label stage. The
 /// coordinates are the coordinates of the boxes.
 #[derive(Debug)]
@@ -227,18 +206,6 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
     let mut grid = Grid {
         visits: FastMap::default(),
     };
-    let runs: Vec<Vec<Run>> = edges
-        .iter()
-        .enumerate()
-        .map(|(e, edge)| bridged(lane_runs(boxes, edge, &boxes.lanes[e]), &statics))
-        .collect();
-    for (e, edge) in edges.iter().enumerate() {
-        if edge.visible {
-            for run in &runs[e] {
-                grid.add_run(edges, e, run);
-            }
-        }
-    }
 
     let mut routes: Vec<Option<Route>> = vec![None; edges.len()];
     let mut stuck = Vec::new();
@@ -272,13 +239,10 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
             edge: e,
             wall: boxes.wall(&edges[e]),
         };
-        let (cells, fallback) = match search.edge_cells(&runs[e]) {
-            Ok(cells) => (cells, false),
-            Err(segment) => {
-                stuck.push(Stuck {
-                    edge: EdgeId(e),
-                    segment,
-                });
+        let (cells, fallback) = match search.edge_cells() {
+            Some(cells) => (cells, false),
+            None => {
+                stuck.push(EdgeId(e));
                 // The search of `route_fallbacks` replaces it.
                 (search.direct(), true)
             }
@@ -287,7 +251,7 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
         // it after the last round, so other routes and labels need not go
         // around it.
         if !fallback {
-            grid.add_route(edges, e, &cells, &runs[e]);
+            grid.add_route(edges, e, &cells);
         }
         let edge = &edges[e];
         let toward = (
@@ -297,17 +261,17 @@ pub(crate) fn route(boxes: &Boxes, edges: &[Edge]) -> Routed {
         routes[e] = Some(Route {
             cells: Path::from_cells(&cells),
             labels: EdgeLabels::default(),
-            reversed: boxes.reversed[e],
+            reversed: false,
             fallback,
             toward,
         });
     }
-    stuck.sort_unstable_by_key(|s: &Stuck| s.edge);
+    stuck.sort_unstable();
     let violations = stuck
         .iter()
-        .map(|s| Violation {
+        .map(|&edge| Violation {
             rule: Rule::Path,
-            item: Item::Edge(s.edge),
+            item: Item::Edge(edge),
             other: None,
         })
         .collect();
@@ -330,21 +294,9 @@ pub(crate) fn route_fallbacks(
     let mut grid = Grid {
         visits: FastMap::default(),
     };
-    let runs: Vec<Vec<Run>> = edges
-        .iter()
-        .enumerate()
-        .map(|(e, edge)| bridged(lane_runs(boxes, edge, &boxes.lanes[e]), &statics))
-        .collect();
-    for (e, edge) in edges.iter().enumerate() {
-        if edge.visible {
-            for run in &runs[e] {
-                grid.add_run(edges, e, run);
-            }
-        }
-    }
     for (e, route) in routes.iter().enumerate() {
         if let Some(route) = route.as_ref().filter(|r| !r.fallback) {
-            grid.add_route(edges, e, &route.cells.to_vec(), &runs[e]);
+            grid.add_route(edges, e, &route.cells.to_vec());
         }
     }
     let failed: Vec<usize> = (0..routes.len())
@@ -374,7 +326,7 @@ pub(crate) fn route_fallbacks(
                 route.cells = Path::from_cells(&cells);
             }
             // The next fallback routes go around this one.
-            grid.add_route(edges, e, &route.cells.to_vec(), &runs[e]);
+            grid.add_route(edges, e, &route.cells.to_vec());
         }
     }
     Occupied { statics, grid }
@@ -469,131 +421,15 @@ impl Grid {
         }
     }
 
-    fn add_run(&mut self, edges: &[Edge], e: usize, run: &Run) {
-        for &cell in &run.cells {
-            self.add(cell, e, &edges[e], Some(Axis::of(run.dir)), None);
-        }
-    }
-
-    /// Remove the record of edge `e` from `cell`
-    fn remove(&mut self, cell: (usize, usize), e: usize, edge: &Edge) {
-        let Some(classes) = self.visits.get_mut(&cell) else {
-            return;
-        };
-        for class in classes.iter_mut() {
-            if let Ok(k) = class.edges.binary_search(&e) {
-                class.edges.remove(k);
-                let k = class.froms.partition_point(|f| *f < edge.from);
-                class.froms.remove(k);
-            }
-        }
-        classes.retain(|c| !c.edges.is_empty());
-    }
-
-    /// Record the cells of a route. The lane cells are in the grid already,
-    /// as straight cells without a mark. A lane cell that is an end of the
-    /// route (possible with gaps of 0) gets its real record.
-    fn add_route(&mut self, edges: &[Edge], e: usize, cells: &[(usize, usize)], runs: &[Run]) {
+    /// Record the cells of a route
+    fn add_route(&mut self, edges: &[Edge], e: usize, cells: &[(usize, usize)]) {
         let edge = &edges[e];
-        let lane: FastMap<(usize, usize), Axis> = runs
-            .iter()
-            .flat_map(|r| r.cells.iter().map(move |&c| (c, Axis::of(r.dir))))
-            .collect();
         for (k, &cell) in cells.iter().enumerate() {
             let straight = straight_at(cells, k);
             let mark = mark_at(edge, k, cells.len());
-            if let Some(&axis) = lane.get(&cell) {
-                if straight == Some(axis) && mark.is_none() {
-                    continue;
-                }
-                self.remove(cell, e, edge);
-            }
             self.add(cell, e, edge, straight, mark);
         }
     }
-}
-
-/// The cells of one lane rectangle, in the order of travel
-#[derive(Debug, Clone)]
-struct Run {
-    cells: Vec<(usize, usize)>,
-    dir: Dir,
-}
-
-/// The runs with the gap cells between two runs in one line.
-///
-/// When two runs of a lane follow each other in one column (one row in LR
-/// and RL), the gap cells between them belong to the first run, if no box
-/// is there and a border there is crossed straight. The stage records them
-/// with the lane, so that another route crosses them only straight and
-/// does not turn in them. Then the lane keeps its column through the gap.
-fn bridged(mut runs: Vec<Run>, statics: &Statics) -> Vec<Run> {
-    for k in 1..runs.len() {
-        let (exit, enter, dir) = (
-            runs[k - 1].cells[runs[k - 1].cells.len() - 1],
-            runs[k].cells[0],
-            runs[k].dir,
-        );
-        if runs[k - 1].dir != dir {
-            continue;
-        }
-        let mut gap = Vec::new();
-        let mut at = exit;
-        let open = loop {
-            let Some(next) = dir.step(at.0, at.1) else {
-                break false;
-            };
-            if next == enter {
-                break true;
-            }
-            if next.0 >= statics.size.w || next.1 >= statics.size.h {
-                break false;
-            }
-            let fixed = statics.raster(Rect::new(next.0, next.1, 1, 1))[0];
-            let ok = match fixed {
-                Fixed::Free => true,
-                Fixed::CrossAcross => dir.is_horizontal(),
-                Fixed::CrossDown => !dir.is_horizontal(),
-                Fixed::Blocked => false,
-            };
-            if !ok {
-                break false;
-            }
-            gap.push(next);
-            at = next;
-        };
-        if open {
-            runs[k - 1].cells.extend(gap);
-        }
-    }
-    runs
-}
-
-/// The lane rectangles of an edge as runs. The ranks give the axis of a
-/// run: down in TB and BT, across in LR and RL. The box or the lane before
-/// the run gives its direction on that axis.
-fn lane_runs(boxes: &Boxes, edge: &Edge, lanes: &[Rect]) -> Vec<Run> {
-    let down = matches!(boxes.direction, Direction::TopDown | Direction::BottomUp);
-    let mut before = end_rect(boxes, edge.from);
-    lanes
-        .iter()
-        .map(|&lane| {
-            let dir = match (down, before.bottom() <= lane.y, before.right() <= lane.x) {
-                (true, true, _) => Dir::Down,
-                (true, false, _) => Dir::Up,
-                (false, _, true) => Dir::Right,
-                (false, _, false) => Dir::Left,
-            };
-            let mut cells: Vec<(usize, usize)> = (lane.y..lane.bottom())
-                .flat_map(|y| (lane.x..lane.right()).map(move |x| (x, y)))
-                .collect();
-            if matches!(dir, Dir::Up | Dir::Left) {
-                cells.reverse();
-            }
-            before = lane;
-            Run { cells, dir }
-        })
-        .collect()
 }
 
 /// The side of `cell` where the box of `end` is. The cell is next to the
@@ -830,11 +666,9 @@ impl Search<'_> {
         &self.edges[self.edge]
     }
 
-    /// The route of the edge: from the start ports through each lane run
-    /// to the end ports
-    /// The route of the edge, or the segment where no search found a path
-    /// (see `Stuck`)
-    fn edge_cells(&self, runs: &[Run]) -> Result<Vec<(usize, usize)>, usize> {
+    /// The route of the edge from its start ports to its end ports, or
+    /// `None` if no search finds a path
+    fn edge_cells(&self) -> Option<Vec<(usize, usize)>> {
         let edge = self.this();
         let start_mark = edge.marks.start.map(|m| (edge.from, m));
         let end_mark = edge.marks.end.map(|m| (edge.to, m));
@@ -844,32 +678,6 @@ impl Search<'_> {
         }
         let mut cells: Vec<(usize, usize)> = Vec::new();
         let mut used: FastSet<(usize, usize)> = FastSet::default();
-        for (segment, run) in runs.iter().enumerate() {
-            let goal = Terminal {
-                cell: run.cells[0],
-                dir: run.dir,
-                mark: None,
-                side: None,
-            };
-            // Most lanes keep their column from rank to rank: the route then
-            // goes straight through the gap, without a search.
-            let path = match (cells.last(), &starts[..]) {
-                (Some(&last), [only]) if only.dir == run.dir => self.straight(last, &goal, &used),
-                _ => None,
-            };
-            let path = match path {
-                Some(path) => path,
-                None => self.find(&starts, &[goal], &used).ok_or(segment)?,
-            };
-            append(&mut cells, &mut used, path);
-            append(&mut cells, &mut used, run.cells.clone());
-            starts = vec![Terminal {
-                cell: run.cells[run.cells.len() - 1],
-                dir: run.dir,
-                mark: None,
-                side: None,
-            }];
-        }
         let mut goals = self.ports(edge.to, edge.from, false, end_mark);
         if edge.alone {
             self.spread(&mut goals, edge.labels.end);
@@ -897,40 +705,35 @@ impl Search<'_> {
                         .collect();
                     self.find(&starts, &goals, &FastSet::default())
                 })
-                .min_by_key(Vec::len)
-                .ok_or(0);
+                .min_by_key(Vec::len);
         }
         // Trunk preference: a goal that is the end cell of a sibling route
         // that this edge can share (see `trunk_at`), or a start that is the
         // start cell of one, so that the lines of one box join one trunk
         // and one mark, as the inheritance lines of a UML tree.
-        let near = runs.is_empty();
-        let path = self
-            .find(&starts, &goals, &used)
-            .map(|direct| {
-                let pick = |list: &[Terminal], start: bool| -> Vec<Terminal> {
-                    list.iter()
-                        .filter(|t| near && self.trunk_at(t, start))
-                        .cloned()
-                        .collect()
-                };
-                let (trunk_goals, trunk_starts) = (pick(&goals, false), pick(&starts, true));
-                let direct = if trunk_goals.is_empty() {
-                    direct
-                } else {
-                    let path = self.find(&starts, &trunk_goals, &used);
-                    self.joined(direct, path, &goals, false)
-                };
-                if trunk_starts.is_empty() {
-                    direct
-                } else {
-                    let path = self.find(&trunk_starts, &goals, &used);
-                    self.joined(direct, path, &starts, true)
-                }
-            })
-            .ok_or(runs.len())?;
+        let path = self.find(&starts, &goals, &used).map(|direct| {
+            let pick = |list: &[Terminal], start: bool| -> Vec<Terminal> {
+                list.iter()
+                    .filter(|t| self.trunk_at(t, start))
+                    .cloned()
+                    .collect()
+            };
+            let (trunk_goals, trunk_starts) = (pick(&goals, false), pick(&starts, true));
+            let direct = if trunk_goals.is_empty() {
+                direct
+            } else {
+                let path = self.find(&starts, &trunk_goals, &used);
+                self.joined(direct, path, &goals, false)
+            };
+            if trunk_starts.is_empty() {
+                direct
+            } else {
+                let path = self.find(&trunk_starts, &goals, &used);
+                self.joined(direct, path, &starts, true)
+            }
+        })?;
         append(&mut cells, &mut used, path);
-        Ok(cells)
+        Some(cells)
     }
 
     /// `path` (into a trunk) instead of `direct`, if it meets the box at
@@ -986,7 +789,6 @@ impl Search<'_> {
         let this = self.this();
         let boxes = self.boxes;
         // In the next rank, not turned
-        let near = |e: usize| !boxes.reversed[e] && boxes.lanes[e].is_empty();
         let rank_span = |end: End| {
             let r = end_rect(boxes, end);
             match boxes.direction {
@@ -998,7 +800,7 @@ impl Search<'_> {
         let own = rank_span(far(this));
         let sibling = |e: usize| {
             let other = rank_span(far(&self.edges[e]));
-            e != self.edge && near(e) && other.0 < own.1 && own.0 < other.1
+            e != self.edge && other.0 < own.1 && own.0 < other.1
         };
         let same_end = |c: &Class| {
             if start {
@@ -1011,7 +813,6 @@ impl Search<'_> {
         // fan of lines without a mark keeps its own ports.
         t.mark.is_some()
             && this.shares()
-            && near(self.edge)
             && self.grid.visits.get(&t.cell).is_some_and(|classes| {
                 classes.iter().any(|c| {
                     !c.alone
@@ -1022,47 +823,6 @@ impl Search<'_> {
                         && c.edges.iter().any(|&e| sibling(e))
                 })
             })
-    }
-
-    /// The straight path from `from` to the goal, in the direction of the
-    /// goal, if each cell obeys the rules
-    fn straight(
-        &self,
-        from: (usize, usize),
-        goal: &Terminal,
-        used: &FastSet<(usize, usize)>,
-    ) -> Option<Vec<(usize, usize)>> {
-        let dir = goal.dir;
-        // The goal must be on the line from `from` in the direction `dir`.
-        let (dx, dy) = (goal.cell.0.cmp(&from.0), goal.cell.1.cmp(&from.1));
-        let aligned = match dir {
-            Dir::Down => dx.is_eq() && dy.is_gt(),
-            Dir::Up => dx.is_eq() && dy.is_lt(),
-            Dir::Right => dy.is_eq() && dx.is_gt(),
-            Dir::Left => dy.is_eq() && dx.is_lt(),
-        };
-        if !aligned {
-            return None;
-        }
-        let mut path = vec![from];
-        let mut at = from;
-        while at != goal.cell {
-            at = dir.step(at.0, at.1)?;
-            if at.0 >= self.statics.size.w || at.1 >= self.statics.size.h {
-                return None;
-            }
-            let kind = self.statics.raster(Rect::new(at.0, at.1, 1, 1))[0];
-            let ok = if at == goal.cell {
-                self.rule(at, kind, dir, Some(goal.mark)) == Pass::Free
-            } else {
-                !used.contains(&at) && self.rule(at, kind, dir, None) != Pass::Blocked
-            };
-            if !ok {
-                return None;
-            }
-            path.push(at);
-        }
-        Some(path)
     }
 
     /// A route for an edge with no legal route: it can cross and run on

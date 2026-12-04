@@ -42,8 +42,6 @@ pub(crate) struct Unplaced {
     pub note: Option<usize>,
 }
 
-impl Unplaced {}
-
 /// Find a rectangle for each requested label of each routed edge.
 ///
 /// `size` is the size of the layout. The result has the labels of each
