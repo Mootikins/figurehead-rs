@@ -197,7 +197,10 @@ pub(crate) fn draw_routes(
             kinds.push(g.lines);
             // A cell keeps a line index in 3 bits, and `DOWN` keeps the
             // index plus one: 7 kinds of lines at most.
-            assert!(kinds.len() <= 7, "more than 7 kinds of lines in one drawing");
+            assert!(
+                kinds.len() <= 7,
+                "more than 7 kinds of lines in one drawing"
+            );
             kinds.len() - 1
         });
         path.clear();

@@ -176,6 +176,8 @@ fn route_gap(pins: &[(usize, usize)], walls: &[usize]) -> Gap {
     used.sort_unstable();
     used.dedup();
     let mut runs: Vec<(usize, usize)> = Vec::new();
+    // The column where each run goes down to the bottom
+    let mut downs: Vec<usize> = Vec::new();
     let mut after: Vec<Vec<usize>> = Vec::new();
     // The first run and the free column of each net
     let mut first = vec![0; nets.len()];
@@ -192,10 +194,12 @@ fn route_gap(pins: &[(usize, usize)], walls: &[usize]) -> Gap {
             free[n] = Some(f);
             runs.push(span(&mut tops().chain([f])));
             runs.push(span(&mut [f, bottom(n)].into_iter()));
+            downs.extend([f, bottom(n)]);
             after.push(vec![runs.len() - 1]);
             after.push(Vec::new());
         } else {
             runs.push(span(&mut tops().chain([bottom(n)])));
+            downs.push(bottom(n));
             after.push(Vec::new());
         }
     }
@@ -205,9 +209,36 @@ fn route_gap(pins: &[(usize, usize)], walls: &[usize]) -> Gap {
         }
     }
 
-    // The left-edge router: each track takes the ready runs from the left,
-    // with a free cell between two runs. A run is ready when each run that
-    // must be above it has a track before this one.
+    // Of two runs that go right and overlap, the one that comes in further
+    // right takes the higher track: then neither run crosses the line in
+    // to the other (and the mirror for runs that go left). Each run gets
+    // this order with the next run of its direction, if no constraint is
+    // against it.
+    let mut seen = vec![usize::MAX; runs.len()];
+    for right in [true, false] {
+        let mut way: Vec<usize> = (0..runs.len())
+            .filter(|&r| runs[r].0 != runs[r].1 && (downs[r] == runs[r].1) == right)
+            .collect();
+        // From the run that must be highest
+        way.sort_unstable_by_key(|&r| {
+            if right {
+                std::cmp::Reverse(runs[r].0)
+            } else {
+                std::cmp::Reverse(usize::MAX - runs[r].1)
+            }
+        });
+        for (k, w) in way.windows(2).enumerate() {
+            let (a, b) = (w[0], w[1]);
+            let overlap = runs[a].0 <= runs[b].1 + 1 && runs[b].0 <= runs[a].1 + 1;
+            if overlap && !reaches(&after, b, a, &mut seen, 2 * k + usize::from(right)) {
+                after[a].push(b);
+            }
+        }
+    }
+
+    // The router: each track takes the ready runs that fit, with a free
+    // cell between two runs. A run is ready when each run that must be
+    // above it has a track before this one.
     let mut waiting = vec![0usize; runs.len()];
     for list in &after {
         for &r in list {
@@ -221,14 +252,18 @@ fn route_gap(pins: &[(usize, usize)], walls: &[usize]) -> Gap {
         ready.sort_unstable_by_key(|&r| (runs[r], r));
         let mut later = Vec::new();
         let mut next = Vec::new();
-        let mut end: Option<usize> = None;
+        // The runs of this track, sorted by their columns
+        let mut taken: Vec<(usize, usize)> = Vec::new();
         for r in ready {
             let (lo, hi) = runs[r];
-            if end.is_some_and(|e| lo <= e + 1) {
+            let at = taken.partition_point(|t| t.0 < lo);
+            let clear = taken.get(at).is_none_or(|t| hi + 1 < t.0)
+                && at.checked_sub(1).is_none_or(|p| taken[p].1 + 1 < lo);
+            if !clear {
                 later.push(r);
                 continue;
             }
-            end = Some(hi);
+            taken.insert(at, (lo, hi));
             track_of[r] = tracks;
             for &q in &after[r] {
                 waiting[q] -= 1;
@@ -271,6 +306,25 @@ fn route_gap(pins: &[(usize, usize)], walls: &[usize]) -> Gap {
         }
     }
     Gap { tracks, segments }
+}
+
+/// True if a path of `next` goes from `from` to `to`. `seen` marks the
+/// visited runs with `mark`, so that one vector serves each search.
+fn reaches(next: &[Vec<usize>], from: usize, to: usize, seen: &mut [usize], mark: usize) -> bool {
+    let mut stack = vec![from];
+    seen[from] = mark;
+    while let Some(u) = stack.pop() {
+        if u == to {
+            return true;
+        }
+        for &w in &next[u] {
+            if seen[w] != mark {
+                seen[w] = mark;
+                stack.push(w);
+            }
+        }
+    }
+    false
 }
 
 /// True for each net in a cycle of the constraints, or between two
