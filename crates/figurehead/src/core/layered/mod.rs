@@ -279,7 +279,7 @@ fn supported(graph: &Graph) -> (Graph, Vec<(EdgeId, Place)>) {
 
 /// Lay out a graph that the layered layout `supports`. Each broken rule
 /// of the result is in its violations. A group with its own direction
-/// gets its own layout first (`own_layout`), as in the current core.
+/// gets its own layout first (`own_layout`).
 #[cfg(test)]
 pub(crate) fn layout(graph: &Graph) -> Layout {
     layout_grown(graph, None)
@@ -873,8 +873,7 @@ mod tests {
     }
 
     // Input from a fuzz run (fz/1500): a note after a node with a self
-    // loop. The loop goes around the side before the node, as in the
-    // current core.
+    // loop. The loop goes around the side before the node.
     #[test]
     fn the_loops_of_a_node_go_around_the_side_without_its_note() {
         for direction in [Direction::TopDown, Direction::LeftRight] {
@@ -1074,7 +1073,7 @@ mod tests {
 
     // Two notes on one side of a node (classchart.html#12): the first
     // stands next to the node, and the line of the second goes below the
-    // rank, as in the current core. The loops of the node go around the
+    // rank. The loops of the node go around the
     // other side.
     #[test]
     fn a_second_note_on_one_side_has_a_line_below_the_rank() {
@@ -1641,8 +1640,7 @@ mod tests {
     }
 
     /// Print the crossings after the order stage and the stage times for
-    /// each file of a corpus, and the crossings of the order stage of the
-    /// current core. Run it with
+    /// each file of a corpus. Run it with
     /// `FIGUREHEAD_CORPUS=DIR cargo test --release -p figurehead layered::tests::corpus -- --ignored --nocapture`.
     #[test]
     #[ignore = "a measurement: set FIGUREHEAD_CORPUS"]

@@ -1,21 +1,17 @@
 //! The route stage: a path of cells for each visible edge.
 //!
-//! [`route`] reads [`Boxes`]: the boxes, their ports, the group tree and
-//! the lanes. `Boxes::new` makes them from a graph and the placement of a
-//! plugin (C4, see `layout_placed`).
+//! Only C4 uses this stage: the layered layout has its own routes.
+//! [`route`] reads [`Boxes`]: the boxes, their ports and the group tree.
+//! `Boxes::new` makes them from a graph and the placement of the plugin
+//! (see `layout_placed`).
 //!
 //! The work of one edge:
 //!
-//! 1. The placement gives a lane to each edge that crosses ranks. The route
-//!    goes straight through each lane cell. Before the first edge, the
-//!    stage records all lane cells, so that no other route takes them.
-//! 2. Between two lane cells, and between an end and a lane cell, the
-//!    stage searches a small window around the two terminals with the
-//!    router (`router.rs`). If the window has no route, the stage tries a
-//!    larger window, up to 48 cells around the terminals. An edge without a lane (an
-//!    edge between adjacent ranks, a self loop, an edge to a group or a
-//!    note) is one search from its start ports to its end ports.
-//! 3. If no search finds a route, the edge gets a direct route and a
+//! 1. The stage searches a path from the start ports to the end ports with
+//!    the router (`router.rs`). The search starts in a small window around
+//!    the two ends. If the window has no route, the search takes a larger
+//!    window, up to the full layout.
+//! 2. If no search finds a route, the edge gets a direct route and a
 //!    `Violation`.
 //!
 //! The rules of a cell, the same rules that `check` tests:
@@ -31,17 +27,15 @@
 //!   straight (R4). An edge between a group and a member ends inside the
 //!   border.
 //!
-//! Each route lists the lane cells that it shares with other routes, so
-//! many edges to one end give n² cells in the output. A route stays one
+//! Each route lists the cells that it shares with other routes, so many
+//! edges to one end give n² cells in the output. A route stays one
 //! whole path, because the rules (R4, R6) and the label stage read it
 //! whole; `draw_routes` draws each shared cell one time.
 //!
 //! Known limit: the ports. Each edge needs a port cell at each end, except
 //! where edges share a trunk, and a self loop needs two port cells of one
 //! box. A 5 x 5 node has about 12 port cells, so it has room for about 6
-//! self loops. No retry adds ports: such an edge keeps a `Violation`. Of 77
-//! failed edges in 2000 random plain graphs, 70 are self loops on nodes
-//! with 7 to 13 loops, and 3 are parallel edges in a set of 7.
+//! self loops. No stage adds ports: such an edge keeps a `Violation`.
 
 use std::ops::Range;
 
@@ -79,7 +73,7 @@ const GOAL_ROUNDS: usize = 4;
 /// The input of the route stage
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Boxes {
-    /// The direction of the ranks: the axis of the lane cells
+    /// The direction of the graph: the axis of the trunks (see `trunk_at`)
     pub direction: Direction,
     pub size: Size,
     pub nodes: Vec<Rect>,
@@ -344,7 +338,7 @@ impl Axis {
 
 /// The routes in one cell with the same target end, style, axis and mark.
 ///
-/// Many edges can share one lane cell. One class for all of them keeps the
+/// Many edges can share one cell. One class for all of them keeps the
 /// test of a cell short: a binary search, not a loop over each edge.
 #[derive(Debug, Clone)]
 struct Class {
@@ -640,8 +634,7 @@ struct Terminal {
     dir: Dir,
     /// The end whose mark the cell holds
     mark: Option<CellMark>,
-    /// The side of the box that the cell is next to. `None` for the end of
-    /// a lane run
+    /// The side of the box that the cell is next to
     side: Option<Side>,
 }
 
@@ -788,7 +781,6 @@ impl Search<'_> {
     fn trunk_at(&self, t: &Terminal, start: bool) -> bool {
         let this = self.this();
         let boxes = self.boxes;
-        // In the next rank, not turned
         let rank_span = |end: End| {
             let r = end_rect(boxes, end);
             match boxes.direction {
@@ -1291,7 +1283,7 @@ impl Search<'_> {
         for c in self.grid.visits.get(&cell).into_iter().flatten() {
             let own = c.edges.binary_search(&self.edge).is_ok();
             if own && terminal.is_none() {
-                // A lane cell of this edge: only as a terminal.
+                // A cell of this edge: only as a terminal.
                 return Pass::Blocked;
             }
             let others = c.edges.len() - usize::from(own);

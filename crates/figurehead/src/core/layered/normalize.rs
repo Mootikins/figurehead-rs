@@ -72,7 +72,7 @@ pub(crate) struct Layered {
     /// its lower side: each label and a free cell
     pub loop_start: Vec<usize>,
     /// True for a node with a note after it: its self loops go around its
-    /// side before it, as in the current core
+    /// side before it
     pub loop_before: Vec<bool>,
 }
 

@@ -145,8 +145,8 @@ pub(crate) fn check(graph: &Graph, layout: &Layout) -> Vec<Violation> {
 
 /// The routes that cross the frame of a group with no end of their edge
 /// inside it (R5 for the layered layout): such a route goes around the
-/// group. The current core does not obey this rule, so it is not a part
-/// of `check`.
+/// group. The route stage of C4 does not obey this rule, so it is not a
+/// part of `check`.
 pub(crate) fn foreign_frames(graph: &Graph, layout: &Layout) -> Vec<Violation> {
     let mut found = Vec::new();
     for (i, (edge, route)) in graph.edges.iter().zip(&layout.edges).enumerate() {
