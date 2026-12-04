@@ -64,6 +64,12 @@ impl Frame {
         }
     }
 
+    /// The frame cell of drawing cell `(x, y)`, in a frame of `rows` rows
+    pub fn uncell(self, (x, y): (usize, usize), rows: usize) -> (usize, usize) {
+        let (column, row) = if self.across_y { (y, x) } else { (x, y) };
+        (column, if self.flip { rows - 1 - row } else { row })
+    }
+
     /// The drawing size of a frame of `columns` and `rows`
     pub fn extent(self, columns: usize, rows: usize) -> Size {
         let (w, h) = if self.across_y {

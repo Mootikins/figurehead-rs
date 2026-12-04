@@ -117,8 +117,18 @@ pub(crate) fn position(ordered: Ordered) -> Positioned {
     }
 }
 
-/// The free cells between unit `a` and the next unit `b` of its layer
+/// The free cells between unit `a` and the next unit `b` of its layer.
+/// The self loops of `a` go around its side after it: one column for
+/// each loop, and one more.
 fn gap(l: &Layered, a: usize, b: usize) -> usize {
+    let base = base_gap(l, a, b);
+    match l.looped[a] {
+        0 => base,
+        loops => base.max(1) + loops + 1,
+    }
+}
+
+fn base_gap(l: &Layered, a: usize, b: usize) -> usize {
     let nest = &l.nest;
     let wall = |u: usize| (u >= l.walls).then(|| l.wall[u - l.walls]);
     // The padding inside a wall; a title on the left wall needs its rows.

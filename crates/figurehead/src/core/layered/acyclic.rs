@@ -138,6 +138,8 @@ pub(crate) struct Dag {
     /// The edges to a group that cannot meet its border: they have no route.
     pub unranked: Vec<EdgeId>,
     pub notes: Vec<Note>,
+    /// The self loops, as (node, edge)
+    pub loops: Vec<(usize, EdgeId)>,
 }
 
 /// Reverse the edges that close a cycle in a depth-first search.
@@ -334,6 +336,15 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         nest,
         unranked,
         notes,
+        loops: graph
+            .edges
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match (e.from, e.to) {
+                (End::Node(a), End::Node(b)) if a == b => Some((a.0, EdgeId(i))),
+                _ => None,
+            })
+            .collect(),
     }
 }
 

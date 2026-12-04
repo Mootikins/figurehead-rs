@@ -55,6 +55,10 @@ pub(crate) struct Layered {
     pub notes: Vec<Note>,
     /// The target of each note unit
     pub beside: Vec<Option<usize>>,
+    /// The self loops, as (node, edge)
+    pub loops: Vec<(usize, EdgeId)>,
+    /// The number of self loops of each unit
+    pub looped: Vec<usize>,
 }
 
 pub(crate) fn normalize(ranked: Ranked) -> Layered {
@@ -140,6 +144,10 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
             up[w[1]].push(w[0]);
         }
     }
+    let mut looped = vec![0; rank.len()];
+    for &(v, _) in &dag.loops {
+        looped[v] += 1;
+    }
     let mut beside = vec![None; rank.len()];
     for n in &dag.notes {
         beside[n.node] = Some(n.target);
@@ -160,6 +168,8 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
         unranked: dag.unranked,
         beside,
         notes: dag.notes,
+        loops: dag.loops,
+        looped,
         chains,
         labels,
     }

@@ -51,6 +51,11 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
                     end: l.width[v],
                 },
             };
+            // The self loops take the last cells of the lower side.
+            let span = Span {
+                end: span.end.saturating_sub(if lower { l.looped[v] } else { 0 }),
+                ..span
+            };
             let cells = span.end.saturating_sub(span.start);
             let widths: Vec<usize> = items
                 .iter()
@@ -105,7 +110,8 @@ pub(crate) fn ports(positioned: Positioned, graph: &Graph) -> Ported {
 
 /// The number of cells that the lower side and the upper side of each
 /// node need at least: one for each group of edges that can share a cell,
-/// or a cell for each edge and each start or end label on the side
+/// or a cell for each edge and each start or end label on the side, and
+/// a cell for each self loop on the lower side
 pub(crate) fn need(l: &Layered) -> Vec<[usize; 2]> {
     let side = |items: &[(usize, usize)], lower: bool| {
         let widths = items.iter().map(|&(k, _)| label_width(l, k, lower));
@@ -117,7 +123,8 @@ pub(crate) fn need(l: &Layered) -> Vec<[usize; 2]> {
     };
     at_sides(l)
         .iter()
-        .map(|[below, above]| [side(below, true), side(above, false)])
+        .enumerate()
+        .map(|(v, [below, above])| [side(below, true) + l.looped[v], side(above, false)])
         .collect()
 }
 

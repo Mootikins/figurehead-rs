@@ -45,10 +45,11 @@ use crate::core::graph::{
 use frame::Frame;
 
 /// True if the layered layout can lay out `graph`: no `Row` group, no
-/// self loop, no edge between a group and a part of it, and no label on
-/// an invisible edge. A note stands beside a node, across the ranks, and
-/// has one edge: to its target. A side of a node has one note at most.
-// shortcut: phase P4 adds the self loops and the Row groups.
+/// self loop of a group or with a label, no edge between a group and a
+/// part of it, and no label on an invisible edge. A note stands beside a node, across the ranks, and
+/// has one edge: to its target. A side of a node has one note at most, and
+/// no note stands after a node with a self loop.
+// shortcut: phase P4 adds the Row groups.
 pub(crate) fn supports(graph: &Graph) -> bool {
     let holds = |outer: End, inner: End| matches!(outer, End::Group(g) if graph.inside(inner, g));
     let flows = flows(graph);
@@ -67,8 +68,15 @@ pub(crate) fn supports(graph: &Graph) -> bool {
     let good_note = |e: &Edge| match (note(e.from), note(e.to)) {
         (None, None) => true,
         (Some((v, (target, side))), None) => {
-            let across = Frame::of(direction(v)).across_y;
+            let frame = Frame::of(direction(v));
+            // The self loops of the target come back on its side after it.
+            let looped = graph
+                .edges
+                .iter()
+                .any(|f| f.from == target && f.to == target);
+            let across = frame.across_y;
             target == e.to
+                && !(looped && side == frame.across_side(true))
                 && matches!(target, End::Node(_))
                 && across == matches!(side, Side::Top | Side::Bottom)
                 && e.labels.places().iter().all(Option::is_none)
@@ -83,7 +91,9 @@ pub(crate) fn supports(graph: &Graph) -> bool {
     };
     graph.groups.iter().all(|g| g.flow != GroupFlow::Row)
         && graph.edges.iter().all(|e| {
-            e.from != e.to
+            let looped = e.from == e.to;
+            (!looped || matches!(e.from, End::Node(v) if graph.note(v).is_none()))
+                && (!looped || e.labels.places().iter().all(Option::is_none))
                 && !holds(e.from, e.to)
                 && !holds(e.to, e.from)
                 && (e.visible || e.labels.places().iter().all(Option::is_none))
@@ -182,6 +192,28 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
                 node.size.h += 1;
             } else {
                 node.size.w += 1;
+            }
+            node.ports = ports(v, node.size);
+            steps -= 1;
+        }
+        // The self loops come back in on the side after the box: it grows
+        // along the ranks.
+        let loops = graph
+            .edges
+            .iter()
+            .filter(|e| e.from == End::Node(NodeId(v)) && e.to == e.from)
+            .count();
+        let node = &mut graph.nodes[v];
+        let back = |node: &Node| {
+            let span = node.ports.get(frame.across_side(true));
+            span.end.saturating_sub(span.start) < loops
+        };
+        let mut steps = loops + 4;
+        while free[v] && back(node) && steps > 0 {
+            if frame.across_y {
+                node.size.w += 1;
+            } else {
+                node.size.h += 1;
             }
             node.ports = ports(v, node.size);
             steps -= 1;
@@ -321,7 +353,15 @@ mod tests {
                         }
                     }
                 }
-                g.edges.retain(|e| e.from != e.to);
+                // A self loop of a node has no label; a node with a self
+                // loop has ports on each side, as in the plugins.
+                g.edges.retain(|e| e.from != e.to || matches!(e.from, End::Node(_)));
+                for e in g.edges.iter_mut().filter(|e| e.from == e.to) {
+                    e.labels = EdgeLabels::default();
+                    if let End::Node(v) = e.from {
+                        g.nodes[v.0].ports = Sides::off_corners(g.nodes[v.0].size);
+                    }
+                }
                 let holds =
                     |outer: End, inner: End| matches!(outer, End::Group(h) if g.inside(inner, h));
                 let kept: Vec<_> = g
@@ -356,6 +396,12 @@ mod tests {
     }
 
     proptest! {
+        // Some graphs have a note after a node with a self loop: rejected.
+        #![proptest_config(ProptestConfig {
+            max_global_rejects: 100_000,
+            ..ProptestConfig::default()
+        })]
+
         /// The layout of each graph that the layered layout supports
         /// obeys the rules R1 to R8.
         #[test]
@@ -363,9 +409,14 @@ mod tests {
             prop_assume!(supports(&graph));
             let mut graph = graph;
             let direction = graph.direction;
-            // A note target has ports on each side, as in the state plugin.
+            // A note target and a node with a self loop have ports on each
+            // side, as in the plugins.
             let targets: Vec<bool> = (0..graph.nodes.len())
-                .map(|v| graph.nodes.iter().any(|n| n.beside.is_some_and(|b| b.0 == End::Node(NodeId(v)))))
+                .map(|v| {
+                    let end = End::Node(NodeId(v));
+                    graph.nodes.iter().any(|n| n.beside.is_some_and(|b| b.0 == end))
+                        || graph.edges.iter().any(|e| e.from == end && e.to == end)
+                })
                 .collect();
             let notes: Vec<bool> = graph.nodes.iter().map(|n| n.beside.is_some()).collect();
             widen(&mut graph, |v, size| match (notes[v], targets[v]) {
