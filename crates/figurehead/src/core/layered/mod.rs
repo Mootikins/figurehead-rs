@@ -174,7 +174,14 @@ pub(crate) fn try_layout(
     graph: &mut Graph,
     ports: impl Fn(usize, Size) -> Sides<Span>,
 ) -> Option<Layout> {
-    if !wanted() || !supports(graph) {
+    if !wanted() {
+        return None;
+    }
+    if !supports(graph) {
+        tracing::debug!(
+            reason = "supports",
+            "graph layout falls back to the current core"
+        );
         return None;
     }
     // A box that cannot grow enough (its ports do not grow with it, as a
@@ -184,6 +191,10 @@ pub(crate) fn try_layout(
     // The current core gets the boxes as they were.
     let mut grown = graph.clone();
     if !widen(&mut grown, ports) {
+        tracing::debug!(
+            reason = "widen",
+            "graph layout falls back to the current core"
+        );
         return None;
     }
     *graph = grown;
@@ -247,7 +258,13 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
                 1 + label.map_or(0, |l| frame.size(l).0)
             })
             .sum();
-        [cells, cells]
+        // The self loops take the last cells of the lower side.
+        let loops = graph
+            .edges
+            .iter()
+            .filter(|e| e.from == end && e.to == end)
+            .count();
+        [cells + loops, cells]
     };
     let mut fits = true;
     for (v, need) in need.into_iter().enumerate().take(graph.nodes.len()) {
