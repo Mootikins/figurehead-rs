@@ -325,6 +325,13 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
         parents.take(graph.groups.len()).find_map(|g| flows[g.0])
     };
     let parts: Vec<Option<Direction>> = (0..graph.nodes.len()).map(part).collect();
+    // True if `end` is in a group with its own direction, or is one
+    let in_part = |end: End| match end {
+        End::Node(w) => parts[w.0].is_some(),
+        End::Group(g) => std::iter::successors(Some(g), |g| graph.groups[g.0].parent)
+            .take(graph.groups.len())
+            .any(|g| flows[g.0].is_some()),
+    };
     // A node in a group with its own direction has the ranks of its part,
     // which this graph does not give: each rank side gets a cell for each
     // of its edges and their start and end labels.
@@ -359,7 +366,14 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             continue;
         };
         let frame = Frame::of(parts[v].unwrap_or(graph.direction));
-        let need = if parts[v].is_some() {
+        // A line to a box of a group with its own direction meets the
+        // box, not the border units of the whole graph: the whole graph
+        // does not give its side either.
+        let boxed = graph.edges.iter().any(|e| {
+            let end = End::Node(NodeId(v));
+            (e.from == end && in_part(e.to)) || (e.to == end && in_part(e.from))
+        });
+        let need = if parts[v].is_some() || boxed {
             own_need(v, frame)
         } else {
             need
@@ -914,6 +928,70 @@ mod tests {
 
     // Input from a fuzz run (fz/143): the loop of an empty group had no
     // row inside the frame to come back in.
+    // Input from the proptest: lines to the box of a group with its own
+    // direction met the node on the side of its self loop. `widen` took
+    // the sides of the whole graph, not the sides of the part.
+    #[test]
+    fn a_node_grows_for_its_lines_to_the_box_of_a_part() {
+        let mut g = grouped(2, &[], &[(None, 0)], &[None, None]);
+        g.direction = Direction::BottomUp;
+        g.groups[0].flow = GroupFlow::Own(Direction::TopDown);
+        for (v, n) in g.nodes.iter_mut().enumerate() {
+            n.size = Size::new(3, 3);
+            let one = Span { start: 1, end: 2 };
+            let none = Span { start: 0, end: 0 };
+            n.ports = Sides {
+                top: one,
+                bottom: one,
+                left: if v == 0 { one } else { none },
+                right: if v == 0 { one } else { none },
+            };
+        }
+        let (gr, n0, n1) = (
+            End::Group(GroupId(0)),
+            End::Node(NodeId(0)),
+            End::Node(NodeId(1)),
+        );
+        let base = graph(2, &[(0, 1)]).edges[0].clone();
+        for (from, to, visible) in [
+            (gr, gr, false),
+            (gr, gr, false),
+            (gr, gr, false),
+            (gr, n0, true),
+            (gr, n1, false),
+            (gr, n1, false),
+            (n0, gr, true),
+            (gr, n0, false),
+            (n0, n0, true),
+            (gr, n0, true),
+            (gr, n1, false),
+            (gr, gr, false),
+            (gr, gr, false),
+            (n1, gr, false),
+            (n0, n0, false),
+        ] {
+            g.edges.push(Edge {
+                from,
+                to,
+                visible,
+                ..base.clone()
+            });
+        }
+        g.edges[6].labels.middle = Some(Size::new(1, 1));
+        g.edges[9].marks.end = Some(MarkKind(1));
+        assert!(supports(&g));
+        widen(&mut g, |v, size| {
+            Some(if v == 0 {
+                Sides::off_corners(size)
+            } else {
+                Sides::rank_sides(size, Direction::BottomUp)
+            })
+        });
+        let out = layout(&g);
+        assert_eq!(out.violations, Vec::new());
+        assert_eq!(check(&g, &out), Vec::new());
+    }
+
     /// Each group has walls in each rank of its frame, so deep groups
     /// give a number of units near the square of the depth. Deep groups
     /// fall back.
