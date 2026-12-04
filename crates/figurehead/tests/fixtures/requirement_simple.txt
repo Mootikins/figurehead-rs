@@ -3,11 +3,14 @@
   │   test_entity    │
   ├──────────────────┤
   │ type: simulation │
-  └─┬────────────────┘
-    │
-    │
-satisfies
-    ▼
+  └─────────┬────────┘
+            │
+            │
+            │
+        satisfies
+            │
+            │
+            ▼
 ┌──────────────────────┐
 │   <<requirement>>    │
 │       test_req       │

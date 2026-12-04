@@ -239,19 +239,14 @@ fn layout_grown(graph: &Graph, regrow: Option<&dyn Fn(usize, Size) -> Sides<Span
     reported(out)
 }
 
-/// The layout of a plugin graph with the layered layout, if the plugins
-/// use it (`wanted`) and it `supports` the graph. It grows the boxes first
-/// (`widen`); `ports` gives the ports of a node with a new size. The boxes
-/// of `graph` get the sizes of the layout.
-// shortcut: the layered layout is a test switch until phase P5 of the
-// layout redesign.
+/// The layout of a plugin graph with the layered layout, if it `supports`
+/// the graph. It grows the boxes first (`widen`); `ports` gives the ports
+/// of a node with a new size. The boxes of `graph` get the sizes of the
+/// layout.
 pub(crate) fn try_layout(
     graph: &mut Graph,
     ports: impl Fn(usize, Size) -> Sides<Span>,
 ) -> Option<Layout> {
-    if !wanted() {
-        return None;
-    }
     if let Err(case) = unsupported(graph) {
         tracing::debug!(
             reason = "supports",
@@ -286,20 +281,8 @@ pub(crate) fn try_layout(
     Some(out)
 }
 
-/// True if the plugins use the layered layout: the environment variable
-/// `FIGUREHEAD_LAYERED` is set, or a test asks for it (`TEST`)
-fn wanted() -> bool {
-    #[cfg(test)]
-    if TEST.with(std::cell::Cell::get) {
-        return true;
-    }
-    std::env::var_os("FIGUREHEAD_LAYERED").is_some()
-}
-
 #[cfg(test)]
 thread_local! {
-    /// True: the plugins of this test thread use the layered layout.
-    static TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The number of layered layouts in this test thread
     static USED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1087,10 +1070,13 @@ mod tests {
     #[test]
     fn the_samples_obey_the_rules() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples/");
-        TEST.with(|t| t.set(true));
-        // shortcut: phase P4 adds the flowchart and state samples when their
-        // groups and notes have a layered layout.
-        const SAMPLES: &[&str] = &["03_class.mmd", "01_flowchart.mmd", "04_state.mmd"];
+        const SAMPLES: &[&str] = &[
+            "01_flowchart.mmd",
+            "03_class.mmd",
+            "04_state.mmd",
+            "05_er.mmd",
+            "21_requirement.mmd",
+        ];
         for name in SAMPLES {
             let text = std::fs::read_to_string(format!("{root}{name}")).unwrap();
             let before = USED.with(std::cell::Cell::get);
@@ -1126,7 +1112,6 @@ mod tests {
             // fz706
             "stateDiagram-v2\n  direction LR\n  s1\n  [*] --> s1\n  state C0 {\n    s5\n    s6\n  }\n  state C1 {\n    s2\n    s3\n    s4\n    [*] --> s2\n    state C2 {\n      s0\n      [*] --> s0\n    }\n  }\n  C1 --> s6 : a longer label\n  s2 --> C2\n  s2 --> s4 : go\n",
         ];
-        TEST.with(|t| t.set(true));
         for input in INPUTS {
             let before = USED.with(std::cell::Cell::get);
             let mut diagnostics = Diagnostics::default();

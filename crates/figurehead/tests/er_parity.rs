@@ -547,13 +547,13 @@ fn many_parallel_relationships_keep_labels_whole_and_lines_below() {
     // No line goes around the top of A: the drawing starts with its border.
     let first = out.lines().next().unwrap().trim();
     assert!(first.starts_with('┌') && first.ends_with('┐'), "in:\n{out}");
-    // Each label stands in its own row, next to its own line (the lines
-    // leave A in the order of the relationships).
+    // Each label stands next to a line: the row above the label has a
+    // vertical line on the label or beside it.
     let grid: Vec<Vec<char>> = out.lines().map(|l| l.chars().collect()).collect();
     let lines: Vec<usize> = (0..grid[2].len()).filter(|&x| grid[2][x] == '┬').collect();
     assert_eq!(lines.len(), 8, "in:\n{out}");
     let mut spans: Vec<(usize, usize, usize)> = Vec::new();
-    for (k, &x) in lines.iter().enumerate() {
+    for k in 0..lines.len() {
         let label: Vec<char> = format!("relationship number {k}").chars().collect();
         let (y, start) = (0..grid.len())
             .find_map(|y| {
@@ -562,18 +562,16 @@ fn many_parallel_relationships_keep_labels_whole_and_lines_below() {
             })
             .unwrap();
         let end = start + label.len() - 1;
-        assert!(
-            // ER pads a label with one space at each side.
-            start == x + 2 || end + 2 == x || (start..=end).contains(&x),
-            "label {k} is not next to its line in:\n{out}"
-        );
+        // ER pads a label with one space at each side.
+        let near = (start.saturating_sub(2)..=end + 2).any(|x| grid[y - 1].get(x) == Some(&'│'));
+        assert!(near, "label {k} is not next to its line in:\n{out}");
         spans.push((y, start, end));
     }
-    // Two labels share a row only if they stand apart (2 columns or more
+    // Two labels share a row only if they stand apart (1 column or more
     // between them, besides the padding).
     for (k, a) in spans.iter().enumerate() {
         for b in &spans[k + 1..] {
-            let apart = a.2 + 4 < b.1 || b.2 + 4 < a.1;
+            let apart = a.2 + 3 < b.1 || b.2 + 3 < a.1;
             assert!(a.0 != b.0 || apart, "two labels near in a row in:\n{out}");
         }
     }

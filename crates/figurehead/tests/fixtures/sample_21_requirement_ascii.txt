@@ -4,25 +4,31 @@
          +---------------------+
          | type: module        |
          | docRef: src/plugins |
-         +-+-----------------+-+
-           |                 |
-           |                 +--------------+
-        verifies                            |
-           v                      satisfies |
- +-------------------------------------+    |
- |      <<functionalRequirement>>      |    |
- |            ascii_output             |    |
- +-------------------------------------+    |
- | id: 1.1                             |    |
- | text: output must be valid ASCII or |    |
- | Unicode                             |    |
- | risk: low                           |    |
- | verifyMethod: inspection            |    |
- +-+-----------------------------------+    |
-   |                                  +-----+
-   |                                  |
-derives                               |
-   v                                  v
+         +-----+---------+-----+
+               |         |
+       +-------+         +-------+
+       |                         |
+       |                     verifies
+       |                         |
+       |                         |
+       |                         v
+       |      +-------------------------------------+
+       |      |      <<functionalRequirement>>      |
+       |      |            ascii_output             |
+       |      +-------------------------------------+
+   satisfies  | id: 1.1                             |
+       |      | text: output must be valid ASCII or |
+       |      | Unicode                             |
+       |      | risk: low                           |
+       |      | verifyMethod: inspection            |
+       |      +------------------+------------------+
+       |                         |
+       |                         |
+       |                         |
+       |                      derives
+       |                         |
+       +---+                 +---+
+           v                 v
 +---------------------------------------+
 |            <<requirement>>            |
 |             render_speed              |

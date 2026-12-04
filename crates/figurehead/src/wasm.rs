@@ -240,10 +240,8 @@ mod tests {
     fn diagnostics_give_the_kind() {
         let skipped = json("classDiagram\nclass A\n@@@ x\n");
         assert_eq!(skipped["diagnostics"][0]["kind"], "skipped", "{skipped}");
-        let input: String = (0..8)
-            .map(|k| format!("  A ||--o{{ B : \"relationship number {k}\"\n"))
-            .fold("erDiagram\n".to_string(), |s, l| s + &l);
-        let layout = json(&input);
+        // A C4 diagram (the current core): one label has no room.
+        let layout = json(include_str!("../tests/fixtures/c4_crowded.mmd"));
         let items = layout["diagnostics"].as_array().unwrap();
         assert!(!items.is_empty(), "{layout}");
         assert!(items.iter().all(|d| d["kind"] == "layout"), "{layout}");

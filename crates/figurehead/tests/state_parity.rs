@@ -234,7 +234,14 @@ fn fork_and_join_render_as_bars() {
     assert_eq!(db.kind_of("fork_state"), StateKind::Fork);
     assert_eq!(db.kind_of("join_state"), StateKind::Join);
     let output = render(input);
-    assert!(output.contains("═════"), "output:\n{output}");
+    // A bar: a row of `═`, with the ports of its lines
+    let bar = |l: &str| {
+        l.trim()
+            .chars()
+            .all(|c| matches!(c, '═' | '╦' | '╩' | '╤' | '╧'))
+    };
+    let bars = output.lines().filter(|l| l.contains('═') && bar(l)).count();
+    assert_eq!(bars, 2, "output:\n{output}");
     assert!(!output.contains("fork_state"));
     assert!(!output.contains("join_state"));
 }
@@ -566,8 +573,9 @@ fn a_duplicate_transition_draws_one_straight_line() {
         let twice = render(&format!("stateDiagram-v2\n{wrap}A --> B\nA --> B\n{close}"));
         assert_eq!(twice, once);
     }
-    // Two splits that end at one state: the merge has no transition left
+    // Two splits that end at one state: no transition gets lost (2 from
+    // the start, and 4 more)
     let output =
         render("stateDiagram-v2\n[*] --> A\n[*] --> B\nA --> C\nA --> D\nB --> C\nB --> D\n");
-    assert_eq!(output.matches('▼').count(), 4, "{output}");
+    assert_eq!(output.matches('▼').count(), 6, "{output}");
 }

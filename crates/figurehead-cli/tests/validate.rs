@@ -331,17 +331,24 @@ fn validate_accepts_more_lines_that_mermaid_accepts() {
     }
 }
 
-/// Eight relationships with long labels between two entities: the layout
-/// has no room for some labels, but it skips no input.
-const CROWDED: &str = "erDiagram\n\
-    A ||--o{ B : \"relationship number 0\"\n\
-    A ||--o{ B : \"relationship number 1\"\n\
-    A ||--o{ B : \"relationship number 2\"\n\
-    A ||--o{ B : \"relationship number 3\"\n\
-    A ||--o{ B : \"relationship number 4\"\n\
-    A ||--o{ B : \"relationship number 5\"\n\
-    A ||--o{ B : \"relationship number 6\"\n\
-    A ||--o{ B : \"relationship number 7\"\n";
+/// A C4 diagram (the current core) with a failure: one label has no
+/// room. The layout skips no input.
+const CROWDED: &str = "C4Context\n\
+      Enterprise_Boundary(b0, \"BankBoundary0\") {\n\
+        Person(customerA, \"Banking Customer A\", \"A customer of the bank, with personal bank accounts.\")\n\
+        Person(customerB, \"Banking Customer B\")\n\
+        Person_Ext(customerC, \"Banking Customer C\", \"desc\")\n\
+        Person(customerD, \"Banking Customer D\", \"A customer of the bank, <br/> with personal bank accounts.\")\n\
+        System(SystemAA, \"Internet Banking System\", \"Allows customers to view information about their bank accounts, and make payments.\")\n\
+        Enterprise_Boundary(b1, \"BankBoundary\") {\n\
+          SystemDb_Ext(SystemE, \"Mainframe Banking System\", \"Stores all of the core banking information about customers, accounts, transactions, etc.\")\n\
+          System_Boundary(b2, \"BankBoundary2\") {\n\
+          }\n\
+          System_Ext(SystemC, \"E-mail system\", \"The internal Microsoft Exchange e-mail system.\")\n\
+          Boundary(b3, \"BankBoundary3\", \"boundary\") {\n\
+      BiRel(customerA, SystemAA, \"Uses\")\n\
+      Rel(SystemAA, SystemC, \"Sends e-mails\", \"SMTP\")\n\
+      Rel(SystemC, customerA, \"Sends e-mails to\")\n";
 
 #[test]
 fn validate_passes_with_layout_failures() {

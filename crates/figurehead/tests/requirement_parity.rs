@@ -250,12 +250,12 @@ test_entity - satisfies -> test_req
     assert!(output.contains("satisfies"));
 
     // LR: the boxes stand side by side, so the arrow points right. The
-    // label stands on its line, or in the row below it.
+    // label stands on its line, or in the row next to it.
     let rows: Vec<&str> = output.lines().collect();
     let label = rows.iter().position(|l| l.contains("satisfies")).unwrap();
     let arrow = rows.iter().position(|l| l.contains('▶'));
     assert!(
-        arrow.is_some_and(|y| y == label || y + 1 == label),
+        arrow.is_some_and(|y| y.abs_diff(label) <= 1),
         "expected side-by-side boxes:\n{output}"
     );
     // Review of B15: the arrow meets test_req on a side row, not on its

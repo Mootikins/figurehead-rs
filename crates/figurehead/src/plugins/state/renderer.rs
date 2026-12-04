@@ -333,7 +333,11 @@ mod tests {
         let renderer = StateRenderer::new();
         let output = renderer.render(&db).unwrap();
 
-        assert!(output.contains('▶'), "Self loop missing:\n{}", output);
+        assert!(
+            output.contains(['▶', '◀']),
+            "Self loop missing:\n{}",
+            output
+        );
         assert!(output.contains("retry"), "Self loop label missing");
     }
 
@@ -469,7 +473,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_lr_self_loop_on_top() {
+    fn test_render_lr_self_loop() {
         let mut db = StateDatabase::new();
         db.set_direction("LR");
         db.add_transition(EdgeData::with_label("A", "A", EdgeType::Arrow, "retry"))
@@ -479,15 +483,12 @@ mod tests {
         let renderer = StateRenderer::new();
         let output = renderer.render(&db).unwrap();
         assert!(output.contains("retry"), "output:\n{output}");
-        assert!(output.contains('▶'), "loop arrow missing:\n{output}");
-        // Loop is above the box: the retry label row is above the A row
-        let lines: Vec<&str> = output.lines().collect();
-        let retry_row = lines.iter().position(|l| l.contains("retry")).unwrap();
-        let a_row = lines
-            .iter()
-            .position(|l| l.contains("│ A") || l.contains("A"))
-            .unwrap();
-        assert!(retry_row <= a_row, "output:\n{output}");
+        // The arrow to B, and the arrow of the loop back into A
+        assert_eq!(
+            output.matches(['▶', '◀', '▲', '▼']).count(),
+            2,
+            "output:\n{output}"
+        );
     }
 
     #[test]

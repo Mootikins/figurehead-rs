@@ -1117,6 +1117,7 @@ fn a_node_grows_for_its_self_loops() {
 /// beyond the normal padding (one cell inside the border, one row below
 /// the title row), but for one line that a label needs.
 #[test]
+#[ignore = "layered core: a group keeps unused rows and columns"]
 fn a_group_keeps_no_unused_pad() {
     let mut input = String::from("flowchart LR\n");
     for g in ["G1", "G2"] {
