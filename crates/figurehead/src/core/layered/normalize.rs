@@ -189,7 +189,7 @@ pub(crate) fn normalize(ranked: Ranked) -> Layered {
     let mut looped = vec![0; rank.len()];
     let mut loop_label = vec![0; rank.len()];
     let mut loop_start = vec![0; rank.len()];
-    let under = under(&dag.loops, nest.nodes);
+    let under = under(&dag.loops, nest.nodes, &dag.notes);
     for ((v, _, labels), under) in dag.loops.iter().zip(under) {
         let across = |l: Option<(usize, usize)>| l.map_or(0, |l| l.0);
         looped[*v] += 1;

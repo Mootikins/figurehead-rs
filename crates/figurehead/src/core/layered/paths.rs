@@ -121,7 +121,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     // back.
     let mut label_rows = vec![0; l.nodes];
     // A loop under its node has all its labels under the box.
-    let under = under(&l.loops, nest.nodes);
+    let under = under(&l.loops, nest.nodes, &l.notes);
     for ((v, _, labels), &under) in l.loops.iter().zip(&under).filter(|l| l.0 .0 < nest.nodes) {
         let rows = |l: Option<(usize, usize)>| l.map_or(0, |l| l.1 + space);
         let along = |l: Option<(usize, usize)>| l.map_or(0, |l| l.1);

@@ -83,8 +83,8 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
     let good_note = |e: &Edge| match (note(e.from), note(e.to)) {
         (None, None) => true,
         (Some((_, (target, side))), None) => {
-            // The self loops of the target go around its side without a
-            // note: a note on each side has no room for them.
+            // The self loops of a group go around its side after it: a
+            // note on each side has no room for them.
             let looped = graph
                 .edges
                 .iter()
@@ -104,11 +104,11 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
                     .count();
                 member && !(looped && after) && notes == 1
             };
+            // The loops of a node between two notes go under it.
             target == e.to
-                && !(looped && other)
                 && match target {
                     End::Node(_) => true,
-                    End::Group(g) => beside_group(g),
+                    End::Group(g) => !(looped && other) && beside_group(g),
                 }
                 && e.labels.places().iter().all(Option::is_none)
                 && graph
@@ -287,6 +287,20 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
     // A node in a group with its own direction has the ranks of its part,
     // which this graph does not give: each rank side gets a cell for each
     // of its edges and their start and end labels.
+    // The sides of each node with a note beside it
+    let mut noted: Vec<Vec<Side>> = vec![Vec::new(); graph.nodes.len()];
+    for w in 0..graph.nodes.len() {
+        if let Some((End::Node(t), side)) = graph.note(NodeId(w)) {
+            noted[t.0].push(side);
+        }
+    }
+    // True if node `v` has a note on each side across the ranks: its
+    // loops go under it.
+    let between_notes = |v: usize, frame: Frame| {
+        [false, true]
+            .iter()
+            .all(|&after| noted[v].contains(&frame.across_side(after)))
+    };
     let own_need = |v: usize, frame: Frame| {
         let end = End::Node(NodeId(v));
         let cells: usize = graph
@@ -309,28 +323,20 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
         let looped = || graph.edges.iter().filter(|e| e.from == end && e.to == end);
         let ends = looped().filter(|e| e.labels.end.is_some()).count();
         let under = acyclic::goes_under(ends, looped().count());
+        let between_notes = between_notes(v, frame);
         let loops: usize = looped()
             .map(|e| {
                 let across = |l: Option<Size>| l.map_or(0, |l| frame.size(l).0);
-                let second = match e.labels.end {
-                    Some(l) if under => {
-                        let middle = e.labels.middle.map(|m| frame.size(m).0);
-                        acyclic::between(across(Some(l)), middle) + 2
-                    }
-                    _ => 0,
+                let middle = e.labels.middle.map(|m| frame.size(m).0);
+                let second = match between_notes || (under && e.labels.end.is_some()) {
+                    true => acyclic::between(across(e.labels.end), middle) + 2,
+                    false => 0,
                 };
                 1 + e.labels.start.map_or(0, |l| across(Some(l)) + 1) + second
             })
             .sum();
         [cells + loops, cells]
     };
-    // The sides of each node with a note beside it
-    let mut noted: Vec<Vec<Side>> = vec![Vec::new(); graph.nodes.len()];
-    for w in 0..graph.nodes.len() {
-        if let Some((End::Node(t), side)) = graph.note(NodeId(w)) {
-            noted[t.0].push(side);
-        }
-    }
     let mut fits = true;
     for (v, need) in need.into_iter().enumerate().take(graph.nodes.len()) {
         let Some(_) = ports(v, graph.nodes[v].size) else {
@@ -387,6 +393,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
         };
         let ends = looped().filter(|e| e.labels.end.is_some()).count();
         let loops = match acyclic::goes_under(ends, looped().count()) {
+            _ if between_notes(v, frame) => 0,
             true => looped().count() - ends,
             false => looped().count(),
         };
@@ -846,6 +853,41 @@ mod tests {
                 g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
                 assert!(widen(&mut g, ports));
                 let case = format!("{direction:?} loops: {loops} ends: {ends} note: {note}");
+                assert!(supports(&g), "{case}");
+                let out = layout(&g);
+                assert_eq!(out.violations, Vec::new(), "{case}");
+                assert_eq!(check(&g, &out), Vec::new(), "{case}");
+            }
+        }
+    }
+
+    // A note on each side of a node with self loops (rv-p5/gen/1247): the
+    // loops go under the node.
+    #[test]
+    fn the_loops_of_a_node_between_two_notes_go_under_it() {
+        for direction in [Direction::TopDown, Direction::RightLeft] {
+            for labelled in [false, true] {
+                let sizes = [
+                    Size::new(5, 3),
+                    Size::new(5, 3),
+                    Size::new(4, 3),
+                    Size::new(4, 3),
+                ];
+                let mut g = sized(&sizes, &[(1, 0), (0, 0), (0, 0), (2, 0), (3, 0)]);
+                g.direction = direction;
+                if labelled {
+                    g.edges[1].labels.middle = Some(Size::new(6, 1));
+                    g.edges[2].labels.start = Some(Size::new(2, 1));
+                }
+                for (v, after) in [(2, false), (3, true)] {
+                    let side = Frame::of(direction).across_side(after);
+                    g.nodes[v].beside = Some((End::Node(NodeId(0)), side));
+                    g.nodes[v].ports = Sides::inside_corners(g.nodes[v].size);
+                }
+                let ports = |_: usize, size: Size| Some(Sides::off_corners(size));
+                g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
+                assert!(widen(&mut g, ports));
+                let case = format!("{direction:?} labels: {labelled}");
                 assert!(supports(&g), "{case}");
                 let out = layout(&g);
                 assert_eq!(out.violations, Vec::new(), "{case}");

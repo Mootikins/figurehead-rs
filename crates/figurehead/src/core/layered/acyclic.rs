@@ -183,19 +183,25 @@ pub(crate) fn between(end: usize, middle: Option<usize>) -> usize {
 }
 
 /// For each loop of `loops`: true if it goes under its node (see
-/// `goes_under`). `nodes`: the number of graph nodes.
-pub(crate) fn under(loops: &[Loop], nodes: usize) -> Vec<bool> {
+/// `goes_under`). Each loop of a node with a note on each side goes
+/// under it. `nodes`: the number of graph nodes.
+pub(crate) fn under(loops: &[Loop], nodes: usize, notes: &[Note]) -> Vec<bool> {
     let mut counts: std::collections::HashMap<usize, (usize, usize)> = Default::default();
     for (u, _, labels) in loops {
         let c = counts.entry(*u).or_default();
         c.0 += usize::from(labels.end.is_some());
         c.1 += 1;
     }
+    let mut sides: std::collections::HashMap<usize, [bool; 2]> = Default::default();
+    for note in notes.iter().filter(|n| n.group.is_none()) {
+        sides.entry(note.target).or_default()[usize::from(note.after)] = true;
+    }
     loops
         .iter()
         .map(|(u, _, labels)| {
             let (ends, all) = counts[u];
-            *u < nodes && labels.end.is_some() && goes_under(ends, all)
+            let boxed = sides.get(u) == Some(&[true, true]);
+            *u < nodes && (boxed || (labels.end.is_some() && goes_under(ends, all)))
         })
         .collect()
 }
