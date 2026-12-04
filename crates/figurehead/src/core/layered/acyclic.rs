@@ -336,25 +336,51 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         // of the group instead, and its route stops at the frame (`cut`).
         let (a, b) = (unit(e.from, false), unit(e.to, true));
         let (c, d) = (unit(e.to, false), unit(e.from, true));
-        let reversed = reaches(&next, b, a, &mut seen, 3 * i);
-        if reversed && reaches(&next, d, c, &mut seen, 3 * i + 1) {
+        let reversed = reaches(&next, b, a, &mut seen, 8 * i);
+        if reversed && reaches(&next, d, c, &mut seen, 8 * i + 1) {
             let member = |g: GroupId| {
                 (0..nodes).find(|&v| {
                     graph.note(NodeId(v)).is_none() && graph.inside(End::Node(NodeId(v)), g)
                 })
             };
-            let ends = match (e.from, e.to) {
-                (End::Group(g), End::Node(v)) => member(g).map(|m| ((m, v.0), g.0)),
-                (End::Node(v), End::Group(g)) => member(g).map(|m| ((v.0, m), g.0)),
-                _ => None,
-            };
-            let Some(((a, b), g)) = ends else {
+            // The dag ends, the group of the member, and true if the dag
+            // edge runs from the `to` end of the graph edge
+            let mut ends: Vec<((usize, usize), usize, bool)> = Vec::new();
+            match (e.from, e.to) {
+                (End::Group(g), End::Node(v)) => {
+                    if let Some(m) = member(g) {
+                        ends.extend([((m, v.0), g.0, false), ((v.0, m), g.0, true)]);
+                    }
+                }
+                (End::Node(v), End::Group(g)) => {
+                    if let Some(m) = member(g) {
+                        ends.extend([((v.0, m), g.0, false), ((m, v.0), g.0, true)]);
+                    }
+                }
+                // Two groups: a member of one group and the border of the other
+                (End::Group(g), End::Group(h)) => {
+                    if let Some(m) = member(g) {
+                        ends.push(((m, nest.top(h.0)), g.0, false));
+                        ends.push(((nest.bottom(h.0), m), g.0, true));
+                    }
+                    if let Some(m) = member(h) {
+                        ends.push(((nest.bottom(g.0), m), h.0, false));
+                        ends.push(((m, nest.top(g.0)), h.0, true));
+                    }
+                }
+                _ => {}
+            }
+            // With a node, one of the two directions closes no cycle: else
+            // a cycle exists.
+            let found = ends
+                .into_iter()
+                .enumerate()
+                .find(|&(k, ((a, b), _, _))| !reaches(&next, b, a, &mut seen, 8 * i + 2 + k))
+                .map(|(_, end)| end);
+            let Some(((a, b), g, reversed)) = found else {
                 unranked.push(EdgeId(i));
                 continue;
             };
-            // One of the two directions closes no cycle: else a cycle exists.
-            let reversed = reaches(&next, b, a, &mut seen, 3 * i + 2);
-            let (a, b) = if reversed { (b, a) } else { (a, b) };
             next[a].push(b);
             cuts.push((EdgeId(i), (a, b), g));
             oriented.push((EdgeId(i), reversed));
@@ -406,7 +432,7 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
             None => nest.bottom(p),
         };
         let (b, t) = (part(x, false), part(y, true));
-        let mark = 3 * graph.edges.len() + k;
+        let mark = 8 * graph.edges.len() + k;
         if stacks.binary_search(&(y, x)).is_err() && !reaches(&next, t, b, &mut seen, mark) {
             next[b].push(t);
             links.push((b, t));

@@ -92,11 +92,18 @@ pub(crate) fn supports(graph: &Graph) -> bool {
     // An edge to a group that goes to a member (`DagEdge::cut`) has no
     // place for a start or end label at the frame.
     // shortcut: such a label falls back to the current core (plan 6b).
+    // A group with its own direction is a box in its parent part, so the
+    // parts can have other cuts than the whole graph: each edge to a group
+    // with such a label falls back.
     let cut_label = || {
-        acyclic(graph)
-            .edges
-            .iter()
-            .any(|e| e.cut.is_some() && (e.labels.start.is_some() || e.labels.end.is_some()))
+        let ends = |e: &Edge| e.labels.start.is_some() || e.labels.end.is_some();
+        let own = flows.iter().any(Option::is_some);
+        let to_group = |e: &Edge| matches!(e.from, End::Group(_)) || matches!(e.to, End::Group(_));
+        (own && graph.edges.iter().any(|e| to_group(e) && ends(e)))
+            || acyclic(graph)
+                .edges
+                .iter()
+                .any(|e| e.cut.is_some() && (e.labels.start.is_some() || e.labels.end.is_some()))
     };
     graph.groups.iter().all(|g| g.flow != GroupFlow::Row)
         && (graph.groups.is_empty() || !cut_label())
@@ -600,6 +607,73 @@ mod tests {
         g.edges = vec![e];
         let out = layout(&g);
         assert_eq!(foreign_frames(&g, &out), Vec::new());
+    }
+
+    // Input from a fuzz run (fz/143): the loop of an empty group had no
+    // row inside the frame to come back in.
+    #[test]
+    fn an_empty_group_has_room_for_its_loops() {
+        for labels in [false, true] {
+            let mut g = grouped(1, &[], &[(None, 0)], &[None]);
+            let mut e = graph(2, &[(0, 1)]).edges[0].clone();
+            (e.from, e.to) = (End::Group(GroupId(0)), End::Group(GroupId(0)));
+            e.labels.middle = labels.then(|| Size::new(4, 2));
+            // A middle label stands on the only loop of its end.
+            g.edges = if labels { vec![e] } else { vec![e.clone(), e] };
+            let out = layout(&g);
+            assert_eq!(out.violations, Vec::new(), "labels: {labels}");
+            assert!(out.edges.iter().all(Option::is_some));
+            assert_eq!(check(&g, &out), Vec::new());
+        }
+    }
+
+    // Input from a fuzz run (fz/102): in a right-left layout, the label of
+    // the loop of a group was longer than the rank of the members.
+    #[test]
+    fn the_rank_of_a_group_loop_label_holds_it() {
+        let mut g = grouped(1, &[], &[(None, 0)], &[Some(0)]);
+        g.direction = Direction::RightLeft;
+        let mut e = graph(2, &[(0, 1)]).edges[0].clone();
+        (e.from, e.to) = (End::Group(GroupId(0)), End::Group(GroupId(0)));
+        e.labels.middle = Some(Size::new(15, 1));
+        g.edges = vec![e];
+        let out = layout(&g);
+        assert_eq!(out.violations, Vec::new());
+        assert_eq!(check(&g, &out), Vec::new());
+    }
+
+    // Input from a fuzz run (fz/2460): the second loop of a group had no
+    // row to come back in, in the one row of the rank before its bottom.
+    #[test]
+    fn a_group_has_a_row_for_each_loop() {
+        let mut g = grouped(1, &[], &[(None, 0), (Some(0), 0)], &[None]);
+        let mut e = graph(2, &[(0, 1)]).edges[0].clone();
+        (e.from, e.to) = (End::Group(GroupId(0)), End::Group(GroupId(0)));
+        g.edges = vec![e.clone(), e];
+        let out = layout(&g);
+        assert_eq!(out.violations, Vec::new());
+        assert_eq!(check(&g, &out), Vec::new());
+    }
+
+    // Input from a fuzz run (fz/380): an edge between two groups, each in
+    // the ranks of the other, had no route.
+    #[test]
+    fn an_edge_between_two_groups_in_each_others_ranks_has_a_route() {
+        // 0 and 1 in group 0, 2 in group 1: 0 -> 2 -> 1
+        let mut g = grouped(
+            3,
+            &[(0, 2), (2, 1)],
+            &[(None, 0), (None, 0)],
+            &[Some(0), Some(0), Some(1)],
+        );
+        let mut e = g.edges[0].clone();
+        (e.from, e.to) = (End::Group(GroupId(1)), End::Group(GroupId(0)));
+        e.labels.middle = Some(Size::new(3, 1));
+        g.edges.push(e);
+        let out = layout(&g);
+        assert!(out.edges[2].is_some());
+        assert_eq!(out.violations, Vec::new());
+        assert_eq!(check(&g, &out), Vec::new());
     }
 
     /// The samples of the graph plugins through the layered layout.

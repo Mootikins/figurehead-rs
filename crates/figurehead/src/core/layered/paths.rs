@@ -13,8 +13,7 @@
 use super::channels::Channeled;
 use super::frame::Frame;
 use crate::core::graph::{
-    EdgeId, EdgeLabels, End, Graph, GroupBox, Item, Layout, Path, Route, Rule, Side, Size,
-    Violation,
+    EdgeId, EdgeLabels, Graph, GroupBox, Item, Layout, Path, Route, Rule, Side, Size, Violation,
 };
 use crate::core::Rect;
 
@@ -60,6 +59,18 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             middle[l.rank[u]] = middle[l.rank[u]].max(h);
         }
     }
+    // The loops of a group come back in the last rank inside its frame,
+    // and their label stands there (an empty group: in the gap, see
+    // `below`).
+    for &(v, _, (_, h)) in &l.loops {
+        if let Some((g, _)) = nest.border(v) {
+            let r = l.rank[v] - 1;
+            // A row for each loop to come back in, and the label
+            if r > l.rank[nest.top(g)] {
+                middle[r] = middle[r].max(h).max(l.looped[v]);
+            }
+        }
+    }
     let height: Vec<usize> = (0..l.ranks)
         .map(|r| bottoms[r] + middle[r] + tops[r])
         .collect();
@@ -100,6 +111,16 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     let mut label_rows = vec![0; l.nodes];
     for &(v, _, (_, h)) in l.loops.iter().filter(|l| l.0 < nest.nodes) {
         label_rows[v] = label_rows[v].max(h);
+    }
+    // The loops of an empty group come back in the gap inside its frame:
+    // a row for each loop, and the rows of the label.
+    for &(v, _, (_, h)) in l.loops.iter() {
+        if let Some((g, _)) = nest.border(v) {
+            let t = l.rank[nest.top(g)];
+            if l.rank[v] == t + 1 {
+                below[t] = below[t].max(l.looped[v] + 1).max(h + 1);
+            }
+        }
     }
     for (v, &labels) in label_rows.iter().enumerate() {
         if l.looped[v] > 0 {
@@ -214,9 +235,9 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
                 ((c == left || c == right) && (first..=last).contains(&r))
                     || ((r == first || r == last) && (left..=right).contains(&c))
             };
-            // The member is the lower end of the dag edge unless the edge
-            // turned: then the route leaves the group first.
-            let member_below = !e.reversed == matches!(graph.edges[e.edge.0].to, End::Group(_));
+            // The member is the lower end of the dag edge unless the upper
+            // end is in the group: then the route leaves the group first.
+            let member_below = !nest.within(l.home[e.from], g);
             if member_below {
                 let at = cells.iter().position(on_frame).unwrap_or(cells.len());
                 ends_cut = Some((cells[at.saturating_sub(1)], cells.get(at).copied(), false));
@@ -443,10 +464,14 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
                 let last = l.rank[v]
                     .checked_sub(1)
                     .filter(|&r| r > l.rank[nest.top(g)]);
-                let back = last
-                    .filter(|&r| height[r] > i)
-                    .map(|r| top_row(r) + height[r] - 1 - i)
-                    .filter(|&r| r > top);
+                // An empty group: the rows of the gap inside its frame
+                let empty = l.rank[v] == l.rank[nest.top(g)] + 1;
+                let back = match last {
+                    _ if empty => Some(top_row(l.rank[v]) - 1 - i),
+                    Some(r) => (height[r] > i).then(|| top_row(r) + height[r] - 1 - i),
+                    None => None,
+                }
+                .filter(|&r| r > top);
                 // The line leaves the border straight: one row down first.
                 let below = (top_row(l.rank[v]) + height[l.rank[v]]).max(bottom + 2);
                 port.zip(back).map(|(p, b)| (right, bottom, p, b, below))
@@ -473,6 +498,11 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         if let Some(size) = graph.edges[edge.0].labels.middle {
             let h = frame.size(size).1;
             let row = match nest.border(v) {
+                // An empty group: in the gap inside its frame
+                Some((g, _)) if l.rank[v] == l.rank[nest.top(g)] + 1 => {
+                    let row = top_row(l.rank[v]) - h;
+                    (row > node_top(nest.top(g))).then_some(row)
+                }
                 Some(_) => {
                     let r = l.rank[v] - 1;
                     (height[r] >= h).then(|| top_row(r) + height[r] - h)
