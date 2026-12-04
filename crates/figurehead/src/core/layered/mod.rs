@@ -130,7 +130,13 @@ pub(crate) fn try_layout(
     if !wanted() || !supports(graph) {
         return None;
     }
-    widen(graph, ports);
+    // A box that cannot grow enough (its ports do not grow with it, as a
+    // choice glyph) needs the lines on its other sides: the current core.
+    // shortcut: the layered layout uses only the rank sides; use the other
+    // sides when a box with fixed ports needs them.
+    if !widen(graph, ports) {
+        return None;
+    }
     #[cfg(test)]
     USED.with(|used| used.set(used.get() + 1));
     Some(layout(graph))
@@ -160,8 +166,9 @@ thread_local! {
 /// do not depend on the sizes, so one pass is enough.
 ///
 /// A node in a group with its own direction keeps its size: its part has
-/// other ranks. A crowded side there is a reported violation.
-pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span>) {
+/// other ranks. A crowded side there is a reported violation. The result
+/// is false if another box is still too small.
+pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span>) -> bool {
     let frame = Frame::of(graph.direction);
     let need = ports::need(&normalize(rank(acyclic(graph))));
     let flows = flows(graph);
@@ -173,6 +180,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
             .any(|g| flows[g.0].is_some())
     };
     let free: Vec<bool> = (0..graph.nodes.len()).map(|v| !own(v)).collect();
+    let mut fits = true;
     for (v, need) in need.into_iter().enumerate().take(graph.nodes.len()) {
         let node = &mut graph.nodes[v];
         let short = |node: &Node| {
@@ -218,7 +226,9 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
             node.ports = ports(v, node.size);
             steps -= 1;
         }
+        fits &= !free[v] || (!short(node) && !back(node));
     }
+    fits
 }
 
 /// Stages 1 to 7
