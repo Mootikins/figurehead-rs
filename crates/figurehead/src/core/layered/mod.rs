@@ -41,7 +41,7 @@ use rank::rank;
 
 use crate::core::graph::{
     flows, foreign_frames, own_layout, reported, Edge, End, Graph, GroupId, Layout, Node, NodeId,
-    Side, Sides, Size, Span, NEAR_END,
+    Side, Sides, Size, Span,
 };
 use crate::core::Direction;
 use frame::Frame;
@@ -49,8 +49,7 @@ use frame::Frame;
 /// True if the layered layout can lay out `graph`. These cases fall back
 /// to the current core (`unsupported` names each): more than `MAX_DEPTH`
 /// nested groups; a start or end label at a cut edge, on a loop of a
-/// group, on two loops of a node, on a node with many loops, or on an
-/// edge between a group and a part of it; a label on an invisible edge;
+/// group, or on an edge between a group and a part of it; a label on an invisible edge;
 /// a loop of a note; a note with more edges or without its edge; two
 /// notes on one side of a looped node. `try_layout` also falls back for
 /// a box that `widen` cannot grow enough.
@@ -151,15 +150,10 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
     }
     for e in &graph.edges {
         // A self loop of a node, or of a group (around its frame). The
-        // label of a group loop is a middle label. Of the loops of a node,
-        // one has an end label at most: the outermost loop has room for it.
+        // label of a group loop is a middle label. A loop of a node with
+        // an end label goes under it if it cannot go outermost (see
+        // `acyclic::goes_under`).
         let looped = e.from == e.to;
-        let loops = || {
-            graph
-                .edges
-                .iter()
-                .filter(|f| f.from == e.from && f.to == f.from)
-        };
         let ends = e.labels.start.is_some() || e.labels.end.is_some();
         let group = matches!(e.from, End::Group(_));
         if looped && matches!(e.from, End::Node(v) if graph.note(v).is_some()) {
@@ -167,14 +161,6 @@ fn unsupported(graph: &Graph) -> Result<(), &'static str> {
         }
         if looped && group && ends {
             return Err("end label on a group loop");
-        }
-        if looped && loops().filter(|f| f.labels.end.is_some()).count() > 1 {
-            return Err("end labels on two loops");
-        }
-        // The end label stands after the outermost loop: the loops must
-        // keep it near the end (see `NEAR_END`).
-        if looped && e.labels.end.is_some() && loops().count() > NEAR_END {
-            return Err("end label on a loop of many");
         }
         // An edge between a group and a part of it has no start or end label.
         if (holds(e.from, e.to) || holds(e.to, e.from)) && ends {
@@ -338,12 +324,20 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             })
             .sum();
         // The self loops take the last cells of the lower side, with their
-        // start labels and a free cell before each.
-        let loops: usize = graph
-            .edges
-            .iter()
-            .filter(|e| e.from == end && e.to == end)
-            .map(|e| 1 + e.labels.start.map_or(0, |l| frame.size(l).0 + 1))
+        // start labels and a free cell before each. A loop under the node
+        // takes a second port, with its end label (see `goes_under`).
+        let looped = || graph.edges.iter().filter(|e| e.from == end && e.to == end);
+        let ends = looped().filter(|e| e.labels.end.is_some()).count();
+        let under = acyclic::goes_under(ends, looped().count());
+        let loops: usize = looped()
+            .map(|e| {
+                let across = |l: Option<Size>| l.map_or(0, |l| frame.size(l).0);
+                let second = match e.labels.end {
+                    Some(l) if under => across(Some(l)) + 2,
+                    _ => 0,
+                };
+                1 + e.labels.start.map_or(0, |l| across(Some(l)) + 1) + second
+            })
             .sum();
         [cells + loops, cells]
     };
@@ -400,12 +394,19 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Option<Sid
             (node.size, node.ports) = before;
         }
         // The self loops come back in on the side after the box: it grows
-        // along the ranks.
-        let loops = graph
-            .edges
-            .iter()
-            .filter(|e| e.from == End::Node(NodeId(v)) && e.to == e.from)
-            .count();
+        // along the ranks. A loop under the box does not.
+        let looped = || {
+            let end = End::Node(NodeId(v));
+            graph
+                .edges
+                .iter()
+                .filter(move |e| e.from == end && e.to == end)
+        };
+        let ends = looped().filter(|e| e.labels.end.is_some()).count();
+        let loops = match acyclic::goes_under(ends, looped().count()) {
+            true => looped().count() - ends,
+            false => looped().count(),
+        };
         let noted = noted[v];
         let node = &mut graph.nodes[v];
         let back = |node: &Node| {
@@ -808,6 +809,54 @@ mod tests {
                 assert!(supports(&g));
                 let out = layout(&g);
                 let case = format!("{direction:?} note: {note}");
+                assert_eq!(out.violations, Vec::new(), "{case}");
+                assert_eq!(check(&g, &out), Vec::new(), "{case}");
+            }
+        }
+    }
+
+    // Self relationships with cardinalities (ER, class): each loop has a
+    // start label and an end label. Two loops with end labels, or many
+    // loops, go under the node (`goes_under`).
+    #[test]
+    fn loops_with_end_labels_go_under_the_node() {
+        for direction in [
+            Direction::TopDown,
+            Direction::BottomUp,
+            Direction::LeftRight,
+            Direction::RightLeft,
+        ] {
+            for (loops, ends, note) in [(3, 3, false), (2, 2, true), (8, 1, false)] {
+                let mut edges = vec![(0, 0); loops];
+                edges.push((0, 1));
+                let mut g = sized(&[Size::new(5, 3), Size::new(5, 3), Size::new(4, 3)], &edges);
+                g.direction = direction;
+                for (k, e) in g.edges.iter_mut().take(loops).enumerate() {
+                    e.labels = EdgeLabels {
+                        start: Some(Size::new(4, 1)),
+                        middle: (k % 2 == 0).then(|| Size::new(9, 1)),
+                        end: (k < ends).then(|| Size::new(1 + k, 1)),
+                    };
+                }
+                // A note after the node sends its loops before it.
+                let frame = Frame::of(direction);
+                g.nodes[2].beside = Some((End::Node(NodeId(0)), frame.across_side(true)));
+                g.nodes[2].ports = Sides::inside_corners(g.nodes[2].size);
+                g.edges.push(Edge {
+                    from: End::Node(NodeId(2)),
+                    to: End::Node(NodeId(0)),
+                    ..g.edges[loops].clone()
+                });
+                if !note {
+                    g.nodes.pop();
+                    g.edges.pop();
+                }
+                let ports = |_: usize, size: Size| Some(Sides::off_corners(size));
+                g.nodes[0].ports = Sides::off_corners(g.nodes[0].size);
+                assert!(widen(&mut g, ports));
+                let case = format!("{direction:?} loops: {loops} ends: {ends} note: {note}");
+                assert!(supports(&g), "{case}");
+                let out = layout(&g);
                 assert_eq!(out.violations, Vec::new(), "{case}");
                 assert_eq!(check(&g, &out), Vec::new(), "{case}");
             }

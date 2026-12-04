@@ -3,6 +3,7 @@
 use super::frame::Frame;
 use crate::core::graph::{
     turned, Edge, EdgeId, EdgeLabels, End, Graph, GroupFlow, GroupId, MarkKind, NodeId, Side, Size,
+    NEAR_END,
 };
 
 /// An edge of the graph without cycles. `from` and `to` are node indices.
@@ -165,6 +166,33 @@ pub(crate) struct Dag {
 /// A self loop: (unit, edge, the sizes of its labels across and along the
 /// ranks)
 pub(crate) type Loop = (usize, EdgeId, EdgeLabels<(usize, usize)>);
+
+/// True if a loop with an end label of a node with `ends` such loops and
+/// `loops` loops goes under the node: from a port of its lower side and
+/// back in at another, with its labels beside the two ports. Only the
+/// outermost loop around the side has room for an end label, and only
+/// near its end (see `NEAR_END`).
+pub(crate) fn goes_under(ends: usize, loops: usize) -> bool {
+    ends > 1 || loops > NEAR_END
+}
+
+/// For each loop of `loops`: true if it goes under its node (see
+/// `goes_under`). `nodes`: the number of graph nodes.
+pub(crate) fn under(loops: &[Loop], nodes: usize) -> Vec<bool> {
+    let mut counts: std::collections::HashMap<usize, (usize, usize)> = Default::default();
+    for (u, _, labels) in loops {
+        let c = counts.entry(*u).or_default();
+        c.0 += usize::from(labels.end.is_some());
+        c.1 += 1;
+    }
+    loops
+        .iter()
+        .map(|(u, _, labels)| {
+            let (ends, all) = counts[u];
+            *u < nodes && labels.end.is_some() && goes_under(ends, all)
+        })
+        .collect()
+}
 
 /// Reverse the edges that close a cycle in a depth-first search.
 ///
