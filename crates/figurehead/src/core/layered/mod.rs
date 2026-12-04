@@ -42,6 +42,7 @@ use crate::core::graph::{
     flows, foreign_frames, own_layout, reported, Edge, End, Graph, GroupFlow, Layout, Node, NodeId,
     Side, Sides, Size, Span,
 };
+use crate::core::Direction;
 use frame::Frame;
 
 /// True if the layered layout can lay out `graph`: no `Row` group, no
@@ -180,9 +181,12 @@ pub(crate) fn try_layout(
     // choice glyph) needs the lines on its other sides: the current core.
     // shortcut: the layered layout uses only the rank sides; use the other
     // sides when a box with fixed ports needs them.
-    if !widen(graph, ports) {
+    // The current core gets the boxes as they were.
+    let mut grown = graph.clone();
+    if !widen(&mut grown, ports) {
         return None;
     }
+    *graph = grown;
     #[cfg(test)]
     USED.with(|used| used.set(used.get() + 1));
     Some(layout(graph))
@@ -211,23 +215,48 @@ thread_local! {
 /// gives the ports of node `v` with a new size. The ranks and the dummies
 /// do not depend on the sizes, so one pass is enough.
 ///
-/// A node in a group with its own direction keeps its size: its part has
-/// other ranks. A crowded side there is a reported violation. The result
-/// is false if another box is still too small.
+/// A node in a group with its own direction grows for all its edges on
+/// each rank side of its part (see `own_need`). The result is false if a
+/// box is still too small (its ports do not grow with it).
 pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span>) -> bool {
-    let frame = Frame::of(graph.direction);
     let need = ports::need(&normalize(rank(acyclic(graph))));
     let flows = flows(graph);
-    let own = |v: usize| {
+    // The direction of the part of node `v`: its innermost group with its
+    // own direction, if any
+    let part = |v: usize| {
         let group = graph.group_of(NodeId(v));
         let parents = std::iter::successors(group, |g| graph.groups[g.0].parent);
-        parents
-            .take(graph.groups.len())
-            .any(|g| flows[g.0].is_some())
+        parents.take(graph.groups.len()).find_map(|g| flows[g.0])
     };
-    let free: Vec<bool> = (0..graph.nodes.len()).map(|v| !own(v)).collect();
+    let parts: Vec<Option<Direction>> = (0..graph.nodes.len()).map(part).collect();
+    // A node in a group with its own direction has the ranks of its part,
+    // which this graph does not give: each rank side gets a cell for each
+    // of its edges and their start and end labels.
+    let own_need = |v: usize, frame: Frame| {
+        let end = End::Node(NodeId(v));
+        let cells: usize = graph
+            .edges
+            .iter()
+            .filter(|e| e.visible && e.from != e.to && (e.from == end || e.to == end))
+            .map(|e| {
+                let label = if e.from == end {
+                    e.labels.start
+                } else {
+                    e.labels.end
+                };
+                1 + label.map_or(0, |l| frame.size(l).0)
+            })
+            .sum();
+        [cells, cells]
+    };
     let mut fits = true;
     for (v, need) in need.into_iter().enumerate().take(graph.nodes.len()) {
+        let frame = Frame::of(parts[v].unwrap_or(graph.direction));
+        let need = if parts[v].is_some() {
+            own_need(v, frame)
+        } else {
+            need
+        };
         let node = &mut graph.nodes[v];
         let short = |node: &Node| {
             [frame.lower, frame.upper]
@@ -241,7 +270,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
         // A side gains at least one cell for each cell of growth, after the
         // corner cells: so many steps are enough.
         let mut steps = need.iter().sum::<usize>() + 4;
-        while free[v] && short(node) && steps > 0 {
+        while short(node) && steps > 0 {
             if frame.across_y {
                 node.size.h += 1;
             } else {
@@ -263,7 +292,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
             span.end.saturating_sub(span.start) < loops
         };
         let mut steps = loops + 4;
-        while free[v] && back(node) && steps > 0 {
+        while back(node) && steps > 0 {
             if frame.across_y {
                 node.size.w += 1;
             } else {
@@ -272,7 +301,7 @@ pub(crate) fn widen(graph: &mut Graph, ports: impl Fn(usize, Size) -> Sides<Span
             node.ports = ports(v, node.size);
             steps -= 1;
         }
-        fits &= !free[v] || (!short(node) && !back(node));
+        fits &= !short(node) && !back(node);
     }
     fits
 }
@@ -557,6 +586,8 @@ mod tests {
             "flowchart BT\n  n1((n1))\n  n3[\"word word \"]\n  subgraph G0\n    direction TB\n    n0{n0 q}\n    n2[\"word word word \"]\n    n4((n4))\n    n5{n5 q}\n  end\n  n0 -->|lab lab lab | n3\n  n1 --> n3\n  n3 ==> n5\n  n0 ==> n0\n  n4 --o|lab lab | n0\n  n2 ==>|lab lab lab | n3\n  n4 --> n0\n  n1 ~~~ G0\n  n2 ==> n2\n  n4 --o|lab lab | n1\n",
             // fz1083
             "flowchart RL\n  n0((n0))\n  n1((n1))\n  n2{n2 q}\n  n7((n7))\n  subgraph G0\n    n4((n4))\n    n6\n    subgraph G1\n      n3\n      n5{n5 q}\n      n8((n8))\n    end\n  end\n  n4 --> n7\n  n0 --> n1\n  n5 ~~~ n6\n  n3 ~~~ n2\n  n0 --- n4\n  n7 ~~~ n5\n  n4 ~~~ n4\n  n1 ==> n8\n  n7 --> G0\n  n7 -->|lab lab lab | n6\n  n7 -.->|lab | n2\n",
+            // fz706
+            "stateDiagram-v2\n  direction LR\n  s1\n  [*] --> s1\n  state C0 {\n    s5\n    s6\n  }\n  state C1 {\n    s2\n    s3\n    s4\n    [*] --> s2\n    state C2 {\n      s0\n      [*] --> s0\n    }\n  }\n  C1 --> s6 : a longer label\n  s2 --> C2\n  s2 --> s4 : go\n",
         ];
         TEST.with(|t| t.set(true));
         for input in INPUTS {
