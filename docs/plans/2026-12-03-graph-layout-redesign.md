@@ -241,6 +241,7 @@ Changed on 2026-12-04: the owner moved the P5 layout regressions to P7. P7 also 
 - A group keeps empty rows at its top and bottom, and empty columns (subgraph_lr: 13 columns).
 - A labelled ER or class line bends twice, because the centred ports are not in one column.
 - A group title starts one column nearer to the corner ("╔ G" in place of "╔═ G").
+- In LR and RL, the label of a side loop stands below all the loops, not next to its own loop (rv-p5/gen/1686, 2543).
 
 The 3 tests below are ignored since P5. P7 is done only when they pass again:
 `nested_subgraphs_exact_output`, `a_group_keeps_no_unused_pad` and
