@@ -267,6 +267,45 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         next[a].push(b);
         oriented.push((EdgeId(i), reversed));
     }
+    // Stack two sibling groups when the edges between them go one way:
+    // the bottom of the upper group before the top of the lower group.
+    // Then a line between them crosses two borders, not the walls, and the
+    // groups do not stand side by side in the same ranks.
+    let mut stacks: Vec<(usize, usize)> = Vec::new();
+    for (&(a, b, _), &(_, turned)) in plain.iter().zip(&oriented) {
+        let (a, b) = if turned { (b, a) } else { (a, b) };
+        let (ups, downs): (Vec<usize>, Vec<usize>) = (
+            nest.up(nest.home[a]).collect(),
+            nest.up(nest.home[b]).collect(),
+        );
+        // The two groups below the common container
+        let common = ups
+            .iter()
+            .find(|c| downs.contains(c))
+            .copied()
+            .unwrap_or(groups);
+        let below = |chain: &[usize]| {
+            let at = chain
+                .iter()
+                .position(|&c| c == common)
+                .unwrap_or(chain.len());
+            at.checked_sub(1).map(|i| chain[i]).filter(|&g| g < groups)
+        };
+        if let (Some(x), Some(y)) = (below(&ups), below(&downs)) {
+            stacks.push((x, y));
+        }
+    }
+    stacks.sort_unstable();
+    stacks.dedup();
+    let mut links = Vec::new();
+    for (k, &(x, y)) in stacks.iter().enumerate() {
+        let (b, t) = (nest.bottom(x), nest.top(y));
+        let mark = 2 * graph.edges.len() + k;
+        if stacks.binary_search(&(y, x)).is_err() && !reaches(&next, t, b, &mut seen, mark) {
+            next[b].push(t);
+            links.push((b, t));
+        }
+    }
     oriented.sort_unstable();
 
     let mut ends: Vec<(usize, usize)> = oriented
@@ -329,6 +368,8 @@ pub(crate) fn acyclic(graph: &Graph) -> Dag {
         }
     }
     width.iter_mut().skip(nodes).for_each(|w| *w = (*w).max(1));
+    let mut nest = nest;
+    nest.links.extend(links);
     Dag {
         width,
         gap: graph.spacing.node_gap,
