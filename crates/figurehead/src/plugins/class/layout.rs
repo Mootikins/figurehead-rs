@@ -355,12 +355,14 @@ pub(crate) fn layout(database: &ClassDatabase) -> ClassLayoutResult {
             size: note_size(&note.lines),
             group: target.and_then(|t| nodes[t].group),
             // The connector leaves the side that faces the class, or the
-            // bottom side if another note stands between them.
+            // side after the rank (the top in a bottom-up diagram) if
+            // another note stands between them.
             ports: match target {
                 Some(_) => {
                     let all = Sides::inside_corners(note_size(&note.lines));
                     Sides {
                         left: all.left,
+                        top: all.top,
                         bottom: all.bottom,
                         ..Sides::splat(graph::Span { start: 0, end: 0 })
                     }

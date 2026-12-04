@@ -663,3 +663,21 @@ fn test_side_line_does_not_meet_a_divider() {
     let output = render(input).unwrap();
     assert!(!output.contains('┼'), "{output}");
 }
+
+#[test]
+fn two_notes_of_a_class_get_their_lines_in_each_direction() {
+    use figurehead::core::{Diagnostics, DiagramPipeline, RenderConfig};
+    for direction in ["TB", "BT", "LR", "RL"] {
+        let input = format!(
+            "classDiagram\n  direction {direction}\n  A --> B\n  note for A \"first\"\n  note for A \"second\"\n"
+        );
+        let mut diagnostics = Diagnostics::default();
+        let output = figurehead::plugins::class::ClassPipeline
+            .render(&input, &RenderConfig::default(), &mut diagnostics)
+            .unwrap();
+        assert!(
+            diagnostics.items().is_empty(),
+            "{direction}: {diagnostics:?}\n{output}"
+        );
+    }
+}
