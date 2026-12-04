@@ -358,7 +358,6 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         let i = nth[v];
         nth[v] += 1;
         // The right column, the bottom row, the port and the row back in
-        let side = frame.across_side(true);
         let place = match nest.border(v) {
             // A group: the frame, with ports off its corners
             Some((g, _)) => {
@@ -423,7 +422,8 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
             },
             reversed: false,
             fallback: false,
-            toward: (frame.lower, side),
+            // The box is above the first cell and before the last cell.
+            toward: (frame.upper, frame.across_side(false)),
         });
     }
 

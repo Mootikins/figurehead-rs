@@ -386,15 +386,19 @@ fn end_is_good(
     end: End,
     other: End,
     cells: &[(usize, usize)],
+    toward: Side,
 ) -> bool {
-    // The second cell is one step away from the side.
+    // The second cell is one step away from the side, and `toward` names
+    // the side of the end cell where the box is: a mark there points into
+    // the box.
     let straight = |away: Side| cells.len() == 1 || outward(cells[0], away) == Some(cells[1]);
     match end {
         End::Group(g) if graph.inside(other, g) => inner_side(&layout.groups[g.0].rect, cells[0])
-            .is_some_and(|side| straight(side.opposite())),
+            .is_some_and(|side| straight(side.opposite()) && toward == side),
         _ => {
             let (rect, ports) = end_box(graph, layout, end);
-            port_side(&rect, &ports, cells[0]).is_some_and(straight)
+            port_side(&rect, &ports, cells[0])
+                .is_some_and(|side| straight(side) && toward == side.opposite())
         }
     }
 }
@@ -408,8 +412,10 @@ fn check_paths(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) -> Vi
     let mut visits = Vec::new();
     for (i, (edge, route)) in graph.edges.iter().zip(&layout.edges).enumerate() {
         let item = Item::Edge(EdgeId(i));
-        let cells = match (edge.visible, route) {
-            (true, Some(Route { cells, .. })) if !cells.is_empty() => cells.to_vec(),
+        let (cells, toward) = match (edge.visible, route) {
+            (true, Some(Route { cells, toward, .. })) if !cells.is_empty() => {
+                (cells.to_vec(), *toward)
+            }
             (false, None) => continue,
             _ => {
                 add(found, Rule::Path, item, None);
@@ -427,8 +433,8 @@ fn check_paths(graph: &Graph, layout: &Layout, found: &mut Vec<Violation>) -> Vi
             || cells
                 .iter()
                 .any(|&(x, y)| x >= layout.size.w || y >= layout.size.h)
-            || !end_is_good(graph, layout, edge.from, edge.to, cells)
-            || !end_is_good(graph, layout, edge.to, edge.from, &reversed)
+            || !end_is_good(graph, layout, edge.from, edge.to, cells, toward.0)
+            || !end_is_good(graph, layout, edge.to, edge.from, &reversed, toward.1)
             // One cell cannot hold two marks.
             || (cells.len() == 1 && edge.marks.start.is_some() && edge.marks.end.is_some())
         {
@@ -762,7 +768,7 @@ mod tests {
             labels: EdgeLabels::default(),
             reversed: false,
             fallback: false,
-            toward: (Side::Bottom, Side::Top),
+            toward: (Side::Top, Side::Bottom),
         })
     }
 
@@ -794,8 +800,36 @@ mod tests {
         cells
     }
 
+    /// The layout with the `toward` sides of its routes from the geometry:
+    /// the tests of the other rules build routes without them.
+    fn aimed(graph: &Graph, layout: &Layout) -> Layout {
+        let mut out = layout.clone();
+        for (edge, route) in graph.edges.iter().zip(&mut out.edges) {
+            let Some(route) = route else { continue };
+            let cells = route.cells.to_vec();
+            let side = |end: End, other: End, cell: (usize, usize)| match end {
+                End::Group(g) if graph.inside(other, g) => {
+                    inner_side(&layout.groups[g.0].rect, cell)
+                }
+                _ => {
+                    let (rect, ports) = end_box(graph, layout, end);
+                    port_side(&rect, &ports, cell).map(Side::opposite)
+                }
+            };
+            let (first, last) = (cells[0], cells[cells.len() - 1]);
+            route.toward = (
+                side(edge.from, edge.to, first).unwrap_or(route.toward.0),
+                side(edge.to, edge.from, last).unwrap_or(route.toward.1),
+            );
+        }
+        out
+    }
+
     fn rules(graph: &Graph, layout: &Layout) -> Vec<Rule> {
-        let mut rules: Vec<_> = check(graph, layout).iter().map(|v| v.rule).collect();
+        let mut rules: Vec<_> = check(graph, &aimed(graph, layout))
+            .iter()
+            .map(|v| v.rule)
+            .collect();
         rules.sort();
         rules.dedup();
         rules
@@ -920,19 +954,19 @@ mod tests {
             violations: Vec::new(),
             fallbacks: Vec::new(),
         };
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
     fn two_columns_are_good() {
         let (graph, layout) = columns();
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
     fn a_group_and_an_edge_to_its_border_are_good() {
         let (graph, layout) = group();
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
@@ -952,7 +986,7 @@ mod tests {
             Size::new(3, 1),
             Rect::new(9, 4, 3, 1),
         );
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
@@ -965,7 +999,7 @@ mod tests {
             Size::new(2, 1),
             Rect::new(5, 6, 2, 1),
         );
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
@@ -977,7 +1011,7 @@ mod tests {
         layout
             .edges
             .push(route(&path(&[(2, 3), (2, 4), (10, 4), (10, 5)])));
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
@@ -1007,7 +1041,7 @@ mod tests {
         layout
             .edges
             .push(route(&path(&[(5, 1), (6, 1), (6, 4), (11, 4), (11, 5)])));
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
@@ -1015,7 +1049,7 @@ mod tests {
         let (mut graph, mut layout) = columns();
         graph.edges[1].visible = false;
         layout.edges[1] = None;
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     // R1
@@ -1028,7 +1062,7 @@ mod tests {
         // Three route cells are inside node 4: the result holds one
         // violation.
         assert_eq!(
-            check(&graph, &layout),
+            check(&graph, &aimed(&graph, &layout)),
             [Violation {
                 rule: Rule::RouteInNode,
                 item: Item::Edge(EdgeId(0)),
@@ -1319,7 +1353,7 @@ mod tests {
     #[test]
     fn a_route_can_cross_borders_and_a_divider_straight() {
         let (graph, layout) = row();
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
@@ -1329,7 +1363,7 @@ mod tests {
         layout
             .edges
             .push(route(&path(&[(14, 5), (14, 10), (7, 10)])));
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
@@ -1350,7 +1384,7 @@ mod tests {
             violations: Vec::new(),
             fallbacks: Vec::new(),
         };
-        assert_eq!(check(&graph, &layout), Vec::new());
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), Vec::new());
     }
 
     #[test]
@@ -1415,7 +1449,7 @@ mod tests {
             .edges
             .push(route(&path(&[(2, 3), (2, 4), (10, 4), (10, 5)])));
         assert_eq!(
-            check(&graph, &layout),
+            check(&graph, &aimed(&graph, &layout)),
             [Violation {
                 rule: Rule::SharedCell,
                 item: Item::Edge(EdgeId(0)),
@@ -1430,7 +1464,7 @@ mod tests {
         graph.edges.push(graph.edges[0].clone());
         layout.edges.push(layout.edges[0].clone());
         assert_eq!(
-            check(&graph, &layout),
+            check(&graph, &aimed(&graph, &layout)),
             [Violation {
                 rule: Rule::SharedCell,
                 item: Item::Edge(EdgeId(0)),
@@ -1444,7 +1478,7 @@ mod tests {
         let (mut graph, mut layout) = columns();
         layout.nodes[1] = Rect::new(0, 4, 5, 3);
         layout.edges[0] = route(&[(2, 3)]);
-        assert_eq!(check(&graph, &layout), []);
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), []);
         graph.edges[0].marks.start = Some(MarkKind(0));
         assert_eq!(rules(&graph, &layout), [Rule::Path]);
     }
@@ -1454,7 +1488,7 @@ mod tests {
         let (mut graph, mut layout) = group();
         graph.edges.push(edge(n(0), End::Group(GroupId(0)), 0));
         layout.edges.push(route(&[(1, 3)]));
-        assert_eq!(check(&graph, &layout), []);
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), []);
     }
 
     #[test]
@@ -1475,7 +1509,7 @@ mod tests {
         };
         graph.nodes.push(note);
         layout.nodes.push(Rect::new(5, 6, 2, 1));
-        assert_eq!(check(&graph, &layout), []);
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), []);
     }
 
     #[test]
@@ -1500,7 +1534,7 @@ mod tests {
         layout
             .edges
             .push(route(&path(&[(2, 3), (2, 4), (3, 4), (3, 5)])));
-        assert_eq!(check(&graph, &layout), []);
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), []);
     }
 
     #[test]
@@ -1522,6 +1556,17 @@ mod tests {
         layout.edges[0].as_mut().unwrap().labels.end = Some(Rect::new(3, 4, 1, 1));
         assert_eq!(rules(&graph, &layout), [Rule::Label]);
         layout.edges[0].as_mut().unwrap().labels.end = Some(Rect::new(3, 10, 1, 1));
-        assert_eq!(check(&graph, &layout), []);
+        assert_eq!(check(&graph, &aimed(&graph, &layout)), []);
+    }
+
+    /// A mark points into the box that its end cell touches: a route
+    /// with the sides of its ends swapped breaks R4.
+    #[test]
+    fn r4_a_mark_that_points_away_from_its_box() {
+        let (graph, layout) = columns();
+        let mut layout = aimed(&graph, &layout);
+        let route = layout.edges[0].as_mut().unwrap();
+        route.toward = (route.toward.1, route.toward.0);
+        assert!(check(&graph, &layout).iter().any(|v| v.rule == Rule::Path));
     }
 }
