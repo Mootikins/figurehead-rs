@@ -56,6 +56,26 @@ impl DiagramPipeline for StatePipeline {
     ) -> Result<String> {
         let mut database = StateDatabase::new();
         StateParser::new().parse_with(input, &mut database, diagnostics)?;
-        StateRenderer::with_style(config.style).render_with(&database, diagnostics)
+        let renderer = StateRenderer::with_style(config.style);
+        let choice_width = if config.style.is_ascii() { 2 } else { 1 };
+        let mut placed = layout::layout(&database, choice_width);
+        if let Some(max_w) = config.max_width {
+            let horizontal = database
+                .direction()
+                .is_some_and(|d| d.eq_ignore_ascii_case("LR") || d.eq_ignore_ascii_case("RL"));
+            if horizontal && placed.layout.as_ref().is_some_and(|l| l.size.w > max_w) {
+                database.set_direction("TB");
+                let td = layout::layout(&database, choice_width);
+                let narrower = td
+                    .layout
+                    .as_ref()
+                    .zip(placed.layout.as_ref())
+                    .is_some_and(|(t, p)| t.size.w < p.size.w);
+                if narrower {
+                    placed = td;
+                }
+            }
+        }
+        renderer.render_placed(placed, &database, diagnostics)
     }
 }

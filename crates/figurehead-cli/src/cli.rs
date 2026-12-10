@@ -90,6 +90,38 @@ impl LogFormat {
     }
 }
 
+/// Target output width option for the CLI
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidthChoice {
+    /// Fit to terminal width when writing to a TTY; unlimited when piped or writing to a file
+    Auto,
+    /// Explicit column limit (`0` = unlimited)
+    Columns(usize),
+}
+
+impl std::str::FromStr for WidthChoice {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        if s.eq_ignore_ascii_case("auto") {
+            Ok(WidthChoice::Auto)
+        } else {
+            s.parse::<usize>()
+                .map(WidthChoice::Columns)
+                .map_err(|_| format!("invalid width '{s}': expected 'auto' or a non-negative integer"))
+        }
+    }
+}
+
+impl std::fmt::Display for WidthChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WidthChoice::Auto => f.write_str("auto"),
+            WidthChoice::Columns(n) => write!(f, "{n}"),
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub enum Commands {
     /// Convert a Mermaid.js diagram to ASCII
@@ -129,6 +161,14 @@ pub enum Commands {
             default_value_t = ColorChoice::Auto
         )]
         color: ColorChoice,
+
+        /// Maximum output width in columns ('auto' fits TTY width, '0' is unlimited)
+        #[arg(short, long, default_value_t = WidthChoice::Auto)]
+        width: WidthChoice,
+
+        /// Use minimal spacing between nodes and ranks (e.g. 1-row arrows in TD flowcharts)
+        #[arg(long)]
+        compact: bool,
     },
 
     /// Detect diagram type in input
@@ -225,8 +265,34 @@ impl FigureheadApp {
         }
     }
 
-    fn build_config(style: StyleChoice, diamond: DiamondChoice) -> RenderConfig {
+    fn build_config(
+        style: StyleChoice,
+        diamond: DiamondChoice,
+        max_width: Option<usize>,
+        compact: bool,
+    ) -> RenderConfig {
         RenderConfig::new(style.into(), diamond.into())
+            .with_max_width(max_width)
+            .with_compact(compact)
+    }
+
+    /// Resolve `--width` to an optional column limit
+    fn resolve_width(output: &Option<PathBuf>, width: WidthChoice) -> Option<usize> {
+        match width {
+            WidthChoice::Columns(0) => None,
+            WidthChoice::Columns(n) => Some(n),
+            WidthChoice::Auto => {
+                use std::io::IsTerminal;
+                if output.is_none() && std::io::stdout().is_terminal() {
+                    crossterm::terminal::size()
+                        .ok()
+                        .map(|(cols, _)| cols as usize)
+                        .filter(|&cols| cols > 0)
+                } else {
+                    None
+                }
+            }
+        }
     }
 
     /// Run the application with the given CLI arguments
@@ -258,6 +324,8 @@ impl FigureheadApp {
                 style,
                 diamond,
                 color,
+                width,
+                compact,
             } => self.convert_command(
                 input,
                 output,
@@ -265,6 +333,8 @@ impl FigureheadApp {
                 style,
                 diamond,
                 color,
+                width,
+                compact,
                 cli.verbose,
             ),
             Commands::Detect { input } => self.detect_command(input, cli.verbose),
@@ -283,6 +353,8 @@ impl FigureheadApp {
         style: StyleChoice,
         diamond: DiamondChoice,
         color: ColorChoice,
+        width: WidthChoice,
+        compact: bool,
         verbose: bool,
     ) -> Result<()> {
         // Read input
@@ -292,8 +364,10 @@ impl FigureheadApp {
             eprintln!("Read {} bytes of input", content.len());
         }
 
-        // Apply style and diamond options to renderer
-        self.orchestrator = Orchestrator::all_plugins(Self::build_config(style, diamond));
+        // Apply style, diamond, width, and compact options to renderer
+        let max_width = Self::resolve_width(&output, width);
+        self.orchestrator =
+            Orchestrator::all_plugins(Self::build_config(style, diamond, max_width, compact));
 
         // Process the diagram
         // For flowcharts, we can get the database for proper style extraction
@@ -317,10 +391,10 @@ impl FigureheadApp {
             (prepend_title(&output, title.as_deref()), styles)
         } else {
             // Auto-detection
-            let output = self.orchestrator.process(&content)?;
+            let (output, diagram_type) = self.orchestrator.process_with_type(&content)?;
             let styles = if !should_colorize {
                 StyleInfo::default()
-            } else if self.detected_type(&content).as_deref() == Some("state") {
+            } else if diagram_type == "state" {
                 // State diagrams: use the parsed database for styles
                 let db = Self::parse_state_database(&content);
                 let styles = db
@@ -350,11 +424,6 @@ impl FigureheadApp {
         };
         self.write_output(output, &final_output)?;
         Ok(())
-    }
-
-    /// Detected diagram type for the input, if detection succeeds
-    fn detected_type(&self, content: &str) -> Option<String> {
-        self.orchestrator.detect_diagram_type(content).ok()
     }
 
     /// Parse the input as a state diagram for style extraction
@@ -602,6 +671,8 @@ mod tests {
                 style,
                 diamond,
                 color,
+                width,
+                compact,
             } => {
                 assert_eq!(input.unwrap().to_string_lossy(), "test.mmd");
                 assert_eq!(output.unwrap().to_string_lossy(), "output.txt");
@@ -609,6 +680,8 @@ mod tests {
                 assert_eq!(style, StyleChoice::Ascii);
                 assert_eq!(diamond, DiamondChoice::Box); // default
                 assert_eq!(color, ColorChoice::Auto); // default
+                assert_eq!(width, WidthChoice::Auto); // default
+                assert!(!compact); // default
             }
             _ => panic!("Expected Convert command"),
         }
@@ -814,5 +887,37 @@ mod tests {
     fn test_default_log_level_is_warn() {
         let cli = Cli::try_parse_from(["figurehead", "convert"]).unwrap();
         assert_eq!(cli.log_level, LogLevel::Warn);
+    }
+
+    #[test]
+    fn test_width_flag_parsing() {
+        let default_cli = Cli::try_parse_from(["figurehead", "convert"]).unwrap();
+        match default_cli.command {
+            Commands::Convert { width, .. } => assert_eq!(width, WidthChoice::Auto),
+            _ => panic!("Expected Convert command"),
+        }
+
+        let explicit_cli = Cli::try_parse_from(["figurehead", "convert", "--width", "80"]).unwrap();
+        match explicit_cli.command {
+            Commands::Convert { width, .. } => assert_eq!(width, WidthChoice::Columns(80)),
+            _ => panic!("Expected Convert command"),
+        }
+
+        let unlimited_cli = Cli::try_parse_from(["figurehead", "convert", "-w", "0"]).unwrap();
+        match unlimited_cli.command {
+            Commands::Convert { width, .. } => assert_eq!(width, WidthChoice::Columns(0)),
+            _ => panic!("Expected Convert command"),
+        }
+        assert_eq!(FigureheadApp::resolve_width(&None, WidthChoice::Columns(0)), None);
+        assert_eq!(
+            FigureheadApp::resolve_width(&None, WidthChoice::Columns(80)),
+            Some(80)
+        );
+
+        let compact_cli = Cli::try_parse_from(["figurehead", "convert", "--compact"]).unwrap();
+        match compact_cli.command {
+            Commands::Convert { compact, .. } => assert!(compact),
+            _ => panic!("Expected Convert command"),
+        }
     }
 }

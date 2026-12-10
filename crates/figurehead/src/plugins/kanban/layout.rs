@@ -75,17 +75,36 @@ impl KanbanCardLayout {
 }
 
 /// Layout algorithm for kanban boards
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct KanbanLayoutAlgorithm {
     /// Separator between metadata parts (style dependent)
     meta_separator: &'static str,
+    /// Maximum board width before wrapping column rows
+    max_total_width: usize,
+}
+
+impl Default for KanbanLayoutAlgorithm {
+    fn default() -> Self {
+        Self {
+            meta_separator: " · ",
+            max_total_width: MAX_TOTAL_WIDTH,
+        }
+    }
 }
 
 impl KanbanLayoutAlgorithm {
     pub fn new(ascii: bool) -> Self {
         Self {
             meta_separator: if ascii { " | " } else { " · " },
+            max_total_width: MAX_TOTAL_WIDTH,
         }
+    }
+
+    pub fn with_max_width(mut self, max_width: Option<usize>) -> Self {
+        if let Some(w) = max_width.filter(|&w| w > 0) {
+            self.max_total_width = w;
+        }
+        self
     }
 
     /// Compute the layout for a parsed board
@@ -108,7 +127,11 @@ impl KanbanLayoutAlgorithm {
             })
             .max()
             .unwrap_or(MIN_CARD_TEXT_WIDTH);
-        let card_text_width = natural.clamp(MIN_CARD_TEXT_WIDTH, MAX_CARD_TEXT_WIDTH);
+        let max_card_width = self
+            .max_total_width
+            .saturating_sub(CARD_OVERHEAD + COLUMN_OVERHEAD)
+            .clamp(MIN_CARD_TEXT_WIDTH, MAX_CARD_TEXT_WIDTH);
+        let card_text_width = natural.clamp(MIN_CARD_TEXT_WIDTH, max_card_width);
         let column_width = card_text_width + CARD_OVERHEAD + COLUMN_OVERHEAD;
         let title_width = column_width - 4;
 
@@ -121,7 +144,7 @@ impl KanbanLayoutAlgorithm {
         let mut row = KanbanRowLayout::default();
         let mut x = 0;
         for column in &board.columns {
-            if !row.columns.is_empty() && x + column_width > MAX_TOTAL_WIDTH {
+            if !row.columns.is_empty() && x + column_width > self.max_total_width {
                 finish_row(&mut layout, &mut row);
                 x = 0;
             }

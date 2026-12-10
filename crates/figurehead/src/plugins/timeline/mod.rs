@@ -60,7 +60,9 @@ impl DiagramPipeline for TimelinePipeline {
         diagnostics: &mut Diagnostics,
     ) -> Result<String> {
         let diagram = TimelineParser::new().parse(input, diagnostics)?;
-        let layout = TimelineLayoutAlgorithm::new().layout(&diagram);
+        let layout = TimelineLayoutAlgorithm::new()
+            .with_max_width(config.max_width)
+            .layout(&diagram);
         Ok(TimelineRenderer::with_config(*config).render(&layout))
     }
 }

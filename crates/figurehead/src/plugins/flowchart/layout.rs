@@ -77,6 +77,16 @@ pub struct FlowchartLayoutResult {
     pub(crate) footnotes: Vec<String>,
     /// Each layout failure: the part and the reason
     pub(crate) problems: Vec<(String, String)>,
+    /// Label wrap width used during layout (so the renderer wraps identically)
+    pub(crate) label_width: usize,
+}
+
+/// Effective max label width given an optional target diagram width
+pub(crate) fn effective_label_width(max_width: Option<usize>) -> usize {
+    match max_width {
+        Some(w) if w > 0 => (w / 3).clamp(10, 30),
+        _ => 30,
+    }
 }
 
 /// Layout configuration
@@ -92,6 +102,10 @@ pub struct LayoutConfig {
     pub padding: usize,
     pub max_label_width: usize, // Max width before label wraps (0 = no wrap)
     pub diamond_style: crate::core::DiamondStyle,
+    /// Optional target maximum output width in columns
+    pub max_width: Option<usize>,
+    /// Minimal inter-rank spacing (1-row straight arrows)
+    pub compact: bool,
 }
 
 impl Default for LayoutConfig {
@@ -104,6 +118,8 @@ impl Default for LayoutConfig {
             padding: 1,
             max_label_width: 30,
             diamond_style: crate::core::DiamondStyle::Box,
+            max_width: None,
+            compact: false,
         }
     }
 }
@@ -129,13 +145,19 @@ impl FlowchartLayoutAlgorithm {
         &mut self.config
     }
 
-    /// Wrap a label into multiple lines if it exceeds max_label_width
-    fn wrap_label(&self, label: &str) -> Vec<String> {
-        wrap_node_label(label, self.config.max_label_width)
+    /// Calculate node dimensions based on shape and label
+    #[allow(dead_code)]
+    fn calculate_node_size(&self, label: &str, shape: NodeShape) -> (usize, usize) {
+        self.calculate_node_size_with_width(label, shape, self.config.max_label_width)
     }
 
-    /// Calculate node dimensions based on shape and label
-    fn calculate_node_size(&self, label: &str, shape: NodeShape) -> (usize, usize) {
+    /// Calculate node dimensions using an explicit label wrap width
+    fn calculate_node_size_with_width(
+        &self,
+        label: &str,
+        shape: NodeShape,
+        max_label_width: usize,
+    ) -> (usize, usize) {
         // A tall or inline diamond shows its lines joined on one row (see
         // the renderer); the other shapes show each line.
         use crate::core::DiamondStyle;
@@ -143,7 +165,7 @@ impl FlowchartLayoutAlgorithm {
         let wrapped_lines = if one_row {
             vec![label.replace('\n', " ")]
         } else {
-            self.wrap_label(label)
+            wrap_node_label(label, max_label_width)
         };
         let label_width = wrapped_lines
             .iter()
@@ -226,12 +248,81 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
     type Output = FlowchartLayoutResult;
 
     fn layout(&self, database: &FlowchartDatabase) -> Result<Self::Output> {
+        let direction = database.direction();
+        let rank_sep = if self.config.compact {
+            1
+        } else if self.config.max_width.is_some() {
+            self.config.rank_sep.min(2)
+        } else {
+            self.config.rank_sep
+        };
+        let mut result =
+            self.layout_with_options(database, direction, self.config.max_label_width, rank_sep)?;
+
+        if let Some(max_w) = self.config.max_width {
+            // First try progressively tighter label wrapping in the requested
+            // direction so wide LR diagrams stay horizontal when they can fit.
+            for tight_label in [14usize, 10] {
+                if result.width <= max_w {
+                    break;
+                }
+                if tight_label < result.label_width {
+                    let tight =
+                        self.layout_with_options(database, direction, tight_label, rank_sep)?;
+                    if tight.width < result.width {
+                        result = tight;
+                    }
+                }
+            }
+            // Only flip LR/RL -> TD if it still exceeds max_width after compaction.
+            if matches!(
+                direction,
+                crate::core::Direction::LeftRight | crate::core::Direction::RightLeft
+            ) && result.width > max_w
+            {
+                let td = self.layout_with_options(
+                    database,
+                    crate::core::Direction::TopDown,
+                    self.config.max_label_width,
+                    rank_sep,
+                )?;
+                if td.width < result.width {
+                    debug!(
+                        lr_width = result.width,
+                        td_width = td.width,
+                        max_width = max_w,
+                        "Flipped horizontal flowchart to TopDown to fit max_width"
+                    );
+                    return Ok(td);
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn name(&self) -> &'static str {
+        "sugiyama"
+    }
+
+    fn direction(&self) -> &'static str {
+        "configurable"
+    }
+}
+
+impl FlowchartLayoutAlgorithm {
+    fn layout_with_options(
+        &self,
+        database: &FlowchartDatabase,
+        direction: crate::core::Direction,
+        label_width: usize,
+        rank_sep: usize,
+    ) -> Result<FlowchartLayoutResult> {
         let layout_span = span!(
             Level::INFO,
             "layout_flowchart",
             node_count = database.node_count(),
             edge_count = database.edge_count(),
-            direction = ?database.direction()
+            direction = ?direction
         );
         let _enter = layout_span.enter();
 
@@ -239,7 +330,6 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         if nodes.is_empty() {
             return Ok(FlowchartLayoutResult::default());
         }
-        let direction = database.direction();
         let subgraphs: Vec<_> = database.subgraphs().collect();
         let group_index = |id: &str| {
             subgraphs
@@ -260,7 +350,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
         let graph_nodes: Vec<graph::Node> = nodes
             .iter()
             .map(|n| {
-                let (w, h) = self.calculate_node_size(&n.label, n.shape);
+                let (w, h) = self.calculate_node_size_with_width(&n.label, n.shape, label_width);
                 let size = Size::new(w, h);
                 graph::Node {
                     size,
@@ -320,7 +410,7 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             edges,
             spacing: Spacing {
                 node_gap: self.config.node_sep,
-                rank_gap: self.config.rank_sep,
+                rank_gap: rank_sep,
                 padding: self.config.padding,
             },
         };
@@ -460,15 +550,8 @@ impl LayoutAlgorithm<FlowchartDatabase> for FlowchartLayoutAlgorithm {
             texts,
             footnotes: placed.footnotes,
             problems,
+            label_width,
         })
-    }
-
-    fn name(&self) -> &'static str {
-        "sugiyama"
-    }
-
-    fn direction(&self) -> &'static str {
-        "configurable"
     }
 }
 

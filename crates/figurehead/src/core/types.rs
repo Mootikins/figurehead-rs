@@ -142,6 +142,10 @@ pub struct RenderConfig {
     pub diamond_style: DiamondStyle,
     /// Enable color output (requires terminal support)
     pub color: bool,
+    /// Optional target maximum output width in terminal columns (`None` = unlimited)
+    pub max_width: Option<usize>,
+    /// Use minimal inter-node and inter-rank spacing (e.g. 1-row arrows in TD flowcharts)
+    pub compact: bool,
 }
 
 /// A color value parsed from Mermaid style syntax
@@ -328,12 +332,26 @@ impl RenderConfig {
             style,
             diamond_style,
             color: false,
+            max_width: None,
+            compact: false,
         }
     }
 
     /// Create a config with color output enabled
     pub fn with_color(mut self, color: bool) -> Self {
         self.color = color;
+        self
+    }
+
+    /// Set a target maximum output width in columns (`None` or `Some(0)` = unlimited)
+    pub fn with_max_width(mut self, max_width: Option<usize>) -> Self {
+        self.max_width = max_width.filter(|&w| w > 0);
+        self
+    }
+
+    /// Enable or disable compact spacing
+    pub fn with_compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
         self
     }
 }

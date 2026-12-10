@@ -70,7 +70,20 @@ impl DiagramPipeline for RequirementPipeline {
             "parsed requirement diagram"
         );
 
-        let layout = layout::layout(&database);
+        let mut layout = layout::layout(&database);
+        if let Some(max_w) = config.max_width {
+            if matches!(
+                database.direction(),
+                database::Direction::LeftRight | database::Direction::RightLeft
+            ) && layout.width > max_w
+            {
+                database.set_direction(database::Direction::TopBottom);
+                let td = layout::layout(&database);
+                if td.width < layout.width {
+                    layout = td;
+                }
+            }
+        }
         diagnostics.layout(layout.problems.iter().cloned());
         let output = RequirementRenderer::new(config.style).render(&layout);
         info!(

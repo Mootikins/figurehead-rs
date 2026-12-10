@@ -88,12 +88,29 @@ fn natural_width(text: &str) -> usize {
 }
 
 /// Layout algorithm for timeline diagrams
-#[derive(Debug, Default)]
-pub struct TimelineLayoutAlgorithm;
+#[derive(Debug)]
+pub struct TimelineLayoutAlgorithm {
+    max_band_width: usize,
+}
+
+impl Default for TimelineLayoutAlgorithm {
+    fn default() -> Self {
+        Self {
+            max_band_width: MAX_BAND_WIDTH,
+        }
+    }
+}
 
 impl TimelineLayoutAlgorithm {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    pub fn with_max_width(mut self, max_width: Option<usize>) -> Self {
+        if let Some(w) = max_width.filter(|&w| w > 0) {
+            self.max_band_width = w;
+        }
+        self
     }
 
     /// Compute the layout for a parsed timeline
@@ -113,6 +130,10 @@ impl TimelineLayoutAlgorithm {
             events: Vec<Vec<String>>,
         }
 
+        let max_content = self
+            .max_band_width
+            .saturating_sub(BOX_OVERHEAD)
+            .clamp(MIN_CONTENT_WIDTH, MAX_CONTENT_WIDTH);
         let mut cols = Vec::new();
         for (section_idx, section) in diagram.sections.iter().enumerate() {
             let section_ref = section.name.as_ref().map(|_| section_idx);
@@ -120,7 +141,7 @@ impl TimelineLayoutAlgorithm {
                 let texts = std::iter::once(period.label.as_str())
                     .chain(period.events.iter().map(String::as_str));
                 let content_width = texts
-                    .map(|t| natural_width(t).min(MAX_CONTENT_WIDTH))
+                    .map(|t| natural_width(t).min(max_content))
                     .max()
                     .unwrap_or(MIN_CONTENT_WIDTH)
                     .max(MIN_CONTENT_WIDTH);
@@ -169,7 +190,7 @@ impl TimelineLayoutAlgorithm {
         };
 
         for col in cols {
-            if !band.columns.is_empty() && x + col.width > MAX_BAND_WIDTH {
+            if !band.columns.is_empty() && x + col.width > self.max_band_width {
                 flush(&mut layout, &mut band, &mut band_sections, &mut x);
             }
             let col_x = x;

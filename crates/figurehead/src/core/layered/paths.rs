@@ -99,16 +99,26 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     // the free rows of the rank there.
     let mut above = vec![1; l.ranks];
     let mut below = vec![1; l.ranks];
+    let mut has_start_label = vec![false; l.ranks];
+    let mut has_end_label = vec![false; l.ranks];
+    let mut has_two_marks = vec![false; l.ranks];
     for e in l.edges.iter().filter(|e| e.visible) {
         let free = inset;
         if let Some((_, h)) = e.label_at(true) {
             let lower_free = height[l.rank[e.from]] - along(e.from) - free(e.from);
             let r = l.rank[e.from];
+            has_start_label[r] = true;
             above[r] = above[r].max(h.saturating_sub(lower_free));
         }
         if let Some((_, h)) = e.label_at(false) {
             let r = l.rank[e.to] - 1;
+            has_end_label[r] = true;
             below[r] = below[r].max(h.saturating_sub(free(e.to)));
+        }
+        // A 1-cell route cannot carry both a start mark and an end mark (R4).
+        let marks = &graph.edges[e.edge.0].marks;
+        if marks.start.is_some() && marks.end.is_some() && l.rank[e.from] + 1 == l.rank[e.to] {
+            has_two_marks[l.rank[e.from]] = true;
         }
     }
     // The self loops of a node go down below it, under the start labels
@@ -182,9 +192,39 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
         row += height[r];
         if r + 1 < l.ranks {
             first_track[r] = row + above[r];
-            // At least one row between the two free parts, so that a start
-            // label and an end label keep a free cell between them
-            let rows = above[r] + channeled.gaps[r].tracks.max(1) + below[r];
+            // At least one row between the two free parts when both sides hold
+            // labels, or in default (non-compact) spacing. In compact mode
+            // (`rank_gap <= 2`) with no horizontal tracks, straight edges only
+            // need `above + below` (2 rows between boxes, or 1 row on each side
+            // of a middle-label rank).
+            let compact_straight = channeled.gaps[r].tracks == 0
+                && graph.spacing.rank_gap <= 2
+                && !(has_start_label[r] && has_end_label[r]);
+            let rows = if compact_straight {
+                if graph.spacing.rank_gap <= 1
+                    && !has_two_marks[r]
+                    && !has_start_label[r]
+                    && !has_end_label[r]
+                    && above[r] == 1
+                    && below[r] == 1
+                {
+                    1
+                } else {
+                    let above_need = if !boxes[r] && !has_start_label[r] && above[r] == 1 {
+                        0
+                    } else {
+                        above[r]
+                    };
+                    let below_need = if !boxes[r + 1] && !has_end_label[r] && below[r] == 1 {
+                        0
+                    } else {
+                        below[r]
+                    };
+                    (above_need + below_need).max(1)
+                }
+            } else {
+                above[r] + channeled.gaps[r].tracks.max(1) + below[r]
+            };
             // A rank without a node (labels and dummies only) is half of a
             // gap: the gaps on its two sides take half of the rank gap.
             let gap = if boxes[r] && boxes[r + 1] {
@@ -855,13 +895,17 @@ fn dividers(
         let b = &groups[g];
         let top = b.rect.y + b.title.h.max(1);
         let bottom = b.rect.bottom().saturating_sub(1);
-        let rows = top..bottom;
         let clear = |d: usize| {
             edges.iter().flatten().all(|route| {
-                let cells = route.cells.to_vec();
-                let along = cells.windows(2).any(|w| {
-                    w[0].0 == d && w[1].0 == d && rows.contains(&w[0].1) && rows.contains(&w[1].1)
-                });
+                let along = top < bottom
+                    && route.cells.segments().any(|(a, b)| {
+                        if a.0 != d || b.0 != d {
+                            return false;
+                        }
+                        let lo = a.1.min(b.1).max(top);
+                        let hi = a.1.max(b.1).min(bottom - 1);
+                        lo < hi
+                    });
                 let covered = route
                     .labels
                     .places()

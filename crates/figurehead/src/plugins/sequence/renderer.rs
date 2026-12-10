@@ -12,22 +12,34 @@ use super::layout::{
     PositionedFrame, PositionedGroupBox, PositionedNote, PositionedParticipant,
     SequenceLayoutAlgorithm,
 };
-use crate::core::{AsciiCanvas, BoxChars, CharacterSet, Rect};
+use crate::core::{AsciiCanvas, BoxChars, CharacterSet, Rect, RenderConfig};
 
 /// Sequence diagram renderer
 pub struct SequenceRenderer {
     style: CharacterSet,
+    max_width: Option<usize>,
 }
 
 impl SequenceRenderer {
     pub fn new() -> Self {
         Self {
             style: CharacterSet::default(),
+            max_width: None,
         }
     }
 
     pub fn with_style(style: CharacterSet) -> Self {
-        Self { style }
+        Self {
+            style,
+            max_width: None,
+        }
+    }
+
+    pub fn with_config(config: RenderConfig) -> Self {
+        Self {
+            style: config.style,
+            max_width: config.max_width,
+        }
     }
 
     fn is_unicode(&self) -> bool {
@@ -326,7 +338,7 @@ impl SequenceRenderer {
         let render_span = span!(Level::INFO, "render_sequence");
         let _enter = render_span.enter();
 
-        let layout_algo = SequenceLayoutAlgorithm::new();
+        let layout_algo = SequenceLayoutAlgorithm::new().with_max_width(self.max_width);
         let layout = layout_algo.layout(database)?;
 
         if layout.participants.is_empty() {

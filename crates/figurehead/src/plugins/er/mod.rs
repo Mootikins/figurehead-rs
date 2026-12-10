@@ -45,7 +45,7 @@ impl DiagramPipeline for ErPipeline {
         debug!(body_len = body.len(), "preprocessed er input");
 
         let statements = ErParser::new().parse_body(&body, diagnostics)?;
-        let db = build_database(statements);
+        let mut db = build_database(statements);
         if db.entities().is_empty() {
             anyhow::bail!("er diagram contains no entities");
         }
@@ -55,7 +55,16 @@ impl DiagramPipeline for ErPipeline {
             "parsed er diagram"
         );
 
-        let layout = layout::layout(&db);
+        let mut layout = layout::layout(&db);
+        if let Some(max_w) = config.max_width {
+            if matches!(db.direction(), ErDirection::LR | ErDirection::RL) && layout.width > max_w {
+                db.set_direction(ErDirection::TB);
+                let td = layout::layout(&db);
+                if td.width < layout.width {
+                    layout = td;
+                }
+            }
+        }
         diagnostics.layout(layout.problems.iter().cloned());
         Ok(ErRenderer::new(config.style).render(&layout))
     }

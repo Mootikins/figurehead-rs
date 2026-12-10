@@ -17,10 +17,10 @@ use crate::core::{
 pub struct FlowchartRenderer {
     style: CharacterSet,
     diamond_style: DiamondStyle,
+    max_width: Option<usize>,
+    compact: bool,
+    label_width_override: Option<usize>,
 }
-
-/// Max label width before wrapping (must match layout config)
-const MAX_LABEL_WIDTH: usize = 30;
 
 impl FlowchartRenderer {
     /// Create a new renderer with default Unicode style and Box diamond
@@ -28,6 +28,9 @@ impl FlowchartRenderer {
         Self {
             style: CharacterSet::Unicode,
             diamond_style: DiamondStyle::Box,
+            max_width: None,
+            compact: false,
+            label_width_override: None,
         }
     }
 
@@ -36,6 +39,9 @@ impl FlowchartRenderer {
         Self {
             style,
             diamond_style: DiamondStyle::Box,
+            max_width: None,
+            compact: false,
+            label_width_override: None,
         }
     }
 
@@ -44,6 +50,9 @@ impl FlowchartRenderer {
         Self {
             style,
             diamond_style,
+            max_width: None,
+            compact: false,
+            label_width_override: None,
         }
     }
 
@@ -52,7 +61,15 @@ impl FlowchartRenderer {
         Self {
             style: config.style,
             diamond_style: config.diamond_style,
+            max_width: config.max_width,
+            compact: config.compact,
+            label_width_override: None,
         }
+    }
+
+    fn label_width(&self) -> usize {
+        self.label_width_override
+            .unwrap_or_else(|| super::effective_label_width(self.max_width))
     }
 
     /// Get the current character set
@@ -141,7 +158,7 @@ impl FlowchartRenderer {
         }
 
         // Wrap and draw label(s) centered vertically and horizontally
-        let lines = wrap_node_label(label, MAX_LABEL_WIDTH);
+        let lines = wrap_node_label(label, self.label_width());
         let total_lines = lines.len();
         let start_y = y + (h.saturating_sub(total_lines)) / 2;
 
@@ -196,7 +213,7 @@ impl FlowchartRenderer {
         let mid_y = y + h / 2;
         canvas.set_char(x, mid_y, '<');
         canvas.set_char(x + w - 1, mid_y, '>');
-        draw_lines(canvas, node, label, 1);
+        self.draw_lines(canvas, node, label, 1);
 
         // Upper and lower slants
         for row in 1..h - 1 {
@@ -256,7 +273,7 @@ impl FlowchartRenderer {
             canvas.set_char(x, y + row, wall);
             canvas.set_char(x + w - 1, y + row, wall);
         }
-        draw_lines(canvas, node, label, 1);
+        self.draw_lines(canvas, node, label, 1);
 
         // Bottom rim mirrors top
         let bottom_left = if self.style.is_ascii() { '+' } else { '╰' };
@@ -300,7 +317,7 @@ impl FlowchartRenderer {
                 canvas.set_char(right_x, row_y, '/');
             }
         }
-        draw_lines(canvas, node, label, 2);
+        self.draw_lines(canvas, node, label, 2);
     }
 
     fn draw_trapezoid(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str) {
@@ -328,7 +345,7 @@ impl FlowchartRenderer {
             canvas.set_char(x + w - 1 - slant(row), y + row, '\\');
         }
         // Each row of text one cell inside the sides of that row
-        draw_lines_in(canvas, node, label, |row| slant(row) + 2);
+        self.draw_lines_in(canvas, node, label, |row| slant(row) + 2);
 
         // Base
         let base_left = if self.style.is_ascii() { '+' } else { '└' };
@@ -370,7 +387,7 @@ impl FlowchartRenderer {
                     canvas.set_char(x, row, vert);
                     canvas.set_char(x + w - 1, row, vert);
                 }
-                draw_lines(canvas, node, label, 1);
+                self.draw_lines(canvas, node, label, 1);
 
                 // Bottom row
                 canvas.set_char(x, y + h - 1, corner);
@@ -584,7 +601,7 @@ impl FlowchartRenderer {
             canvas.set_char(x + w - 1, y + row, ')');
         }
 
-        draw_lines(canvas, node, label, 1);
+        self.draw_lines(canvas, node, label, 1);
 
         // Bottom
         for i in 0..w {
@@ -626,7 +643,7 @@ impl FlowchartRenderer {
         }
 
         // Label lines centered
-        let lines = wrap_node_label(label, MAX_LABEL_WIDTH);
+        let lines = wrap_node_label(label, self.label_width());
         let start_y = y + (h.saturating_sub(lines.len())) / 2;
         for (i, line) in lines.iter().enumerate() {
             let line_width = text_cells(line.as_str());
@@ -672,7 +689,7 @@ impl FlowchartRenderer {
             canvas.set_char(x + w - 1, y + row, ')');
         }
 
-        draw_lines(canvas, node, label, 2);
+        self.draw_lines(canvas, node, label, 2);
 
         // Bottom
         for i in 0..w {
@@ -712,7 +729,7 @@ impl FlowchartRenderer {
                 canvas.set_char(right_x, row_y, '\\');
             }
         }
-        draw_lines(canvas, node, label, 2);
+        self.draw_lines(canvas, node, label, 2);
     }
 
     /// Trapezoid-alt (inverted): wide top, narrow base
@@ -741,7 +758,7 @@ impl FlowchartRenderer {
             canvas.set_char(x + slant(row), y + row, '\\');
             canvas.set_char(x + w - 1 - slant(row), y + row, '/');
         }
-        draw_lines_in(canvas, node, label, |row| slant(row) + 2);
+        self.draw_lines_in(canvas, node, label, |row| slant(row) + 2);
 
         // Narrow base
         let base_left = x + bottom_padding;
@@ -752,32 +769,32 @@ impl FlowchartRenderer {
         }
         canvas.set_char(base_right, y + h - 1, '/');
     }
-}
+    /// The lines of `label`, each centered between the columns `inset` cells
+    /// inside the left and the right side of the node, and the lines together
+    /// centered in the rows between its top and its bottom row
+    fn draw_lines(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str, inset: usize) {
+        self.draw_lines_in(canvas, node, label, |_| inset);
+    }
 
-/// The lines of `label`, each centered between the columns `inset` cells
-/// inside the left and the right side of the node, and the lines together
-/// centered in the rows between its top and its bottom row
-fn draw_lines(canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str, inset: usize) {
-    draw_lines_in(canvas, node, label, |_| inset);
-}
-
-/// As `draw_lines`, with the inset of each row (from the top of the node)
-fn draw_lines_in(
-    canvas: &mut AsciiCanvas,
-    node: &PositionedNode,
-    label: &str,
-    inset: impl Fn(usize) -> usize,
-) {
-    let (x, y, w, h) = (node.x, node.y, node.width, node.height);
-    let lines = wrap_node_label(label, MAX_LABEL_WIDTH);
-    let start_y = y + h.saturating_sub(lines.len()) / 2;
-    for (i, line) in lines.iter().enumerate() {
-        let row = start_y + i;
-        if row > y && row + 1 < y + h {
-            let width = text_cells(line.as_str());
-            let (left, right) = (x + inset(row - y), (x + w).saturating_sub(inset(row - y)));
-            let at = left + right.saturating_sub(left + width) / 2;
-            canvas.draw_text(at, row, line);
+    /// As `draw_lines`, with the inset of each row (from the top of the node)
+    fn draw_lines_in(
+        &self,
+        canvas: &mut AsciiCanvas,
+        node: &PositionedNode,
+        label: &str,
+        inset: impl Fn(usize) -> usize,
+    ) {
+        let (x, y, w, h) = (node.x, node.y, node.width, node.height);
+        let lines = wrap_node_label(label, self.label_width());
+        let start_y = y + h.saturating_sub(lines.len()) / 2;
+        for (i, line) in lines.iter().enumerate() {
+            let row = start_y + i;
+            if row > y && row + 1 < y + h {
+                let width = text_cells(line.as_str());
+                let (left, right) = (x + inset(row - y), (x + w).saturating_sub(inset(row - y)));
+                let at = left + right.saturating_sub(left + width) / 2;
+                canvas.draw_text(at, row, line);
+            }
         }
     }
 }
@@ -863,6 +880,9 @@ impl FlowchartRenderer {
 
         let mut algorithm = FlowchartLayoutAlgorithm::new();
         algorithm.config_mut().diamond_style = self.diamond_style;
+        algorithm.config_mut().max_width = self.max_width;
+        algorithm.config_mut().compact = self.compact;
+        algorithm.config_mut().max_label_width = self.label_width();
         let layout = algorithm.layout(database)?;
         if layout.nodes.is_empty() {
             debug!("Empty layout, returning empty string");
@@ -878,9 +898,16 @@ impl FlowchartRenderer {
             self.draw_subgraph(&mut canvas, subgraph);
             self.draw_subgraph_title(&mut canvas, subgraph);
         }
+        let drawer = Self {
+            style: self.style,
+            diamond_style: self.diamond_style,
+            max_width: self.max_width,
+            compact: self.compact,
+            label_width_override: Some(layout.label_width),
+        };
         for node in &layout.nodes {
             if let Some(data) = database.get_node(&node.id) {
-                self.draw_node(&mut canvas, node, data.shape, &data.label);
+                drawer.draw_node(&mut canvas, node, data.shape, &data.label);
             }
         }
         let routes: Vec<_> = layout.routes.iter().map(|(r, _)| r.clone()).collect();

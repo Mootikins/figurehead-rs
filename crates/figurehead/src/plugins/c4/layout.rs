@@ -22,6 +22,8 @@ pub struct Gaps {
     /// between two blocks holds the longest label of the relationships
     /// between them, plus 4.
     pub labels: Vec<(String, String, usize)>,
+    /// Optional target maximum row width in columns before wrapping
+    pub max_width: Option<usize>,
 }
 
 impl Gaps {
@@ -32,6 +34,7 @@ impl Gaps {
             pad: 1,
             down: 2,
             labels: Vec::new(),
+            max_width: None,
         }
     }
 
@@ -175,16 +178,29 @@ pub fn framed(inner: Block, caption: &str, chars: &BoxChars, pad: usize) -> Bloc
 pub fn flow(children: Vec<(Block, bool)>, gaps: &Gaps) -> Block {
     let mut rows: Vec<Vec<Block>> = Vec::new();
     let mut current: Vec<Block> = Vec::new();
+    let mut row_width = 0usize;
 
     for (block, own_row) in children {
         if own_row {
             if !current.is_empty() {
                 rows.push(std::mem::take(&mut current));
+                row_width = 0;
             }
             rows.push(vec![block]);
         } else {
-            if current.len() >= SHAPES_PER_ROW {
+            let add_w = if let Some(prev) = current.last() {
+                gaps.between(prev, &block) + block.width
+            } else {
+                block.width
+            };
+            let too_wide = gaps
+                .max_width
+                .is_some_and(|max_w| !current.is_empty() && row_width + add_w > max_w);
+            if current.len() >= SHAPES_PER_ROW || too_wide {
                 rows.push(std::mem::take(&mut current));
+                row_width = block.width;
+            } else {
+                row_width += add_w;
             }
             current.push(block);
         }

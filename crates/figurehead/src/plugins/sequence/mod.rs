@@ -55,6 +55,6 @@ impl DiagramPipeline for SequencePipeline {
     ) -> Result<String> {
         let mut database = SequenceDatabase::new();
         SequenceParser::new().parse_with(input, &mut database, diagnostics)?;
-        SequenceRenderer::with_style(config.style).render(&database)
+        SequenceRenderer::with_config(*config).render(&database)
     }
 }

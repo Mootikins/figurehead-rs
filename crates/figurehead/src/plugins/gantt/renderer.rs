@@ -133,7 +133,13 @@ impl GanttRenderer {
         }
         let span_minutes = end_aligned - origin;
 
-        let chart_max = MAX_WIDTH.saturating_sub(left_w).max(20) as i64;
+        let max_total = self.config.max_width.unwrap_or(MAX_WIDTH);
+        let min_chart = if self.config.max_width.is_some() {
+            10
+        } else {
+            20
+        };
+        let chart_max = max_total.saturating_sub(left_w).max(min_chart) as i64;
         let mpc = minutes_per_char(span_minutes, chart_max);
         let width = (span_minutes as f64 / mpc as f64).ceil().max(1.0) as usize;
         let col = |minutes: i64| -> usize {

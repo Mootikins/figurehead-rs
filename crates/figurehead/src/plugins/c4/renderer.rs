@@ -63,10 +63,26 @@ impl C4Renderer {
         let renderer = Self {
             config: self.config,
             gaps: layout::Gaps {
-                down: if labels.is_empty() { plain.down } else { 4 },
+                across: if self.config.compact || self.config.max_width.is_some() {
+                    2
+                } else {
+                    plain.across
+                },
+                down: if labels.is_empty() {
+                    if self.config.compact {
+                        1
+                    } else {
+                        plain.down
+                    }
+                } else if self.config.compact {
+                    3
+                } else {
+                    4
+                },
                 // Room for a line between two nested borders
                 pad: if labels.is_empty() { plain.pad } else { 2 },
                 labels,
+                max_width: self.config.max_width,
                 ..plain
             },
         };

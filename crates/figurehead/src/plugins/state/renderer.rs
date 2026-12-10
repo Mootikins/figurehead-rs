@@ -136,13 +136,24 @@ impl StateRenderer {
         database: &StateDatabase,
         diagnostics: &mut Diagnostics,
     ) -> Result<String> {
+        let placed = layout(database, text_cells(self.choice_glyph()));
+        self.render_placed(placed, database, diagnostics)
+    }
+
+    /// Render a precomputed state layout, recording layout failures in
+    /// `diagnostics`.
+    pub(crate) fn render_placed(
+        &self,
+        placed: super::layout::StateLayout,
+        database: &StateDatabase,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<String> {
         let _span = span!(
             Level::INFO,
             "render_state_diagram",
             state_count = database.state_count()
         )
         .entered();
-        let placed = layout(database, text_cells(self.choice_glyph()));
         diagnostics.layout(placed.problems.iter().cloned());
         // The floating notes stand below the diagram, one below the other,
         // with an empty row before each.

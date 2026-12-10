@@ -3,7 +3,7 @@
 //! Calculates positions for participants, messages, notes, block frames,
 //! grouping boxes and activation bars.
 
-use crate::core::text_cells;
+use crate::core::{text_cells, wrap_label};
 use anyhow::Result;
 use tracing::{debug, span, Level};
 
@@ -115,6 +115,7 @@ pub struct SequenceLayoutAlgorithm {
     participant_padding: usize,
     participant_spacing: usize,
     header_height: usize,
+    max_width: Option<usize>,
 }
 
 impl SequenceLayoutAlgorithm {
@@ -123,7 +124,22 @@ impl SequenceLayoutAlgorithm {
             participant_padding: 2, // Padding inside participant box
             participant_spacing: 4, // Space between participants
             header_height: 3,       // Space for participant header
+            max_width: None,
         }
+    }
+
+    pub fn with_max_width(mut self, max_width: Option<usize>) -> Self {
+        self.max_width = max_width.filter(|&w| w > 0);
+        if self.max_width.is_some() {
+            self.participant_spacing = 2;
+        }
+        self
+    }
+
+    fn wrap_cap(&self, participant_count: usize) -> Option<usize> {
+        let max_w = self.max_width?;
+        let spans = participant_count.saturating_sub(1).max(1);
+        Some((max_w / spans).saturating_sub(4).max(12))
     }
 
     /// Calculate the width needed for a participant
@@ -140,7 +156,7 @@ impl SequenceLayoutAlgorithm {
     }
 
     /// Split a label into display lines and apply the autonumber prefix
-    fn label_lines(msg: &Message) -> Vec<String> {
+    fn label_lines(msg: &Message, wrap_cap: Option<usize>) -> Vec<String> {
         let mut lines: Vec<String> = msg
             .label
             .split('\n')
@@ -156,6 +172,18 @@ impl SequenceLayoutAlgorithm {
                 lines[0] = format!("{}. {}", n, lines[0]);
             }
         }
+        if let Some(cap) = wrap_cap {
+            lines = lines
+                .into_iter()
+                .flat_map(|l| {
+                    if l.is_empty() {
+                        vec![l]
+                    } else {
+                        wrap_label(&l, cap)
+                    }
+                })
+                .collect();
+        }
         lines
     }
 
@@ -168,13 +196,24 @@ impl SequenceLayoutAlgorithm {
     }
 
     /// Note display lines (may be multi-line via <br/>)
-    fn note_lines(text: &str) -> Vec<String> {
-        let lines: Vec<String> = text.split('\n').map(|l| l.trim().to_string()).collect();
+    fn note_lines(text: &str, wrap_cap: Option<usize>) -> Vec<String> {
+        let mut lines: Vec<String> = text.split('\n').map(|l| l.trim().to_string()).collect();
         if lines.is_empty() {
-            vec![String::new()]
-        } else {
-            lines
+            lines.push(String::new());
         }
+        if let Some(cap) = wrap_cap {
+            lines = lines
+                .into_iter()
+                .flat_map(|l| {
+                    if l.is_empty() {
+                        vec![l]
+                    } else {
+                        wrap_label(&l, cap)
+                    }
+                })
+                .collect();
+        }
+        lines
     }
 
     /// Compute maximum block nesting depth
@@ -222,6 +261,7 @@ impl SequenceLayoutAlgorithm {
             });
         }
 
+        let wrap_cap = self.wrap_cap(participants.len());
         let max_depth = Self::max_block_depth(database);
         let frame_inset = |d: usize| 2 * d;
         // Room reserved left of the first participant for frame borders
@@ -254,7 +294,7 @@ impl SequenceLayoutAlgorithm {
                     ) else {
                         continue;
                     };
-                    let lines = Self::label_lines(msg);
+                    let lines = Self::label_lines(msg, wrap_cap);
                     let mut label_width = Self::max_line_width(&lines);
                     // A creating message stops at the new participant's box
                     // edge, so its label needs extra room before the center
@@ -287,7 +327,7 @@ impl SequenceLayoutAlgorithm {
                     }
                 }
                 SequenceItem::Note(note) => {
-                    let lines = Self::note_lines(&note.text);
+                    let lines = Self::note_lines(&note.text, wrap_cap);
                     let text_width = Self::max_line_width(&lines);
                     let box_width = text_width + 4;
                     let indices: Vec<usize> = note
@@ -460,7 +500,7 @@ impl SequenceLayoutAlgorithm {
                     };
                     let from_x = positioned_participants[from_idx].x;
                     let mut to_x = positioned_participants[to_idx].x;
-                    let lines = Self::label_lines(msg);
+                    let lines = Self::label_lines(msg, wrap_cap);
                     let line_count = lines.iter().filter(|l| !l.is_empty()).count().max(1);
 
                     // Creating message: place the new participant's header
@@ -537,7 +577,7 @@ impl SequenceLayoutAlgorithm {
                     if indices.is_empty() {
                         continue;
                     }
-                    let lines = Self::note_lines(&note.text);
+                    let lines = Self::note_lines(&note.text, wrap_cap);
                     let text_width = Self::max_line_width(&lines);
                     let min_box_width = text_width + 4;
 

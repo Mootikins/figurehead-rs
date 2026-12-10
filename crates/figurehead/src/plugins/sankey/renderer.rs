@@ -198,6 +198,8 @@ mod tests {
             style,
             diamond_style: DiamondStyle::default(),
             color: false,
+            max_width: None,
+            compact: false,
         }
     }
 
