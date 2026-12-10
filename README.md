@@ -7,6 +7,7 @@ _Ideas:_ add a small banner/screenshot of a rendered flowchart once we have more
 ## Features
 
 - 🎨 Convert 23 Mermaid.js diagram types to ASCII art
+- 📐 Terminal-aware width fitting (`--width`) and compact spacing (`--compact`)
 - 🔧 Modular, plugin-based architecture inspired by mermaid.js
 - 🚀 Fast parsing using [chumsky](https://github.com/zesterer/chumsky)
 - 🧪 Test-Driven Development approach
@@ -75,6 +76,13 @@ printf 'graph TD\n    A --> B\n' | figurehead convert -i -
 # Choose output character set (ascii|unicode|unicode-math|compact)
 figurehead convert --style ascii -i input.mmd
 
+# Fit output to terminal width (default 'auto' detects TTY width; '0' = unlimited)
+figurehead convert --width 80 -i input.mmd
+figurehead convert --width 0 -i input.mmd
+
+# Compact spacing (1-row vertical arrows in TD flowcharts, tighter gaps)
+figurehead convert --compact -i input.mmd
+
 # Output to file
 figurehead convert -i input.mmd -o output.txt
 
@@ -104,6 +112,14 @@ println!("{}", output);
 // Control the character set
 use figurehead::CharacterSet;
 let ascii = figurehead::render_with_style("graph LR; A-->B", CharacterSet::Ascii)?;
+
+// Cap output width and enable compact spacing for terminal/TUI rendering
+use figurehead::core::RenderConfig;
+use figurehead::plugins::Orchestrator;
+let config = RenderConfig::default()
+    .with_max_width(Some(80))
+    .with_compact(true);
+let fitted = Orchestrator::all_plugins(config).process("flowchart LR\n A --> B --> C")?;
 ```
 
 ### Subgraph Support

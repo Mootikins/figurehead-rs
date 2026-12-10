@@ -47,6 +47,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- CLI `--width <auto|COLS>` (`-w`) and `--compact` options on `figurehead convert`,
+  backed by `RenderConfig::max_width` and `RenderConfig::compact` (`with_max_width`,
+  `with_compact`). `--width auto` (the default) fits TTY output to the current
+  terminal width and stays unlimited when piped or writing to a file (`--width 0`
+  disables capping everywhere).
+  - Flowcharts tighten label wrapping and rank spacing before auto-flipping
+    `LR`/`RL` to `TD` when wider than `max_width`; state, class, ER, and
+    requirement diagrams auto-flip `LR`/`RL` to `TB`.
+  - Gantt, kanban, timeline, C4, and sequence diagrams respect `max_width` via
+    timeline scaling, row/band wrapping, and message label wrapping.
+  - `--compact` reduces straight box-to-box `TD` arrows to 1 row (keeping 2 rows
+    for bidirectional arrows) and trims middle-label padding to 1 cell on each side.
+- `Orchestrator::process_with_type` to return both rendered output and detected
+  diagram type without re-running detection.
 - `tools/compare.py` and `just compare OLD NEW` compare the output of two
   binaries on the Mermaid docs, the Mermaid demos and `samples/`, in 4
   styles. The report gives the changed drawings and the canvas area for each
@@ -74,8 +88,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Graph core: a part of a graph that the layered layout has no place for
   keeps its text: a start or end label at the frame of a group (and a
   label on an invisible line) is a footnote, a note without a place
-  beside its target is an ordinary box, and a group deeper than 200
-  levels stands in the group at level 199, with a warning.
+  beside its target is an ordinary box, and a group deeper than 48
+  levels stands in the group at level 47, with a warning.
+- Performance and memory: gated debug crossing counts behind
+  `tracing::enabled!(DEBUG)`, added O(corners) `Path::segments` and
+  `Path::translate`, streamed `AsciiCanvas::fmt` row-by-row, cached default
+  pipeline headers in `OnceLock`, released oversized thread-local A* `SCRATCH`
+  buffers on `Budget::drop`, and tuned canvas/simplex/routing caps for
+  terminal workloads (soft warning at 16 MiB canvas, hard guard at 256 MiB).
 - Graph core: a box with no line into it stands one rank before its
   nearest target, not in the first rank. Its lines are short and cross
   fewer lines (flowchart demo 6 and 7: 17 crossings to 8).
