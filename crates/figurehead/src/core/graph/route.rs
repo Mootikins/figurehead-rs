@@ -63,9 +63,8 @@ const CROSS_COST: u32 = 4;
 const FIRST_MARGIN: usize = 3;
 
 /// The largest window of a fallback search (see `Search::around`), in
-/// cells. A long stuck edge of a large graph had a window of 4700 x 2650
-/// cells, and its search took seconds and hundreds of MB.
-const AROUND_AREA: usize = 250_000;
+/// cells. Bounds per-search memory (~4 MiB max scratch) and runtime.
+const AROUND_AREA: usize = 65_536;
 
 /// The most rounds in one window that remove a goal (see `Search::find`)
 const GOAL_ROUNDS: usize = 4;

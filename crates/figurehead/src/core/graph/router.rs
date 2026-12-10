@@ -321,6 +321,14 @@ impl Budget {
 impl Drop for Budget {
     fn drop(&mut self) {
         set_budget(u64::MAX);
+        // Release large thread-local search buffers after a layout finishes
+        // so long-lived CLI/TUI processes do not retain megabytes permanently.
+        SCRATCH.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.stamp.capacity() > 4096 {
+                *s = Scratch::default();
+            }
+        });
     }
 }
 

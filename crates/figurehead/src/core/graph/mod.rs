@@ -450,7 +450,9 @@ pub(crate) fn inside(
 /// shows only the vertical line in the drawing, so tools (cmp.py) read
 /// the number from the event.
 pub(crate) fn reported(out: Layout) -> Layout {
-    tracing::debug!(crossings = counts(&out)[2], "graph layout");
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        tracing::debug!(crossings = counts(&out)[2], "graph layout");
+    }
     out
 }
 
@@ -496,11 +498,11 @@ fn work_budget(size: Size, edges: usize) -> u64 {
 }
 
 /// The search states for each cell of the first layout
-const CELL_WORK: u64 = 16;
+const CELL_WORK: u64 = 8;
 /// The least work budget: a small layout never meets the budget
-const MIN_WORK: u64 = 2_000_000;
+const MIN_WORK: u64 = 200_000;
 /// The search states for each edge
-const EDGE_WORK: u64 = 1000;
+const EDGE_WORK: u64 = 500;
 
 /// Route the edges between boxes that the plugin placed itself (for
 /// example, the row flow of C4): no ranks. `nodes` and `groups`
@@ -708,6 +710,15 @@ impl Path {
         &self.points
     }
 
+    /// Contiguous straight segments `(a, b)` of the path (skipping jumps)
+    pub fn segments(&self) -> impl Iterator<Item = ((usize, usize), (usize, usize))> + '_ {
+        self.points
+            .windows(2)
+            .enumerate()
+            .filter(move |(i, _)| self.jumps.binary_search(i).is_err())
+            .map(|(_, w)| (w[0], w[1]))
+    }
+
     /// Each cell, in order
     pub fn iter(&self) -> impl Iterator<Item = (usize, usize)> + Clone + '_ {
         let runs = self.points.windows(2).enumerate().flat_map(move |(i, w)| {
@@ -731,6 +742,15 @@ impl Path {
 
     pub fn to_vec(&self) -> Vec<(usize, usize)> {
         self.iter().collect()
+    }
+
+    /// The path shifted by `(dx, dy)` in O(corners)
+    pub fn translate(&self, dx: usize, dy: usize) -> Self {
+        Self {
+            points: self.points.iter().map(|&(x, y)| (x + dx, y + dy)).collect(),
+            jumps: self.jumps.clone(),
+            len: self.len,
+        }
     }
 
     /// The path of the cells that `f` gives for each cell

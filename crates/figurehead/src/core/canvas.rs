@@ -74,6 +74,8 @@ pub struct AsciiCanvas {
     /// The text of units that have more than one character. An overwrite
     /// leaves the old text here.
     marked: Vec<Box<str>>,
+    /// Whether the soft cell-budget warning has already been emitted
+    warned_large: bool,
 }
 
 const SPACE: u32 = ' ' as u32;
@@ -81,16 +83,20 @@ const CONTINUATION: u32 = AsciiCanvas::WIDE_CONTINUATION as u32;
 /// The first number that is not a character
 const FIRST_MARKED: u32 = char::MAX as u32 + 1;
 
-/// The most cells of a canvas: 4 GiB of cells. A larger size comes from a
-/// coordinate below zero that wrapped, and its allocation can use all the
-/// memory of the machine.
-const MAX_CELLS: usize = 1 << 30;
+/// Soft cell budget (~4M cells / 16 MiB): canvases above this emit a warning.
+const WARN_CELLS: usize = 1 << 22;
 
-fn check_size(width: usize, height: usize) {
+/// Hard cell guard (~64M cells / 256 MiB): catches wrapped coordinates or
+/// runaway layouts before allocating gigabytes.
+const MAX_CELLS: usize = 1 << 26;
+
+fn check_size(width: usize, height: usize) -> usize {
+    let cells = width.checked_mul(height);
     assert!(
-        width.checked_mul(height).is_some_and(|n| n <= MAX_CELLS),
+        cells.is_some_and(|n| n <= MAX_CELLS),
         "a canvas of {width} x {height} cells is too large: a layout error"
     );
+    cells.unwrap()
 }
 
 impl AsciiCanvas {
@@ -109,7 +115,17 @@ impl AsciiCanvas {
 
     /// Create a new canvas with the specified dimensions
     pub fn new(width: usize, height: usize) -> Self {
-        check_size(width, height);
+        let cells = check_size(width, height);
+        let warned_large = cells > WARN_CELLS;
+        if warned_large {
+            tracing::warn!(
+                width,
+                height,
+                cells,
+                limit = WARN_CELLS,
+                "canvas exceeds soft cell budget"
+            );
+        }
         let stride = Self::stride_for(width);
         Self {
             width,
@@ -118,6 +134,7 @@ impl AsciiCanvas {
             // A size that is too large causes an allocation error, not a wrong index.
             cells: vec![SPACE; stride.saturating_mul(height)],
             marked: Vec::new(),
+            warned_large,
         }
     }
 
@@ -142,7 +159,19 @@ impl AsciiCanvas {
 
     #[cold]
     fn grow(&mut self, min_width: usize, min_height: usize) {
-        check_size(min_width, min_height);
+        let new_w = self.width.max(min_width);
+        let new_h = self.height.max(min_height);
+        let cells = check_size(new_w, new_h);
+        if !self.warned_large && cells > WARN_CELLS {
+            self.warned_large = true;
+            tracing::warn!(
+                width = new_w,
+                height = new_h,
+                cells,
+                limit = WARN_CELLS,
+                "canvas exceeds soft cell budget"
+            );
+        }
         if min_width > self.stride {
             let stride = Self::stride_for(min_width.max(self.stride.saturating_mul(2)));
             let mut cells = vec![SPACE; stride.saturating_mul(self.height)];
@@ -364,29 +393,23 @@ impl AsciiCanvas {
 impl std::fmt::Display for AsciiCanvas {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let rows = self.written_rows();
-        let mut out = String::with_capacity(
-            rows.iter()
-                .map(|row| {
-                    row.iter()
-                        .map(|&c| char::from_u32(c).map_or(4, char::len_utf8))
-                        .sum::<usize>()
-                        + 1
-                })
-                .sum(),
-        );
+        let max_row_len = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+        let mut line = String::with_capacity(max_row_len * 3);
         for (i, row) in rows.iter().enumerate() {
+            line.clear();
             if i > 0 {
-                out.push('\n');
+                line.push('\n');
             }
             // Write a wide character one time, without its continuation.
             for &cell in row.iter().filter(|&&cell| cell != CONTINUATION) {
                 match char::from_u32(cell) {
-                    Some(c) => out.push(c),
-                    None => out.push_str(self.marked_text(cell).unwrap_or_default()),
+                    Some(c) => line.push(c),
+                    None => line.push_str(self.marked_text(cell).unwrap_or_default()),
                 }
             }
+            f.write_str(&line)?;
         }
-        f.write_str(&out)
+        Ok(())
     }
 }
 

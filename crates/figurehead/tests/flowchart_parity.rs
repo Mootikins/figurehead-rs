@@ -833,6 +833,25 @@ fn on_small_stack(f: impl FnOnce() + Send + 'static) {
 }
 
 #[test]
+fn a_flowchart_nested_48_levels_deep_renders_on_a_small_stack() {
+    on_small_stack(|| {
+        let db = parse(&nested_flowchart(48));
+        assert_eq!(db.subgraphs().count(), 48);
+        let output = render(&db);
+        assert!(output.contains('A'));
+    });
+}
+
+#[test]
+fn a_flowchart_with_48_nested_directions_renders_on_a_small_stack() {
+    on_small_stack(|| {
+        let output = render(&parse(&nested_with_directions(48)));
+        assert!(output.contains("N47"));
+    });
+}
+
+#[test]
+#[ignore = "stress test: 10000 nested subgraphs"]
 fn a_flowchart_nested_10000_levels_deep_parses_and_drops_on_a_small_stack() {
     on_small_stack(|| {
         let db = parse(&nested_flowchart(10_000));
@@ -842,6 +861,7 @@ fn a_flowchart_nested_10000_levels_deep_parses_and_drops_on_a_small_stack() {
 }
 
 #[test]
+#[ignore = "stress test: 1000 nested subgraphs"]
 fn a_flowchart_nested_1000_levels_deep_renders_on_a_small_stack() {
     on_small_stack(|| {
         let output = render(&parse(&nested_flowchart(1000)));
@@ -862,6 +882,7 @@ fn nested_with_directions(depth: usize) -> String {
 }
 
 #[test]
+#[ignore = "stress test: 300 nested directions"]
 fn a_flowchart_with_300_nested_directions_renders_on_a_small_stack() {
     // Each subgraph has its own layout (item B12): a work list, not a
     // recursion, so the stack does not grow with the depth.

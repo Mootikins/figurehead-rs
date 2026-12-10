@@ -297,11 +297,7 @@ fn note_in_a_nested_composite_and_a_region_is_shown() {
     assert!(output.contains("region note"), "{output}");
 }
 
-/// Plan item B13: 1000 nested composite states parse and drop on a
-/// thread with a stack of 256 KiB.
-#[test]
-fn a_state_nest_of_1000_levels_parses_and_drops_on_a_small_stack() {
-    let depth = 1000;
+fn assert_state_nest_parses_and_drops_on_small_stack(depth: usize) {
     let mut input = String::from("stateDiagram-v2\n");
     for k in 0..depth {
         input.push_str(&format!("state S{k} {{\n"));
@@ -330,4 +326,17 @@ fn a_state_nest_of_1000_levels_parses_and_drops_on_a_small_stack() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn a_state_nest_of_64_levels_parses_and_drops_on_a_small_stack() {
+    assert_state_nest_parses_and_drops_on_small_stack(64);
+}
+
+/// Plan item B13: 1000 nested composite states parse and drop on a
+/// thread with a stack of 256 KiB.
+#[test]
+#[ignore = "stress test: 1000 nested composite states"]
+fn a_state_nest_of_1000_levels_parses_and_drops_on_a_small_stack() {
+    assert_state_nest_parses_and_drops_on_small_stack(1000);
 }

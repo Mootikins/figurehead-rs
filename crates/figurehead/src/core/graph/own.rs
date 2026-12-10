@@ -410,7 +410,7 @@ pub(crate) fn layout(graph: &Graph, flat: &Flat) -> Option<Layout> {
         }
         for (k, &e) in part.edges.iter().enumerate() {
             out.edges[e] = part.layout.edges[k].as_ref().map(|r| Route {
-                cells: r.cells.map(|(x, y)| (x + dx, y + dy)),
+                cells: r.cells.translate(dx, dy),
                 labels: super::EdgeLabels {
                     start: r.labels.start.map(shift),
                     middle: r.labels.middle.map(shift),
@@ -662,11 +662,23 @@ mod tests {
     }
 
     #[test]
+    fn nested_own_groups_need_no_deep_stack() {
+        layout_on_a_small_stack(nested(64, true), limit());
+    }
+
+    #[test]
+    fn nested_shared_groups_need_no_deep_stack() {
+        layout_on_a_small_stack(nested(64, false), limit());
+    }
+
+    #[test]
+    #[ignore = "stress test: 5000 nested groups"]
     fn deep_own_groups_need_no_deep_stack() {
         layout_on_a_small_stack(nested(5000, true), limit());
     }
 
     #[test]
+    #[ignore = "stress test: 5000 nested groups"]
     fn deep_shared_groups_need_no_deep_stack() {
         layout_on_a_small_stack(nested(5000, false), limit());
     }

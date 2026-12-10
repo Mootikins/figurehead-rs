@@ -130,22 +130,31 @@ impl Orchestrator {
 
     /// Find the registered type that has the first word as a header
     fn route_by_header(&self, input: &str) -> Option<&'static str> {
+        static DEFAULT_HEADERS: std::sync::OnceLock<Vec<(&'static str, &'static [&'static str])>> =
+            std::sync::OnceLock::new();
+        let defaults = DEFAULT_HEADERS.get_or_init(|| {
+            crate::plugins::default_pipelines()
+                .iter()
+                .map(|p| (p.name(), p.headers()))
+                .collect()
+        });
         let word = first_word(input).trim_end_matches([';', ':']);
         let registered = |name| {
             self.detectors.contains_key(name) || self.pipelines.iter().any(|p| p.name() == name)
         };
         // A default type can have only a detector, so also look at its headers.
-        crate::plugins::default_pipelines()
+        defaults
             .iter()
-            .chain(&self.pipelines)
-            .find(|pipeline| {
-                let ignore_case = matches!(pipeline.name(), "flowchart" | "gitgraph");
-                registered(pipeline.name())
-                    && pipeline.headers().iter().any(|header| {
+            .copied()
+            .chain(self.pipelines.iter().map(|p| (p.name(), p.headers())))
+            .find(|&(name, headers)| {
+                let ignore_case = matches!(name, "flowchart" | "gitgraph");
+                registered(name)
+                    && headers.iter().any(|header| {
                         word == *header || ignore_case && word.eq_ignore_ascii_case(header)
                     })
             })
-            .map(|pipeline| pipeline.name())
+            .map(|(name, _)| name)
     }
 
     /// Heuristic detection for inputs without an explicit header keyword
@@ -208,11 +217,26 @@ impl Orchestrator {
         self.process_with(input, &mut Diagnostics::default())
     }
 
+    /// Process input as [`process`](Self::process) does, and return both the
+    /// rendered output and the detected diagram type.
+    pub fn process_with_type(&self, input: &str) -> Result<(String, String)> {
+        self.process_with_type_and_diagnostics(input, &mut Diagnostics::default())
+    }
+
     /// Process input as [`process`](Self::process) does, and record each
     /// skipped part of the input in `diagnostics`
     ///
     /// The skips that came before an error stay in `diagnostics`.
     pub fn process_with(&self, input: &str, diagnostics: &mut Diagnostics) -> Result<String> {
+        self.process_with_type_and_diagnostics(input, diagnostics)
+            .map(|(output, _)| output)
+    }
+
+    fn process_with_type_and_diagnostics(
+        &self,
+        input: &str,
+        diagnostics: &mut Diagnostics,
+    ) -> Result<(String, String)> {
         let process_span = span!(Level::INFO, "process_diagram", input_len = input.len());
         let _enter = process_span.enter();
 
@@ -232,12 +256,16 @@ impl Orchestrator {
         // The gitgraph plugin reads frontmatter itself (gitGraph config +
         // title), so it gets the original input and handles its own title.
         if diagram_type == "gitgraph" {
-            return self.run(&diagram_type, input, diagnostics);
+            let output = self.run(&diagram_type, input, diagnostics)?;
+            return Ok((output, diagram_type));
         }
         let output = self.run(&diagram_type, clean, diagnostics)?;
 
         // Step 2: Render frontmatter title (if any) above the diagram
-        Ok(prepend_title(&output, preprocessed.title.as_deref()))
+        Ok((
+            prepend_title(&output, preprocessed.title.as_deref()),
+            diagram_type,
+        ))
     }
 
     /// Find the pipeline with this name

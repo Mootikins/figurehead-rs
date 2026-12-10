@@ -31,7 +31,7 @@ struct Arc {
 /// The most work for the exchanges: each exchange walks the nodes and
 /// the arcs about 4 times. The tree stays feasible after each exchange, so a
 /// stop gives valid ranks, with longer edges.
-const WORK: usize = 50_000_000;
+const WORK: usize = 2_000_000;
 
 pub(crate) fn rank(dag: Dag) -> Ranked {
     let n = dag.width.len();

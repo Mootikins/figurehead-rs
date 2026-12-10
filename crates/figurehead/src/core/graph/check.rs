@@ -166,7 +166,35 @@ pub(crate) fn foreign_frames(graph: &Graph, layout: &Layout) -> Vec<Violation> {
                 r.contains_point(x, y)
                     && (x == r.x || x + 1 == r.right() || y == r.y || y + 1 == r.bottom())
             };
-            if route.cells.iter().any(on_frame) {
+            let hits_frame = route.cells.points().iter().copied().any(on_frame)
+                || route.cells.segments().any(|(a, b)| {
+                    if a.0 == b.0 {
+                        let x = a.0;
+                        let (lo, hi) = (a.1.min(b.1), a.1.max(b.1));
+                        if x == r.x || x + 1 == r.right() {
+                            lo < r.bottom() && hi >= r.y
+                        } else if x > r.x && x + 1 < r.right() {
+                            (lo <= r.y && r.y <= hi)
+                                || (lo <= r.bottom() - 1 && r.bottom() - 1 <= hi)
+                        } else {
+                            false
+                        }
+                    } else if a.1 == b.1 {
+                        let y = a.1;
+                        let (lo, hi) = (a.0.min(b.0), a.0.max(b.0));
+                        if y == r.y || y + 1 == r.bottom() {
+                            lo < r.right() && hi >= r.x
+                        } else if y > r.y && y + 1 < r.bottom() {
+                            (lo <= r.x && r.x <= hi)
+                                || (lo <= r.right() - 1 && r.right() - 1 <= hi)
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                });
+            if hits_frame {
                 let item = Item::Edge(EdgeId(i));
                 add(&mut found, Rule::GroupFrame, item, Some(Item::Group(group)));
             }

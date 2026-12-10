@@ -58,8 +58,8 @@ pub(crate) fn supports(graph: &Graph) -> bool {
 
 /// The most groups around a node or a group that the layered layout
 /// takes. Each group has walls in each rank of its frame: the units grow
-/// with the square of the depth (1000 groups: 6 s, 840 MB).
-const MAX_DEPTH: usize = 200;
+/// with the square of the depth.
+const MAX_DEPTH: usize = 48;
 
 /// A part of a graph that the layered layout cannot lay out, and the
 /// change that `supported` makes for it
