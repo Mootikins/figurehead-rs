@@ -20,7 +20,7 @@ Or add the library to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-figurehead = "0.5"
+figurehead = "0.6"
 ```
 
 ## CLI Usage
