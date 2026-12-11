@@ -83,7 +83,6 @@ impl C4Renderer {
                 pad: if labels.is_empty() { plain.pad } else { 2 },
                 labels,
                 max_width: self.config.max_width,
-                ..plain
             },
         };
         renderer.render_with_gaps(diagram, diagnostics)

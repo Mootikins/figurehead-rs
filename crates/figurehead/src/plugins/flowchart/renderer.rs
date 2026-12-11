@@ -772,7 +772,13 @@ impl FlowchartRenderer {
     /// The lines of `label`, each centered between the columns `inset` cells
     /// inside the left and the right side of the node, and the lines together
     /// centered in the rows between its top and its bottom row
-    fn draw_lines(&self, canvas: &mut AsciiCanvas, node: &PositionedNode, label: &str, inset: usize) {
+    fn draw_lines(
+        &self,
+        canvas: &mut AsciiCanvas,
+        node: &PositionedNode,
+        label: &str,
+        inset: usize,
+    ) {
         self.draw_lines_in(canvas, node, label, |_| inset);
     }
 

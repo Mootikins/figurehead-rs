@@ -174,8 +174,7 @@ pub(crate) fn foreign_frames(graph: &Graph, layout: &Layout) -> Vec<Violation> {
                         if x == r.x || x + 1 == r.right() {
                             lo < r.bottom() && hi >= r.y
                         } else if x > r.x && x + 1 < r.right() {
-                            (lo <= r.y && r.y <= hi)
-                                || (lo <= r.bottom() - 1 && r.bottom() - 1 <= hi)
+                            (lo <= r.y && r.y <= hi) || (lo < r.bottom() && r.bottom() - 1 <= hi)
                         } else {
                             false
                         }
@@ -185,8 +184,7 @@ pub(crate) fn foreign_frames(graph: &Graph, layout: &Layout) -> Vec<Violation> {
                         if y == r.y || y + 1 == r.bottom() {
                             lo < r.right() && hi >= r.x
                         } else if y > r.y && y + 1 < r.bottom() {
-                            (lo <= r.x && r.x <= hi)
-                                || (lo <= r.right() - 1 && r.right() - 1 <= hi)
+                            (lo <= r.x && r.x <= hi) || (lo < r.right() && r.right() - 1 <= hi)
                         } else {
                             false
                         }

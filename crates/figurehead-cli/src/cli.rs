@@ -106,9 +106,9 @@ impl std::str::FromStr for WidthChoice {
         if s.eq_ignore_ascii_case("auto") {
             Ok(WidthChoice::Auto)
         } else {
-            s.parse::<usize>()
-                .map(WidthChoice::Columns)
-                .map_err(|_| format!("invalid width '{s}': expected 'auto' or a non-negative integer"))
+            s.parse::<usize>().map(WidthChoice::Columns).map_err(|_| {
+                format!("invalid width '{s}': expected 'auto' or a non-negative integer")
+            })
         }
     }
 }
@@ -908,7 +908,10 @@ mod tests {
             Commands::Convert { width, .. } => assert_eq!(width, WidthChoice::Columns(0)),
             _ => panic!("Expected Convert command"),
         }
-        assert_eq!(FigureheadApp::resolve_width(&None, WidthChoice::Columns(0)), None);
+        assert_eq!(
+            FigureheadApp::resolve_width(&None, WidthChoice::Columns(0)),
+            None
+        );
         assert_eq!(
             FigureheadApp::resolve_width(&None, WidthChoice::Columns(80)),
             Some(80)

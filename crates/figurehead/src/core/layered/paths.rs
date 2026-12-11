@@ -47,8 +47,7 @@ pub(crate) fn paths(channeled: Channeled, graph: &Graph) -> Layout {
     let mut middle = vec![0; l.ranks];
     let mut tops = vec![0; l.ranks];
     let mut boxes = vec![false; l.ranks];
-    for v in 0..l.nodes {
-        let r = l.rank[v];
+    for (v, &r) in l.rank.iter().enumerate().take(l.nodes) {
         match nest.border(v) {
             Some((_, true)) => tops[r] = tops[r].max(along(v)),
             Some((_, false)) => bottoms[r] = bottoms[r].max(along(v)),
